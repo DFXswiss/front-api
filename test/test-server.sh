@@ -179,7 +179,7 @@ fi
 if grep -Fq 'return isCacheable(req)' "$server_js"; then
   fail "known_local: listed check must not reuse isCacheable"
 fi
-grep -Fq "const raw = url ?? '/';" "$server_js" || fail "known_local: the one missing-url fallback (in applyCanonicalTarget) must use ??"
+grep -Fq "const raw = url ?? '/';" "$server_js" || fail "path_canonical: the one missing-url fallback (in splitRequestTarget) must use ??"
 grep -Fq "if (!isKnownLocalRequest(req))" "$server_js" || fail "known_local: budget must not wrap forwarded requests"
 grep -Fq "forbidden** to" "$repo_root/CONTRIBUTING.md" || fail "known_local: CONTRIBUTING must forbid waiting on the backend for known routes"
 grep -Fq "no** 100ms" "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must say forwarded requests have no 100ms rule"
