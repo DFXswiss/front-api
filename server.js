@@ -422,15 +422,15 @@ function splitRequestTarget(url) {
   return { path: raw.slice(0, at), query: raw.slice(at) };
 }
 
-// A path is unsafe when an upstream could resolve it to a different route
-// than the prefix this process routes on.
-function isUnsafePath(path) {
-  if (!path.startsWith('/')) return true;
-  if (path.includes('//')) return true;
-  if (path.includes('\\')) return true;
-  if (ENCODED_SEPARATOR.test(path)) return true;
-  if (MALFORMED_ESCAPE.test(path)) return true;
-  return path.split('/').some((segment) => segment === '.' || segment === '..');
+// A path is safe when no upstream can resolve it to a different route than
+// the prefix this process routes on.
+function isSafePath(path) {
+  if (!path.startsWith('/')) return false;
+  if (path.includes('//')) return false;
+  if (path.includes('\\')) return false;
+  if (ENCODED_SEPARATOR.test(path)) return false;
+  if (MALFORMED_ESCAPE.test(path)) return false;
+  return path.split('/').every((segment) => segment !== '.' && segment !== '..');
 }
 
 // RFC 3986 6.2.2.2: a percent-encoded unreserved character equals the
@@ -458,7 +458,7 @@ function hasUnreservedEscape(path) {
 function canonicalRequestTarget(url) {
   const { path, query } = splitRequestTarget(url);
   const decoded = decodeUnreservedEscapes(path);
-  if (isUnsafePath(path) || isUnsafePath(decoded) || hasUnreservedEscape(decoded)) return null;
+  if (!isSafePath(path) || !isSafePath(decoded) || hasUnreservedEscape(decoded)) return null;
   return decoded + query;
 }
 
@@ -761,7 +761,7 @@ module.exports = {
   refreshCache,
   cacheRefreshPaths,
   rejectUnserved,
-  isUnsafePath,
+  isSafePath,
   decodeUnreservedEscapes,
   hasUnreservedEscape,
   canonicalRequestTarget,

@@ -262,7 +262,7 @@ async function main() {
     server,
     isWalletPath,
     proxyWallet,
-    isUnsafePath,
+    isSafePath,
     applyCanonicalTarget,
     decodeUnreservedEscapes,
     hasUnreservedEscape,
@@ -374,11 +374,11 @@ async function main() {
     '/v1/wallet%4',
     '/v1/%zzwallet',
   ]) {
-    if (!isUnsafePath(unsafe)) fail('path_canonical: unsafe path accepted: ' + unsafe);
+    if (isSafePath(unsafe)) fail('path_canonical: unsafe path accepted: ' + unsafe);
     if (canonicalRequestTarget(unsafe) !== null) fail('path_canonical: unsafe target accepted: ' + unsafe);
   }
   for (const safe of ['/', '/v1/asset', '/v1/wallet', '/v1/wallet/', '/v1/asset/x.json', '/v1/asset/..x', '/v1/asset/.x']) {
-    if (isUnsafePath(safe)) fail('path_canonical: safe path rejected: ' + safe);
+    if (!isSafePath(safe)) fail('path_canonical: safe path rejected: ' + safe);
     if (canonicalRequestTarget(safe) !== safe) fail('path_canonical: safe path changed: ' + safe);
   }
   if (canonicalRequestTarget('/v1/%%32fwallet/config') !== null) fail('path_canonical: decoding must not build %2f');

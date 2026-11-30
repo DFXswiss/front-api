@@ -57,6 +57,11 @@ no 100ms rule. Those routes belong to the upstream HTTP backend, not to this pro
 This repository does not name them.
 `/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`. This prefix is matched without regard to case.
 
+Every **known** HTTP response must finish within 100ms. Forwarding a known
+route is forbidden because that cannot guarantee 100ms. A slower known
+response is a hard bug: the process answers `503` `response deadline
+exceeded`, emits an `ERROR` log, and CI fails.
+
 ## Request paths
 
 Before routing, every HTTP request path is checked. The process answers `400` with the JSON body `{"statusCode": 400, "message": "invalid path"}` and forwards nothing when the path:
@@ -75,11 +80,6 @@ Upgrade requests (for example WebSocket) go through the same check. An upgrade w
 ## Forwarding headers
 
 On every forwarded HTTP request, including upgrades tunnelled to `BACKEND_URL`, the client's `X-Forwarded-For`, `X-Real-IP` and `Forwarded` headers are removed, and `X-Forwarded-For` is set to the socket address of the connection. `CF-Connecting-IP` is forwarded unchanged.
-
-Every **known** HTTP response must finish within 100ms. Forwarding a known
-route is forbidden because that cannot guarantee 100ms. A slower known
-response is a hard bug: the process answers `503` `response deadline
-exceeded`, emits an `ERROR` log, and CI fails.
 
 ## Images
 
