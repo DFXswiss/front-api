@@ -155,8 +155,12 @@ function localVersion() {
   return { commit: 'front-api', startedAt: STARTED, upstreams: upstreamStatus(Date.now()) };
 }
 
+// Absolute deadline from the call, not socket inactivity: an upstream that
+// trickles its body cannot stretch a background request past `ms`.
 function attachRequestTimeout(req, ms, onTimeout) {
-  req.setTimeout(ms, onTimeout);
+  const timer = setTimeout(onTimeout, ms);
+  timer.unref();
+  req.once('close', () => clearTimeout(timer));
 }
 
 function canWrite(res) {
@@ -232,6 +236,7 @@ function getUpstreamJson(baseUrl, urlPath) {
       },
       (resp) => {
         const chunks = [];
+        resp.on('error', reject);
         resp.on('data', (c) => chunks.push(c));
         resp.on('end', () => {
           const raw = Buffer.concat(chunks).toString('utf8');

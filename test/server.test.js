@@ -393,8 +393,24 @@ async function main() {
   await checkUpstream({ name: 'empty', url: versionStubUrl });
   if (!upstreamSeen.has('empty') || upstreamSeen.get('empty').commit !== null) fail('upstream_status empty 200 is seen');
   await close(versionStub);
+  const trickleSockets = [];
+  const trickle = http.createServer((req, res) => {
+    trickleSockets.push(req.socket);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.write('{');
+    const tick = setInterval(() => res.write(' '), 10);
+    res.on('close', () => clearInterval(tick));
+  });
+  const trickleUrl = 'http://127.0.0.1:' + (await listen(trickle));
+  const trickleStart = Date.now();
+  await checkUpstream({ name: 'trickle', url: trickleUrl });
+  const trickleMs = Date.now() - trickleStart;
+  if (upstreamSeen.has('trickle')) fail('upstream_status trickling body must not count as seen');
+  if (trickleMs > REQUEST_TIMEOUT_MS + 100) fail('upstream_status trickling body must hit the absolute deadline: ' + trickleMs + 'ms');
+  for (const sock of trickleSockets) sock.destroy();
+  await close(trickle);
   await checkUpstreams();
-  for (const name of ['non200', 'refused', 'typed', 'empty']) upstreamSeen.delete(name);
+  for (const name of ['non200', 'refused', 'typed', 'empty', 'trickle']) upstreamSeen.delete(name);
   const hi = highlightJson({ a: 'b&<>', k: 'v' });
   if (hi.indexOf('&amp;') < 0 || hi.indexOf('&lt;') < 0 || hi.indexOf('class="k"') < 0) fail('highlightJson');
 
