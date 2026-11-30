@@ -261,6 +261,12 @@ async function main() {
     server,
     isWalletPath,
     proxyWallet,
+    upstreamStatus,
+    upstreamSeen,
+    UPSTREAM_CHECKS,
+    UPSTREAM_STALE_MS,
+    checkUpstream,
+    checkUpstreams,
   } = s;
 
   if (maybeExitAfterBoot() !== false) fail('maybeExitAfterBoot off');
@@ -338,6 +344,57 @@ async function main() {
   if (cacheKey({ method: 'GET', url: undefined }) !== 'GET /') fail('cacheKey empty');
 
   if (localVersion().commit !== 'front-api') fail('localVersion');
+
+  // upstream_status: /version reports each upstream from the last background
+  // probe; the /version request itself never waits on an upstream.
+  if (UPSTREAM_CHECKS.length !== 1 || UPSTREAM_CHECKS[0].name !== 'backend') fail('upstream_status checks');
+  if (UPSTREAM_CHECKS[0].url !== process.env.BACKEND_URL) fail('upstream_status backend url');
+  if (UPSTREAM_STALE_MS !== 30000) fail('upstream_status stale default');
+  const unseen = localVersion().upstreams.backend;
+  if (unseen.status !== 'down' || unseen.commit !== null || unseen.startedAt !== null || unseen.seenAt !== null) {
+    fail('upstream_status before first probe must be down');
+  }
+  let versionReply = { commit: 'backend-sha', startedAt: '2026-01-01T00:00:00.000Z' };
+  const versionStub = http.createServer(
+    jsonHandler({
+      '/version': (req, res) => {
+        if (versionReply === 503) {
+          res.writeHead(503, { 'content-type': 'application/json' });
+          res.end('{}');
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(versionReply === '' ? '' : JSON.stringify(versionReply));
+      },
+    }),
+  );
+  const versionStubUrl = 'http://127.0.0.1:' + (await listen(versionStub));
+  await checkUpstream({ name: 'backend', url: versionStubUrl });
+  const upNow = localVersion().upstreams.backend;
+  if (upNow.status !== 'up' || upNow.commit !== 'backend-sha' || upNow.startedAt !== '2026-01-01T00:00:00.000Z') {
+    fail('upstream_status after a successful probe must be up');
+  }
+  if (typeof upNow.seenAt !== 'string') fail('upstream_status seenAt');
+  const seenAtMs = upstreamSeen.get('backend').seenAt;
+  if (upstreamStatus(seenAtMs + UPSTREAM_STALE_MS).backend.status !== 'up') fail('upstream_status at the stale bound');
+  const stale = upstreamStatus(seenAtMs + UPSTREAM_STALE_MS + 1).backend;
+  if (stale.status !== 'down' || stale.commit !== 'backend-sha') fail('upstream_status stale must be down');
+  versionReply = 503;
+  await checkUpstream({ name: 'non200', url: versionStubUrl });
+  if (upstreamSeen.has('non200')) fail('upstream_status non-200 must not count as seen');
+  await checkUpstream({ name: 'refused', url: 'http://127.0.0.1:9' });
+  if (upstreamSeen.has('refused')) fail('upstream_status error must not count as seen');
+  versionReply = { commit: 1, startedAt: ['x'] };
+  await checkUpstream({ name: 'typed', url: versionStubUrl });
+  if (upstreamSeen.get('typed').commit !== null || upstreamSeen.get('typed').startedAt !== null) {
+    fail('upstream_status non-string fields must be null');
+  }
+  versionReply = '';
+  await checkUpstream({ name: 'empty', url: versionStubUrl });
+  if (!upstreamSeen.has('empty') || upstreamSeen.get('empty').commit !== null) fail('upstream_status empty 200 is seen');
+  await close(versionStub);
+  await checkUpstreams();
+  for (const name of ['non200', 'refused', 'typed', 'empty']) upstreamSeen.delete(name);
   const hi = highlightJson({ a: 'b&<>', k: 'v' });
   if (hi.indexOf('&amp;') < 0 || hi.indexOf('&lt;') < 0 || hi.indexOf('class="k"') < 0) fail('highlightJson');
 
@@ -759,6 +816,7 @@ async function main() {
 
     got = await request(port, 'GET', '/version');
     if (got.status !== 200 || got.body.indexOf('front-api') < 0) fail('version json');
+    if (JSON.parse(got.body).upstreams.backend.commit !== 'backend-sha') fail('upstream_status in version json');
     got = await request(port, 'GET', '/version', undefined, { accept: 'text/html' });
     if (String(got.headers['content-type']).indexOf('text/html') < 0) fail('version html');
     got = await request(port, 'HEAD', '/version', undefined, { accept: 'text/html' });

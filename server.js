@@ -30,6 +30,16 @@ function outboundTimeoutMs(raw) {
 }
 const REQUEST_TIMEOUT_MS = outboundTimeoutMs(orFallback(process.env.REQUEST_TIMEOUT_MS, MAX_RESPONSE_MS));
 const STARTED = new Date().toISOString();
+const UPSTREAM_CHECK_INTERVAL_MS = +(orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000));
+const UPSTREAM_STALE_MS = +(orFallback(process.env.UPSTREAM_STALE_MS, 30000));
+
+// Upstreams whose GET /version is probed in the background and reported under
+// `upstreams` in this process's own /version. Another upstream is one more
+// entry here; the /version request itself never waits on any of them.
+const UPSTREAM_CHECKS = [
+  { name: 'backend', url: BACKEND },
+];
+const upstreamSeen = new Map();
 
 // Public GET list roots this layer may answer from cache. A request with an
 // Authorization header or a query string is forwarded, not answered from this
@@ -121,8 +131,28 @@ function putCache(key, status, headers, body) {
   putCache('GET /v1/statistic/status', 200, headers, Buffer.from(JSON.stringify(nested)));
 }
 
+function stringOrNull(value) {
+  return typeof value === 'string' ? value : null;
+}
+
+// `up` only while the last successful probe is at most UPSTREAM_STALE_MS old.
+function upstreamStatus(now) {
+  const upstreams = {};
+  for (const check of UPSTREAM_CHECKS) {
+    const seen = upstreamSeen.get(check.name);
+    const isFresh = seen !== undefined && now - seen.seenAt <= UPSTREAM_STALE_MS;
+    upstreams[check.name] = {
+      status: isFresh ? 'up' : 'down',
+      commit: seen?.commit ?? null,
+      startedAt: seen?.startedAt ?? null,
+      seenAt: seen ? new Date(seen.seenAt).toISOString() : null,
+    };
+  }
+  return upstreams;
+}
+
 function localVersion() {
-  return { commit: 'front-api', startedAt: STARTED };
+  return { commit: 'front-api', startedAt: STARTED, upstreams: upstreamStatus(Date.now()) };
 }
 
 function attachRequestTimeout(req, ms, onTimeout) {
@@ -187,8 +217,12 @@ function attachPoolGuards(p) {
 }
 
 function getBackendJson(urlPath) {
+  return getUpstreamJson(BACKEND, urlPath);
+}
+
+function getUpstreamJson(baseUrl, urlPath) {
   return new Promise((resolve, reject) => {
-    const target = new URL(BACKEND);
+    const target = new URL(baseUrl);
     const req = http.request(
       {
         hostname: target.hostname,
@@ -489,6 +523,28 @@ function proxyWallet(req, res) {
   req.pipe(p);
 }
 
+async function checkUpstream(check) {
+  try {
+    const got = await getUpstreamJson(check.url, '/version');
+    if (got.status !== 200) {
+      console.error('upstream check', check.name, 'status', got.status);
+      return;
+    }
+    const version = got.json ?? {};
+    upstreamSeen.set(check.name, {
+      commit: stringOrNull(version.commit),
+      startedAt: stringOrNull(version.startedAt),
+      seenAt: Date.now(),
+    });
+  } catch (err) {
+    console.error('upstream check', check.name, err.message);
+  }
+}
+
+function checkUpstreams() {
+  return Promise.all(UPSTREAM_CHECKS.map(checkUpstream));
+}
+
 function cacheRefreshPaths() {
   const roots = [...CACHE_PREFIXES];
   const paths = swaggerSpec?.paths;
@@ -614,6 +670,8 @@ function boot() {
   server.listen(PORT, BIND, () => {
     console.log(`front-api listening on ${BIND}:${PORT}` + (pool ? ' db-read on' : ''));
     refreshSwagger().then(() => refreshCache());
+    checkUpstreams();
+    setInterval(checkUpstreams, UPSTREAM_CHECK_INTERVAL_MS).unref();
     setInterval(refreshSwagger, 10 * 60 * 1000).unref();
     setInterval(refreshCache, 60 * 1000).unref();
   });
@@ -676,6 +734,13 @@ module.exports = {
   getCached,
   highlightJson,
   localVersion,
+  upstreamStatus,
+  upstreamSeen,
+  UPSTREAM_CHECKS,
+  UPSTREAM_STALE_MS,
+  checkUpstream,
+  checkUpstreams,
+  getUpstreamJson,
   sendJson,
   sendVersion,
   attachRequestTimeout,
