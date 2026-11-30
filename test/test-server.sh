@@ -81,7 +81,7 @@ fi
 if ! awk '/server.on\('\''upgrade'\''/,/^}\);$/' "$server_js" | head -n 4 | grep -Fq 'applyCanonicalTarget(req)'; then
   fail "path_canonical: the path check must be the first step of the upgrade handler"
 fi
-if grep -Fq "(url ?? '/').split('?')[0].toLowerCase()" "$server_js" || grep -Fq "const url = req.url ?? '/';" "$server_js" || grep -Fq "path: req.url ?? '/'," "$server_js"; then
+if grep -Fq "(url ?? '/').split('?')[0].toLowerCase()" "$server_js" || grep -Fq "req.url ?? '/'" "$server_js"; then
   fail "path_canonical: routing after applyCanonicalTarget must not re-add a missing-url fallback"
 fi
 grep -q 'path_canonical' "$test_js" || fail "path_canonical: pin missing"
@@ -179,7 +179,7 @@ fi
 if grep -Fq 'return isCacheable(req)' "$server_js"; then
   fail "known_local: listed check must not reuse isCacheable"
 fi
-grep -Fq "(req.url ?? '/')" "$server_js" || fail "known_local: request path fallback must use ??"
+grep -Fq "const raw = url ?? '/';" "$server_js" || fail "known_local: the one missing-url fallback (in applyCanonicalTarget) must use ??"
 grep -Fq "if (!isKnownLocalRequest(req))" "$server_js" || fail "known_local: budget must not wrap forwarded requests"
 grep -Fq "forbidden** to" "$repo_root/CONTRIBUTING.md" || fail "known_local: CONTRIBUTING must forbid waiting on the backend for known routes"
 grep -Fq "no** 100ms" "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must say forwarded requests have no 100ms rule"

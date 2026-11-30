@@ -334,7 +334,6 @@ async function main() {
   if (isCacheable({ method: 'GET', url: '/v1/asset/1', headers: {} })) fail('nested path without swagger snapshot is not cacheable');
   if (isCacheable({ method: 'GET', url: '/', headers: {} })) fail('GET / is not JSON cache');
   if (isCacheable({ method: 'HEAD', url: '/', headers: {} })) fail('HEAD / is not JSON cache');
-  if (isCacheable({ method: 'GET', url: undefined, headers: {} })) fail('undefined url GET / not cacheable');
   if (!isCacheable({ method: 'HEAD', url: '/v1/asset', headers: {} })) fail('cache HEAD asset');
   if (!isCacheable({ method: 'GET', url: '/version', headers: {} })) fail('cache version');
   if (isCacheable({ method: 'PUT', url: '/v1/asset', headers: {} })) fail('cache PUT');
@@ -343,7 +342,6 @@ async function main() {
   if (cacheKey({ method: 'GET', url: '/a' }) !== 'GET /a') fail('cacheKey');
   if (cacheKey({ method: 'HEAD', url: '/v1/asset' }) !== 'GET /v1/asset') fail('cacheKey HEAD shares GET');
   if (cacheKey({ method: 'GET', url: '/v1/asset?x=1' }) !== 'GET /v1/asset') fail('cacheKey query');
-  if (cacheKey({ method: 'GET', url: undefined }) !== 'GET /') fail('cacheKey empty');
 
   // path_canonical: unsafe paths are rejected, the rest is routed on the
   // forwarded target.

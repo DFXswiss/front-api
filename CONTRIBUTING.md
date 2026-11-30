@@ -228,7 +228,8 @@ Missing any applicable item = changes requested.
   that decode is rejected, never decoded again. Routing decisions read the same target that is
   forwarded; do not route on one form of the path and forward another.
   Code after that step reads the checked `req.url` and adds no
-  missing-URL fallback.
+  missing-URL fallback (no `req.url ?? '/'`, also not in exported helpers
+  such as `cacheKey` and `isCacheable`).
 - Forwarded requests, including tunnelled upgrades, get their headers from
   `forwardHeaders`: client
   `X-Forwarded-For`, `X-Real-IP` and `Forwarded` are dropped and

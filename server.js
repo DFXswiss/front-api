@@ -78,13 +78,13 @@ try {
 
 function cacheKey(req) {
   const method = req.method === 'HEAD' ? 'GET' : req.method;
-  return method + ' ' + (req.url ?? '/').split('?')[0];
+  return method + ' ' + req.url.split('?')[0];
 }
 
 function isCacheable(req) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   if (req.headers.authorization) return false;
-  const path = (req.url ?? '/').split('?')[0];
+  const path = req.url.split('?')[0];
   if (path === '/') return false;
   return isLocallyFilledPath(path);
 }
