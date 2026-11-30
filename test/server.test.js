@@ -263,6 +263,7 @@ async function main() {
     isWalletPath,
     proxyWallet,
     isUnsafePath,
+    applyCanonicalTarget,
     decodeUnreservedEscapes,
     canonicalRequestTarget,
     rejectInvalidPath,
@@ -382,6 +383,16 @@ async function main() {
   if (canonicalRequestTarget(keptQuery) !== keptQuery) fail('path_canonical: query string must stay unchanged');
   if (canonicalRequestTarget('/v1/%77allet?x=%77') !== '/v1/wallet?x=%77') fail('path_canonical: query string not decoded');
   if (canonicalRequestTarget('/v1/../x?y=1') !== null) fail('path_canonical: path before query is checked');
+  const noUrlTarget = { url: undefined };
+  if (!applyCanonicalTarget(noUrlTarget) || noUrlTarget.url !== '/') fail('path_canonical: missing url becomes the checked target /');
+  const encodedTarget = { url: '/v1/%77allet?x=%77' };
+  if (!applyCanonicalTarget(encodedTarget) || encodedTarget.url !== '/v1/wallet?x=%77') {
+    fail('path_canonical: req.url becomes the canonical target');
+  }
+  const unsafeTarget = { url: '/v1/../wallet' };
+  if (applyCanonicalTarget(unsafeTarget) || unsafeTarget.url !== '/v1/../wallet') {
+    fail('path_canonical: an unsafe target is rejected and left unchanged');
+  }
   const badPathRes = fakeRes();
   rejectInvalidPath(badPathRes);
   if (badPathRes.status !== 400) fail('path_canonical: 400 status');
@@ -1032,6 +1043,22 @@ async function main() {
     await sleep(40);
     if (!listedUp.destroyed) fail('listed upgrade must close locally');
     if (seen.length !== listedUpConnects) fail('listed upgrade must not reach the backend');
+
+    // path_canonical: an upgrade routes on the same checked target as a request.
+    for (const unsafeUpUrl of ['/v1/../socket', '/socket%2f..', '//socket']) {
+      const unsafeUp = new net.Socket();
+      const unsafeUpConnects = seen.length;
+      server.emit('upgrade', { method: 'GET', url: unsafeUpUrl, httpVersion: '1.1', headers: {} }, unsafeUp, Buffer.alloc(0));
+      await sleep(40);
+      if (!unsafeUp.destroyed) fail('path_canonical: unsafe upgrade must close locally: ' + unsafeUpUrl);
+      if (seen.length !== unsafeUpConnects) fail('path_canonical: unsafe upgrade must not reach the backend: ' + unsafeUpUrl);
+    }
+    const encodedListedUp = new net.Socket();
+    const encodedListedUpConnects = seen.length;
+    server.emit('upgrade', { method: 'GET', url: '/v1/%61sset', httpVersion: '1.1', headers: {} }, encodedListedUp, Buffer.alloc(0));
+    await sleep(40);
+    if (!encodedListedUp.destroyed) fail('path_canonical: encoded listed upgrade must close locally');
+    if (seen.length !== encodedListedUpConnects) fail('path_canonical: encoded listed upgrade must not reach the backend');
 
     const upClient = new net.Socket();
     server.emit(

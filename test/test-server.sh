@@ -64,10 +64,18 @@ grep -Fq "if (path.includes('\\\\')) return true;" "$server_js" || fail "path_ca
 grep -Fq "segment === '.' || segment === '..'" "$server_js" || fail "path_canonical: dot segments must be rejected"
 grep -Fq 'if (isUnsafePath(decoded)) return null;' "$server_js" || fail "path_canonical: decoded path must be checked again"
 grep -Fq "message: 'invalid path'" "$server_js" || fail "path_canonical: 400 JSON body missing"
+grep -q 'function applyCanonicalTarget' "$server_js" || fail "path_canonical: single canonical target step missing"
 grep -Fq 'const canonicalTarget = canonicalRequestTarget(req.url);' "$server_js" || fail "path_canonical: check must run before routing"
 grep -Fq 'req.url = canonicalTarget;' "$server_js" || fail "path_canonical: routing and forwarding must use the same target"
-if ! awk '/^const server = http.createServer/,/^}\);$/' "$server_js" | head -n 3 | grep -Fq 'canonicalRequestTarget(req.url)'; then
+[ "$(grep -cF 'canonicalRequestTarget(req.url)' "$server_js")" = 1 ] || fail "path_canonical: request targets are checked in exactly one place"
+if ! awk '/^const server = http.createServer/,/^}\);$/' "$server_js" | head -n 3 | grep -Fq 'applyCanonicalTarget(req)'; then
   fail "path_canonical: the path check must be the first step of the request handler"
+fi
+if ! awk '/server.on\('\''upgrade'\''/,/^}\);$/' "$server_js" | head -n 4 | grep -Fq 'applyCanonicalTarget(req)'; then
+  fail "path_canonical: the path check must be the first step of the upgrade handler"
+fi
+if grep -Fq "(url ?? '/').split('?')[0].toLowerCase()" "$server_js" || grep -Fq "const url = req.url ?? '/';" "$server_js"; then
+  fail "path_canonical: routing after applyCanonicalTarget must not re-add a missing-url fallback"
 fi
 grep -q 'path_canonical' "$test_js" || fail "path_canonical: pin missing"
 grep -Fq "const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded'];" "$server_js" || fail "forwarded_for: client forwarding headers must be dropped"

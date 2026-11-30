@@ -69,6 +69,8 @@ Before routing, every HTTP request path is checked. The process answers `400` wi
 
 A percent-encoded unreserved character (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`) is decoded before routing, and the decoded path is checked again. The local-or-forward decision and the wallet-or-backend decision are made on that path, and exactly that path is forwarded. The query string is not checked and is forwarded unchanged.
 
+Upgrade requests (for example WebSocket) go through the same check. An upgrade with an invalid path is closed locally and is never tunnelled to `BACKEND_URL`.
+
 ## Forwarding headers
 
 On every forwarded HTTP request, the client's `X-Forwarded-For`, `X-Real-IP` and `Forwarded` headers are removed, and `X-Forwarded-For` is set to the socket address of the connection. `CF-Connecting-IP` is forwarded unchanged.

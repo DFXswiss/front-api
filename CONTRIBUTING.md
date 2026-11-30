@@ -216,11 +216,15 @@ Missing any applicable item = changes requested.
   of a known route exceed 100ms. `REQUEST_TIMEOUT_MS` may only lower
   background outbound waits for cache/swagger refresh, never raise them
   above 100ms. Do not attach that budget to forwarded unknown requests.
-- Every HTTP request path passes `canonicalRequestTarget` before routing. An
+- Every HTTP request and upgrade path passes `applyCanonicalTarget` (the only
+  caller of `canonicalRequestTarget` on `req.url`) before routing. An
   unsafe path (not starting with `/`, `//`, a `.` or `..` segment, `%2f`,
   `%2e` or `%5c` in any case, a backslash) is a local `400` `invalid path`
-  and is never forwarded. Routing decisions read the same target that is
+  and is never forwarded; an unsafe upgrade is closed locally and never
+  tunnelled. Routing decisions read the same target that is
   forwarded; do not route on one form of the path and forward another.
+  Code after that step reads the checked `req.url` and adds no
+  missing-URL fallback.
 - Forwarded requests get their headers from `forwardHeaders`: client
   `X-Forwarded-For`, `X-Real-IP` and `Forwarded` are dropped and
   `X-Forwarded-For` is the socket address. `CF-Connecting-IP` is passed

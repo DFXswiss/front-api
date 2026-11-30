@@ -263,10 +263,11 @@ function isLocallyFilledPath(path) {
   return swaggerListsGet(p);
 }
 
+// req.url is the target checked by applyCanonicalTarget.
 function isKnownLocalRequest(req) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   if (req.headers.authorization !== undefined) return false;
-  const url = req.url ?? '/';
+  const url = req.url;
   if (url.includes('?')) return false;
   return isLocallyFilledPath(url);
 }
@@ -449,6 +450,17 @@ function canonicalRequestTarget(url) {
   return decoded + query;
 }
 
+// The single place where a request target is checked. On success req.url is
+// replaced with the canonical target, so every later routing step and the
+// forwarded request read the same, already checked string. Both the request
+// and the upgrade handler call this before any routing decision.
+function applyCanonicalTarget(req) {
+  const canonicalTarget = canonicalRequestTarget(req.url);
+  if (canonicalTarget === null) return false;
+  req.url = canonicalTarget;
+  return true;
+}
+
 function rejectInvalidPath(res) {
   sendJson(res, 400, { statusCode: 400, message: 'invalid path' }, 'local');
 }
@@ -504,9 +516,10 @@ function proxy(req, res) {
 }
 
 // Case-insensitive because upstream route matching is case-insensitive; the
-// forwarded path keeps its case.
+// forwarded path keeps its case. `url` is the target checked by
+// applyCanonicalTarget.
 function isWalletPath(url) {
-  const path = (url ?? '/').split('?')[0].toLowerCase();
+  const path = url.split('?')[0].toLowerCase();
   return path === '/v1/wallet' || path.startsWith('/v1/wallet/');
 }
 
@@ -574,13 +587,10 @@ async function refreshCache() {
 }
 
 const server = http.createServer((req, res) => {
-  const canonicalTarget = canonicalRequestTarget(req.url);
-  if (canonicalTarget === null) {
+  if (!applyCanonicalTarget(req)) {
     rejectInvalidPath(res);
     return;
   }
-  // Routing and forwarding below read this same target.
-  req.url = canonicalTarget;
   if (isWalletPath(req.url)) {
     proxyWallet(req, res);
     return;
@@ -590,7 +600,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   attachResponseBudget(req, res);
-  const path = (req.url ?? '/').split('?')[0];
+  const path = req.url.split('?')[0];
   if (path === '/version') {
     sendVersion(req, res, localVersion(), 'local');
     return;
@@ -642,6 +652,11 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('upgrade', (req, socket, head) => {
+  // An unsafe upgrade target is closed locally and never tunnelled.
+  if (!applyCanonicalTarget(req)) {
+    socket.destroy();
+    return;
+  }
   if (isWalletPath(req.url)) {
     if (!socket.destroyed) socket.destroy();
     return;
@@ -737,6 +752,7 @@ module.exports = {
   isUnsafePath,
   decodeUnreservedEscapes,
   canonicalRequestTarget,
+  applyCanonicalTarget,
   rejectInvalidPath,
   forwardHeaders,
   proxy,
