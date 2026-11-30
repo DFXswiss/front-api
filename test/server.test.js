@@ -373,11 +373,39 @@ async function main() {
     '/v1/wallet%',
     '/v1/wallet%4',
     '/v1/%zzwallet',
+    '/v1/wallet#x',
+    '/v1/wallet#',
+    '/v1/%77allet#',
+    '/v1/asset#',
+    '/v1/wallet;x',
+    '/v1/wallet;',
+    '/v1/%77allet;x',
+    '/v1/asset;',
+    '/v1/wallet x',
+    '/v1/wallet ',
+    '/v1/wallet\t',
+    '/v1/wallet ',
+    '/v1/asset ',
+    '/v1/wallet[x]',
+    '/v1/wallet]',
+    '/v1/wallet|x',
+    '/v1/wallet"',
+    '/v1/walletä',
   ]) {
     if (isSafePath(unsafe)) fail('path_canonical: unsafe path accepted: ' + unsafe);
     if (canonicalRequestTarget(unsafe) !== null) fail('path_canonical: unsafe target accepted: ' + unsafe);
   }
-  for (const safe of ['/', '/v1/asset', '/v1/wallet', '/v1/wallet/', '/v1/asset/x.json', '/v1/asset/..x', '/v1/asset/.x']) {
+  for (const safe of [
+    '/',
+    '/v1/asset',
+    '/v1/wallet',
+    '/v1/wallet/',
+    '/v1/asset/x.json',
+    '/v1/asset/..x',
+    '/v1/asset/.x',
+    "/v1/a-b_c.d~e!f$g&h'i(j)k*l+m,n=o:p@q",
+    '/v1/a%20b%23c%3Bd',
+  ]) {
     if (!isSafePath(safe)) fail('path_canonical: safe path rejected: ' + safe);
     if (canonicalRequestTarget(safe) !== safe) fail('path_canonical: safe path changed: ' + safe);
   }
@@ -645,6 +673,11 @@ async function main() {
         '/v1/%%377allet/config',
         '/v1/%%361sset',
         '/v1/%wallet/config',
+        '/v1/wallet#x',
+        '/v1/%77allet#',
+        '/v1/asset#',
+        '/v1/wallet;x',
+        '/v1/asset;',
       ]) {
         const walletBefore = walletHits.length;
         const backendBefore = seen.length;
@@ -1071,6 +1104,14 @@ async function main() {
       '/v1/%%377allet/config',
       '/v1/%%361sset',
       '/v1/%%32fwallet/config',
+      '/v1/wallet#x',
+      '/v1/%77allet#',
+      '/v1/asset#',
+      '/v1/wallet;x',
+      '/v1/asset;',
+      '/v1/wallet x',
+      '/v1/wallet ',
+      '/v1/wallet[x]',
     ]) {
       const unsafeUp = new net.Socket();
       const unsafeUpConnects = seen.length;

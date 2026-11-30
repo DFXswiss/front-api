@@ -414,6 +414,11 @@ const ENCODED_SEPARATOR = /%(2f|2e|5c)/i;
 const MALFORMED_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
 const PERCENT_ESCAPE = /%([0-9A-Fa-f]{2})/g;
 const UNRESERVED_CHAR = /^[A-Za-z0-9\-._~]$/;
+// RFC 3986 3.3 path characters: unreserved, sub-delims, `:`, `@`, `/` and `%`
+// (escapes are checked by MALFORMED_ESCAPE), without `;`. Everything else, for
+// example a space, `[`, `]`, `|`, a control character or a byte above 0x7e such
+// as U+00A0 (trimmed by Node's legacy url.parse), is never accepted.
+const PATH_CHARS = /^[A-Za-z0-9\-._~!$&'()*+,=:@%/]*$/;
 
 function splitRequestTarget(url) {
   const raw = url ?? '/';
@@ -428,6 +433,13 @@ function isSafePath(path) {
   if (!path.startsWith('/')) return false;
   if (path.includes('//')) return false;
   if (path.includes('\\')) return false;
+  // `#` starts a fragment for parseurl/url.parse: `/v1/wallet#x` is
+  // `/v1/wallet` there, but not here.
+  if (path.includes('#')) return false;
+  // `;` starts path parameters that Tomcat, Jetty or Spring strip:
+  // `/v1/wallet;x` is `/v1/wallet` there, but not here.
+  if (path.includes(';')) return false;
+  if (!PATH_CHARS.test(path)) return false;
   if (ENCODED_SEPARATOR.test(path)) return false;
   if (MALFORMED_ESCAPE.test(path)) return false;
   return path.split('/').every((segment) => segment !== '.' && segment !== '..');

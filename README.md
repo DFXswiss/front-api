@@ -71,6 +71,9 @@ Before routing, every HTTP request path is checked. The process answers `400` wi
 - has a `.` or `..` segment,
 - contains `%2f`, `%2e` or `%5c` in any case,
 - contains a backslash,
+- contains a `#` (for example `/v1/wallet#x`, which an upstream reads as `/v1/wallet`),
+- contains a `;` (for example `/v1/wallet;x`, which upstreams that strip path parameters read as `/v1/wallet`),
+- contains any other character outside the RFC 3986 path characters (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`, `!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`, `,`, `=`, `:`, `@`, `/`, `%`), for example a space, `[`, `]`, `|`, a control character or a non-ASCII character such as a no-break space; such characters must be percent-encoded,
 - contains a `%` that is not followed by two hex digits (for example `%%377`).
 
 A percent-encoded unreserved character (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`) is decoded once before routing, and the decoded path is checked again. The path is also rejected if the decoded path still holds an escape of an unreserved character, so no second decoding step by an upstream can turn the path into a different route. The local-or-forward decision and the wallet-or-backend decision are made on that path, and exactly that path is forwarded. The query string is not checked and is forwarded unchanged.

@@ -219,7 +219,9 @@ Missing any applicable item = changes requested.
 - Every HTTP request and upgrade path passes `applyCanonicalTarget` (the only
   caller of `canonicalRequestTarget` on `req.url`) before routing. An
   unsafe path (not starting with `/`, `//`, a `.` or `..` segment, `%2f`,
-  `%2e` or `%5c` in any case, a backslash, a `%` not followed by two hex
+  `%2e` or `%5c` in any case, a backslash, a `#`, a `;`, any other
+  character outside the RFC 3986 path characters `PATH_CHARS` such as a
+  space, `[`, `]` or U+00A0, a `%` not followed by two hex
   digits) is a local `400` `invalid path` and is never forwarded; an unsafe
   upgrade is closed locally and never tunnelled. Unreserved escapes are
   decoded exactly once; a path that still holds an unreserved escape after
