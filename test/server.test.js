@@ -265,6 +265,7 @@ async function main() {
     isUnsafePath,
     applyCanonicalTarget,
     decodeUnreservedEscapes,
+    hasUnreservedEscape,
     canonicalRequestTarget,
     rejectInvalidPath,
     forwardHeaders,
@@ -364,6 +365,14 @@ async function main() {
     '/v1%5cwallet/config',
     '/v1%5Cwallet/config',
     '/v1\\wallet/config',
+    '/v1/%%377allet/config',
+    '/v1/%%361sset',
+    '/v1/%%32fwallet/config',
+    '/v1/%7%37allet/config',
+    '/v1/%wallet/config',
+    '/v1/wallet%',
+    '/v1/wallet%4',
+    '/v1/%zzwallet',
   ]) {
     if (!isUnsafePath(unsafe)) fail('path_canonical: unsafe path accepted: ' + unsafe);
     if (canonicalRequestTarget(unsafe) !== null) fail('path_canonical: unsafe target accepted: ' + unsafe);
@@ -374,6 +383,13 @@ async function main() {
   }
   if (canonicalRequestTarget('/v1/%%32fwallet/config') !== null) fail('path_canonical: decoding must not build %2f');
   if (canonicalRequestTarget('/v1/%%32e%%32e/wallet') !== null) fail('path_canonical: decoding must not build %2e');
+  if (canonicalRequestTarget('/v1/%%377allet/config') !== null) fail('path_canonical: decoding must not build %77 (wallet)');
+  if (canonicalRequestTarget('/v1/%%361sset') !== null) fail('path_canonical: decoding must not build %61 (listed asset)');
+  if (canonicalRequestTarget('/v1/%2577allet/config') !== '/v1/%2577allet/config') {
+    fail('path_canonical: an escaped % stays escaped and is not decoded a second time');
+  }
+  if (!hasUnreservedEscape('/v1/%77allet') || !hasUnreservedEscape('/v1/%7e')) fail('path_canonical: unreserved escape left is detected');
+  if (hasUnreservedEscape('/v1/wallet') || hasUnreservedEscape('/v1/a%20b%25')) fail('path_canonical: reserved escapes are not unreserved');
   if (canonicalRequestTarget(undefined) !== '/') fail('path_canonical: missing url is /');
   if (canonicalRequestTarget('/v1/%77allet/config') !== '/v1/wallet/config') fail('path_canonical: unreserved escape decoded');
   if (canonicalRequestTarget('/v1/%61sset') !== '/v1/asset') fail('path_canonical: unreserved escape decoded to a listed path');
@@ -626,6 +642,9 @@ async function main() {
         '/v1//wallet/config',
         'http://evil/v1/wallet/config',
         '/v1/%%32fwallet/config',
+        '/v1/%%377allet/config',
+        '/v1/%%361sset',
+        '/v1/%wallet/config',
       ]) {
         const walletBefore = walletHits.length;
         const backendBefore = seen.length;
@@ -1045,7 +1064,14 @@ async function main() {
     if (seen.length !== listedUpConnects) fail('listed upgrade must not reach the backend');
 
     // path_canonical: an upgrade routes on the same checked target as a request.
-    for (const unsafeUpUrl of ['/v1/../socket', '/socket%2f..', '//socket']) {
+    for (const unsafeUpUrl of [
+      '/v1/../socket',
+      '/socket%2f..',
+      '//socket',
+      '/v1/%%377allet/config',
+      '/v1/%%361sset',
+      '/v1/%%32fwallet/config',
+    ]) {
       const unsafeUp = new net.Socket();
       const unsafeUpConnects = seen.length;
       server.emit('upgrade', { method: 'GET', url: unsafeUpUrl, httpVersion: '1.1', headers: {} }, unsafeUp, Buffer.alloc(0));
@@ -1059,6 +1085,40 @@ async function main() {
     await sleep(40);
     if (!encodedListedUp.destroyed) fail('path_canonical: encoded listed upgrade must close locally');
     if (seen.length !== encodedListedUpConnects) fail('path_canonical: encoded listed upgrade must not reach the backend');
+
+    // forwarded_for: a tunnelled upgrade gets its headers from forwardHeaders,
+    // so the backend sees the socket address and none of the client claims.
+    const fwdUp = new net.Socket();
+    server.emit(
+      'upgrade',
+      {
+        method: 'GET',
+        url: '/socket?forwarded_for=1',
+        httpVersion: '1.1',
+        headers: {
+          'x-forwarded-for': '198.51.100.1',
+          'x-real-ip': '198.51.100.2',
+          forwarded: 'for=198.51.100.3',
+          'cf-connecting-ip': '203.0.113.7',
+        },
+        socket: { remoteAddress: '192.0.2.44' },
+      },
+      fwdUp,
+      Buffer.alloc(0),
+    );
+    await sleep(60);
+    const fwdUpRow = seen.find((row) => row.url === '/socket?forwarded_for=1');
+    if (!fwdUpRow) {
+      fail('forwarded_for: upgrade must be tunnelled to the backend');
+    } else {
+      if (fwdUpRow.headers['x-forwarded-for'] !== '192.0.2.44') fail('forwarded_for: upgrade X-Forwarded-For from socket');
+      if (fwdUpRow.headers['x-real-ip'] !== undefined || fwdUpRow.headers.forwarded !== undefined) {
+        fail('forwarded_for: upgrade X-Real-IP / Forwarded removed');
+      }
+      if (fwdUpRow.headers['cf-connecting-ip'] !== '203.0.113.7') fail('forwarded_for: upgrade CF-Connecting-IP unchanged');
+    }
+    fwdUp.destroy();
+    await sleep(20);
 
     const upClient = new net.Socket();
     server.emit(

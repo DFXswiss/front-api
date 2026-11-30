@@ -62,7 +62,9 @@ grep -Fq "if (!path.startsWith('/')) return true;" "$server_js" || fail "path_ca
 grep -Fq "if (path.includes('//')) return true;" "$server_js" || fail "path_canonical: // must be rejected"
 grep -Fq "if (path.includes('\\\\')) return true;" "$server_js" || fail "path_canonical: backslash must be rejected"
 grep -Fq "segment === '.' || segment === '..'" "$server_js" || fail "path_canonical: dot segments must be rejected"
-grep -Fq 'if (isUnsafePath(decoded)) return null;' "$server_js" || fail "path_canonical: decoded path must be checked again"
+grep -Fq 'const MALFORMED_ESCAPE = /%(?![0-9A-Fa-f]{2})/;' "$server_js" || fail "path_canonical: a % without two hex digits must be rejected"
+grep -Fq 'if (MALFORMED_ESCAPE.test(path)) return true;' "$server_js" || fail "path_canonical: isUnsafePath must reject malformed escapes"
+grep -Fq 'if (isUnsafePath(path) || isUnsafePath(decoded) || hasUnreservedEscape(decoded)) return null;' "$server_js" || fail "path_canonical: decoded path must be checked again and decoded exactly once"
 grep -Fq "message: 'invalid path'" "$server_js" || fail "path_canonical: 400 JSON body missing"
 grep -q 'function applyCanonicalTarget' "$server_js" || fail "path_canonical: single canonical target step missing"
 grep -Fq 'const canonicalTarget = canonicalRequestTarget(req.url);' "$server_js" || fail "path_canonical: check must run before routing"
@@ -74,16 +76,25 @@ fi
 if ! awk '/server.on\('\''upgrade'\''/,/^}\);$/' "$server_js" | head -n 4 | grep -Fq 'applyCanonicalTarget(req)'; then
   fail "path_canonical: the path check must be the first step of the upgrade handler"
 fi
-if grep -Fq "(url ?? '/').split('?')[0].toLowerCase()" "$server_js" || grep -Fq "const url = req.url ?? '/';" "$server_js"; then
+if grep -Fq "(url ?? '/').split('?')[0].toLowerCase()" "$server_js" || grep -Fq "const url = req.url ?? '/';" "$server_js" || grep -Fq "path: req.url ?? '/'," "$server_js"; then
   fail "path_canonical: routing after applyCanonicalTarget must not re-add a missing-url fallback"
 fi
 grep -q 'path_canonical' "$test_js" || fail "path_canonical: pin missing"
+grep -Fq "'/v1/%%377allet/config'" "$test_js" || fail "path_canonical: decode-built wallet escape test missing"
+grep -Fq "'/v1/%%361sset'" "$test_js" || fail "path_canonical: decode-built listed escape test missing"
+grep -Fq "upgrade X-Forwarded-For from socket" "$test_js" || fail "forwarded_for: upgrade header test missing"
 grep -Fq "const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded'];" "$server_js" || fail "forwarded_for: client forwarding headers must be dropped"
 grep -Fq "headers['x-forwarded-for'] = remoteAddress;" "$server_js" || fail "forwarded_for: X-Forwarded-For must come from the socket"
 if grep -qi "delete headers\['cf-connecting-ip'\]" "$server_js"; then
   fail "forwarded_for: CF-Connecting-IP must pass unchanged"
 fi
 [ "$(grep -cF 'headers: forwardHeaders(req, target.host),' "$server_js")" = 2 ] || fail "forwarded_for: backend and wallet forwarding must both use forwardHeaders"
+if ! awk '/server.on\('\''upgrade'\''/,/^}\);$/' "$server_js" | grep -Fq 'const headers = forwardHeaders(req, target.host);'; then
+  fail "forwarded_for: the upgrade tunnel must build its headers with forwardHeaders"
+fi
+if grep -Fq '...req.headers, host: target.host' "$server_js"; then
+  fail "forwarded_for: no forwarded request may copy the client headers past forwardHeaders"
+fi
 grep -q 'forwarded_for' "$test_js" || fail "forwarded_for: pin missing"
 grep -Fq 'never named' "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must forbid naming unknown routes"
 grep -Fq 'maxMs === undefined ? 100 : maxMs' "$test_js" || fail "known_local: helper 100ms cap is known routes only"

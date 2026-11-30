@@ -409,6 +409,9 @@ function rejectUnserved(res) {
 
 // Percent-encoded slash, dot or backslash in the path is never accepted.
 const ENCODED_SEPARATOR = /%(2f|2e|5c)/i;
+// A `%` that does not start a complete escape is never accepted. Without this,
+// `%%377` decodes to `%77`, a new escape that another decoder reads as `w`.
+const MALFORMED_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
 const PERCENT_ESCAPE = /%([0-9A-Fa-f]{2})/g;
 const UNRESERVED_CHAR = /^[A-Za-z0-9\-._~]$/;
 
@@ -426,6 +429,7 @@ function isUnsafePath(path) {
   if (path.includes('//')) return true;
   if (path.includes('\\')) return true;
   if (ENCODED_SEPARATOR.test(path)) return true;
+  if (MALFORMED_ESCAPE.test(path)) return true;
   return path.split('/').some((segment) => segment === '.' || segment === '..');
 }
 
@@ -438,15 +442,23 @@ function decodeUnreservedEscapes(path) {
   });
 }
 
+// True when decoding once more would still change the path, i.e. an escape of
+// an unreserved character is left after decoding.
+function hasUnreservedEscape(path) {
+  return decodeUnreservedEscapes(path) !== path;
+}
+
 // Returns the request target that routing and forwarding both use, or null
-// when the path must be rejected. The query string is kept unchanged. The
-// decoded path is checked again because decoding can build a new escape
-// (for example `%%32f` becomes `%2f`).
+// when the path must be rejected. The query string is kept unchanged. The path
+// is decoded exactly once: the raw path is checked, and the decoded path is
+// checked again and must not hold an escape that a second decode would change.
+// The rejection is one condition so that the decoded checks, which the
+// malformed-escape rule already makes redundant, stay in place as a second
+// line without an unreachable branch.
 function canonicalRequestTarget(url) {
   const { path, query } = splitRequestTarget(url);
-  if (isUnsafePath(path)) return null;
   const decoded = decodeUnreservedEscapes(path);
-  if (isUnsafePath(decoded)) return null;
+  if (isUnsafePath(path) || isUnsafePath(decoded) || hasUnreservedEscape(decoded)) return null;
   return decoded + query;
 }
 
@@ -483,7 +495,7 @@ function proxy(req, res) {
   const opts = {
     hostname: target.hostname,
     port: backendPortFor(target),
-    path: req.url ?? '/',
+    path: req.url,
     method: req.method,
     headers: forwardHeaders(req, target.host),
   };
@@ -673,7 +685,7 @@ server.on('upgrade', (req, socket, head) => {
       return;
     }
     const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
-    const headers = { ...req.headers, host: target.host };
+    const headers = forwardHeaders(req, target.host);
     for (const [k, v] of Object.entries(headers)) {
       if (v === undefined) continue;
       if (Array.isArray(v)) {
@@ -751,6 +763,7 @@ module.exports = {
   rejectUnserved,
   isUnsafePath,
   decodeUnreservedEscapes,
+  hasUnreservedEscape,
   canonicalRequestTarget,
   applyCanonicalTarget,
   rejectInvalidPath,
