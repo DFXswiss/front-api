@@ -55,12 +55,34 @@ expired cache body, never a live backend wait on that request.
 Everything this process does not list is forwarded to `BACKEND_URL` with
 no 100ms rule. Those routes belong to the upstream HTTP backend, not to this process.
 This repository does not name them.
-`/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`.
+`/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`. This prefix is matched without regard to case.
 
 Every **known** HTTP response must finish within 100ms. Forwarding a known
 route is forbidden because that cannot guarantee 100ms. A slower known
 response is a hard bug: the process answers `503` `response deadline
 exceeded`, emits an `ERROR` log, and CI fails.
+
+## Request paths
+
+Before routing, every HTTP request path is checked. The process answers `400` with the JSON body `{"statusCode": 400, "message": "invalid path"}` and forwards nothing when the path:
+
+- does not start with `/` (for example an absolute request target `http://host/...`),
+- contains `//`,
+- has a `.` or `..` segment,
+- contains `%2f`, `%2e` or `%5c` in any case,
+- contains a backslash,
+- contains a `#` (for example `/v1/wallet#x`, which an upstream reads as `/v1/wallet`),
+- contains a `;` (for example `/v1/wallet;x`, which upstreams that strip path parameters read as `/v1/wallet`),
+- contains any other character outside the RFC 3986 path characters (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`, `!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`, `,`, `=`, `:`, `@`, `/`, `%`), for example a space, `[`, `]`, `|`, a control character or a non-ASCII character such as a no-break space; such characters must be percent-encoded,
+- contains a `%` that is not followed by two hex digits (for example `%%377`).
+
+A percent-encoded unreserved character (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`) is decoded once before routing, and the decoded path is checked again. The path is also rejected if the decoded path still holds an escape of an unreserved character, so no second decoding step by an upstream can turn the path into a different route. The local-or-forward decision and the wallet-or-backend decision are made on that path, and exactly that path is forwarded. The query string is not checked and is forwarded unchanged.
+
+Upgrade requests (for example WebSocket) go through the same check. An upgrade with an invalid path is closed locally and is never tunnelled to `BACKEND_URL`.
+
+## Forwarding headers
+
+On every forwarded HTTP request, including upgrades tunnelled to `BACKEND_URL`, the client's `X-Forwarded-For`, `X-Real-IP` and `Forwarded` headers are removed, and `X-Forwarded-For` is set to the socket address of the connection. `CF-Connecting-IP` is forwarded unchanged.
 
 ## Images
 

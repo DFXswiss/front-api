@@ -78,13 +78,13 @@ try {
 
 function cacheKey(req) {
   const method = req.method === 'HEAD' ? 'GET' : req.method;
-  return method + ' ' + (req.url ?? '/').split('?')[0];
+  return method + ' ' + req.url.split('?')[0];
 }
 
 function isCacheable(req) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   if (req.headers.authorization) return false;
-  const path = (req.url ?? '/').split('?')[0];
+  const path = req.url.split('?')[0];
   if (path === '/') return false;
   return isLocallyFilledPath(path);
 }
@@ -263,10 +263,11 @@ function isLocallyFilledPath(path) {
   return swaggerListsGet(p);
 }
 
+// req.url is the target checked by applyCanonicalTarget.
 function isKnownLocalRequest(req) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   if (req.headers.authorization !== undefined) return false;
-  const url = req.url ?? '/';
+  const url = req.url;
   if (url.includes('?')) return false;
   return isLocallyFilledPath(url);
 }
@@ -406,15 +407,109 @@ function rejectUnserved(res) {
   });
 }
 
+// Percent-encoded slash, dot or backslash in the path is never accepted.
+const ENCODED_SEPARATOR = /%(2f|2e|5c)/i;
+// A `%` that does not start a complete escape is never accepted. Without this,
+// `%%377` decodes to `%77`, a new escape that another decoder reads as `w`.
+const MALFORMED_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
+const PERCENT_ESCAPE = /%([0-9A-Fa-f]{2})/g;
+const UNRESERVED_CHAR = /^[A-Za-z0-9\-._~]$/;
+// RFC 3986 3.3 path characters: unreserved, sub-delims, `:`, `@`, `/` and `%`
+// (escapes are checked by MALFORMED_ESCAPE), without `;`. Everything else, for
+// example a space, `[`, `]`, `|`, a control character or a byte above 0x7e such
+// as U+00A0 (trimmed by Node's legacy url.parse), is never accepted.
+const PATH_CHARS = /^[A-Za-z0-9\-._~!$&'()*+,=:@%/]*$/;
+
+function splitRequestTarget(url) {
+  const raw = url ?? '/';
+  const at = raw.indexOf('?');
+  if (at < 0) return { path: raw, query: '' };
+  return { path: raw.slice(0, at), query: raw.slice(at) };
+}
+
+// A path is safe when no upstream can resolve it to a different route than
+// the prefix this process routes on.
+function isSafePath(path) {
+  if (!path.startsWith('/')) return false;
+  if (path.includes('//')) return false;
+  if (path.includes('\\')) return false;
+  // `#` starts a fragment for parseurl/url.parse: `/v1/wallet#x` is
+  // `/v1/wallet` there, but not here.
+  if (path.includes('#')) return false;
+  // `;` starts path parameters that Tomcat, Jetty or Spring strip:
+  // `/v1/wallet;x` is `/v1/wallet` there, but not here.
+  if (path.includes(';')) return false;
+  if (!PATH_CHARS.test(path)) return false;
+  if (ENCODED_SEPARATOR.test(path)) return false;
+  if (MALFORMED_ESCAPE.test(path)) return false;
+  return path.split('/').every((segment) => segment !== '.' && segment !== '..');
+}
+
+// RFC 3986 6.2.2.2: a percent-encoded unreserved character equals the
+// character itself, so it is decoded before routing. Other escapes stay as is.
+function decodeUnreservedEscapes(path) {
+  return path.replace(PERCENT_ESCAPE, (escape, hex) => {
+    const char = String.fromCharCode(parseInt(hex, 16));
+    return UNRESERVED_CHAR.test(char) ? char : escape;
+  });
+}
+
+// True when decoding once more would still change the path, i.e. an escape of
+// an unreserved character is left after decoding.
+function hasUnreservedEscape(path) {
+  return decodeUnreservedEscapes(path) !== path;
+}
+
+// Returns the request target that routing and forwarding both use, or null
+// when the path must be rejected. The query string is kept unchanged. The path
+// is decoded exactly once: the raw path is checked, and the decoded path is
+// checked again and must not hold an escape that a second decode would change.
+// The rejection is one condition so that the decoded checks, which the
+// malformed-escape rule already makes redundant, stay in place as a second
+// line without an unreachable branch.
+function canonicalRequestTarget(url) {
+  const { path, query } = splitRequestTarget(url);
+  const decoded = decodeUnreservedEscapes(path);
+  if (!isSafePath(path) || !isSafePath(decoded) || hasUnreservedEscape(decoded)) return null;
+  return decoded + query;
+}
+
+// The single place where a request target is checked. On success req.url is
+// replaced with the canonical target, so every later routing step and the
+// forwarded request read the same, already checked string. Both the request
+// and the upgrade handler call this before any routing decision.
+function applyCanonicalTarget(req) {
+  const canonicalTarget = canonicalRequestTarget(req.url);
+  if (canonicalTarget === null) return false;
+  req.url = canonicalTarget;
+  return true;
+}
+
+function rejectInvalidPath(res) {
+  sendJson(res, 400, { statusCode: 400, message: 'invalid path' }, 'local');
+}
+
+// Client-supplied forwarding headers are dropped; X-Forwarded-For is set from
+// the socket address. CF-Connecting-IP is passed through unchanged.
+const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded'];
+
+function forwardHeaders(req, host) {
+  const headers = { ...req.headers, host };
+  for (const name of CLIENT_FORWARDING_HEADERS) delete headers[name];
+  const remoteAddress = req.socket?.remoteAddress;
+  if (remoteAddress !== undefined) headers['x-forwarded-for'] = remoteAddress;
+  return headers;
+}
+
 function proxy(req, res) {
   if (!canWrite(res)) return;
   const target = new URL(BACKEND);
   const opts = {
     hostname: target.hostname,
     port: backendPortFor(target),
-    path: req.url ?? '/',
+    path: req.url,
     method: req.method,
-    headers: { ...req.headers, host: target.host },
+    headers: forwardHeaders(req, target.host),
   };
   const p = http.request(opts, (up) => {
     const chunks = [];
@@ -444,8 +539,11 @@ function proxy(req, res) {
   req.pipe(p);
 }
 
+// Case-insensitive because upstream route matching is case-insensitive; the
+// forwarded path keeps its case. `url` is the target checked by
+// applyCanonicalTarget.
 function isWalletPath(url) {
-  const path = (url ?? '/').split('?')[0];
+  const path = url.split('?')[0].toLowerCase();
   return path === '/v1/wallet' || path.startsWith('/v1/wallet/');
 }
 
@@ -466,7 +564,7 @@ function proxyWallet(req, res) {
     port: backendPortFor(target),
     path: req.url,
     method: req.method,
-    headers: { ...req.headers, host: target.host },
+    headers: forwardHeaders(req, target.host),
   };
   const p = http.request(opts, (up) => {
     const chunks = [];
@@ -513,6 +611,10 @@ async function refreshCache() {
 }
 
 const server = http.createServer((req, res) => {
+  if (!applyCanonicalTarget(req)) {
+    rejectInvalidPath(res);
+    return;
+  }
   if (isWalletPath(req.url)) {
     proxyWallet(req, res);
     return;
@@ -522,7 +624,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   attachResponseBudget(req, res);
-  const path = (req.url ?? '/').split('?')[0];
+  const path = req.url.split('?')[0];
   if (path === '/version') {
     sendVersion(req, res, localVersion(), 'local');
     return;
@@ -574,6 +676,11 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('upgrade', (req, socket, head) => {
+  // An unsafe upgrade target is closed locally and never tunnelled.
+  if (!applyCanonicalTarget(req)) {
+    socket.destroy();
+    return;
+  }
   if (isWalletPath(req.url)) {
     if (!socket.destroyed) socket.destroy();
     return;
@@ -590,7 +697,7 @@ server.on('upgrade', (req, socket, head) => {
       return;
     }
     const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
-    const headers = { ...req.headers, host: target.host };
+    const headers = forwardHeaders(req, target.host);
     for (const [k, v] of Object.entries(headers)) {
       if (v === undefined) continue;
       if (Array.isArray(v)) {
@@ -666,6 +773,13 @@ module.exports = {
   refreshCache,
   cacheRefreshPaths,
   rejectUnserved,
+  isSafePath,
+  decodeUnreservedEscapes,
+  hasUnreservedEscape,
+  canonicalRequestTarget,
+  applyCanonicalTarget,
+  rejectInvalidPath,
+  forwardHeaders,
   proxy,
   isWalletPath,
   proxyWallet,
