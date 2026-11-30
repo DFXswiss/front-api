@@ -55,7 +55,23 @@ expired cache body, never a live backend wait on that request.
 Everything this process does not list is forwarded to `BACKEND_URL` with
 no 100ms rule. Those routes belong to the upstream HTTP backend, not to this process.
 This repository does not name them.
-`/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`.
+`/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`. This prefix is matched without regard to case.
+
+## Request paths
+
+Before routing, every HTTP request path is checked. The process answers `400` with the JSON body `{"statusCode": 400, "message": "invalid path"}` and forwards nothing when the path:
+
+- does not start with `/` (for example an absolute request target `http://host/...`),
+- contains `//`,
+- has a `.` or `..` segment,
+- contains `%2f`, `%2e` or `%5c` in any case,
+- contains a backslash.
+
+A percent-encoded unreserved character (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`) is decoded before routing, and the decoded path is checked again. The local-or-forward decision and the wallet-or-backend decision are made on that path, and exactly that path is forwarded. The query string is not checked and is forwarded unchanged.
+
+## Forwarding headers
+
+On every forwarded HTTP request, the client's `X-Forwarded-For`, `X-Real-IP` and `Forwarded` headers are removed, and `X-Forwarded-For` is set to the socket address of the connection. `CF-Connecting-IP` is forwarded unchanged.
 
 Every **known** HTTP response must finish within 100ms. Forwarding a known
 route is forbidden because that cannot guarantee 100ms. A slower known

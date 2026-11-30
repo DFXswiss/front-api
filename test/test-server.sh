@@ -14,6 +14,8 @@
 #   known GET ≤ 100ms; unknown is forwarded          max_response_100
 #   known miss is 503 not served                     known_local
 #   nested path not fillable here is forwarded       nested_unfillable_forward
+#   unsafe path → 400; route on the forwarded path   path_canonical
+#   X-Forwarded-For from the socket, client copy off  forwarded_for
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production .js file  coverage_all
 set -euo pipefail
@@ -52,6 +54,29 @@ grep -Fq ", 'wallet'," "$server_js" || fail "wallet_forward: via pin missing"
 grep -q 'function proxyWallet' "$server_js" || fail "wallet_forward: proxy missing"
 grep -Fq "path === '/v1/wallet'" "$server_js" || fail "wallet_forward: path missing"
 grep -Fq "path.startsWith('/v1/wallet/')" "$server_js" || fail "wallet_forward: prefix missing"
+grep -Fq "split('?')[0].toLowerCase();" "$server_js" || fail "path_canonical: wallet decision must be case-insensitive"
+grep -q 'function canonicalRequestTarget' "$server_js" || fail "path_canonical: canonical target helper missing"
+grep -q 'function isUnsafePath' "$server_js" || fail "path_canonical: unsafe path check missing"
+grep -Fq 'const ENCODED_SEPARATOR = /%(2f|2e|5c)/i;' "$server_js" || fail "path_canonical: %2f/%2e/%5c in any case must be rejected"
+grep -Fq "if (!path.startsWith('/')) return true;" "$server_js" || fail "path_canonical: absolute request targets must be rejected"
+grep -Fq "if (path.includes('//')) return true;" "$server_js" || fail "path_canonical: // must be rejected"
+grep -Fq "if (path.includes('\\\\')) return true;" "$server_js" || fail "path_canonical: backslash must be rejected"
+grep -Fq "segment === '.' || segment === '..'" "$server_js" || fail "path_canonical: dot segments must be rejected"
+grep -Fq 'if (isUnsafePath(decoded)) return null;' "$server_js" || fail "path_canonical: decoded path must be checked again"
+grep -Fq "message: 'invalid path'" "$server_js" || fail "path_canonical: 400 JSON body missing"
+grep -Fq 'const canonicalTarget = canonicalRequestTarget(req.url);' "$server_js" || fail "path_canonical: check must run before routing"
+grep -Fq 'req.url = canonicalTarget;' "$server_js" || fail "path_canonical: routing and forwarding must use the same target"
+if ! awk '/^const server = http.createServer/,/^}\);$/' "$server_js" | head -n 3 | grep -Fq 'canonicalRequestTarget(req.url)'; then
+  fail "path_canonical: the path check must be the first step of the request handler"
+fi
+grep -q 'path_canonical' "$test_js" || fail "path_canonical: pin missing"
+grep -Fq "const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded'];" "$server_js" || fail "forwarded_for: client forwarding headers must be dropped"
+grep -Fq "headers['x-forwarded-for'] = remoteAddress;" "$server_js" || fail "forwarded_for: X-Forwarded-For must come from the socket"
+if grep -qi "delete headers\['cf-connecting-ip'\]" "$server_js"; then
+  fail "forwarded_for: CF-Connecting-IP must pass unchanged"
+fi
+[ "$(grep -cF 'headers: forwardHeaders(req, target.host),' "$server_js")" = 2 ] || fail "forwarded_for: backend and wallet forwarding must both use forwardHeaders"
+grep -q 'forwarded_for' "$test_js" || fail "forwarded_for: pin missing"
 grep -Fq 'never named' "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must forbid naming unknown routes"
 grep -Fq 'maxMs === undefined ? 100 : maxMs' "$test_js" || fail "known_local: helper 100ms cap is known routes only"
 grep -q 'ttl_expire' "$test_js" || fail "ttl_expire: pin missing"

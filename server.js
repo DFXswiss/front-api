@@ -406,6 +406,65 @@ function rejectUnserved(res) {
   });
 }
 
+// Percent-encoded slash, dot or backslash in the path is never accepted.
+const ENCODED_SEPARATOR = /%(2f|2e|5c)/i;
+const PERCENT_ESCAPE = /%([0-9A-Fa-f]{2})/g;
+const UNRESERVED_CHAR = /^[A-Za-z0-9\-._~]$/;
+
+function splitRequestTarget(url) {
+  const raw = url ?? '/';
+  const at = raw.indexOf('?');
+  if (at < 0) return { path: raw, query: '' };
+  return { path: raw.slice(0, at), query: raw.slice(at) };
+}
+
+// A path is unsafe when an upstream could resolve it to a different route
+// than the prefix this process routes on.
+function isUnsafePath(path) {
+  if (!path.startsWith('/')) return true;
+  if (path.includes('//')) return true;
+  if (path.includes('\\')) return true;
+  if (ENCODED_SEPARATOR.test(path)) return true;
+  return path.split('/').some((segment) => segment === '.' || segment === '..');
+}
+
+// RFC 3986 6.2.2.2: a percent-encoded unreserved character equals the
+// character itself, so it is decoded before routing. Other escapes stay as is.
+function decodeUnreservedEscapes(path) {
+  return path.replace(PERCENT_ESCAPE, (escape, hex) => {
+    const char = String.fromCharCode(parseInt(hex, 16));
+    return UNRESERVED_CHAR.test(char) ? char : escape;
+  });
+}
+
+// Returns the request target that routing and forwarding both use, or null
+// when the path must be rejected. The query string is kept unchanged. The
+// decoded path is checked again because decoding can build a new escape
+// (for example `%%32f` becomes `%2f`).
+function canonicalRequestTarget(url) {
+  const { path, query } = splitRequestTarget(url);
+  if (isUnsafePath(path)) return null;
+  const decoded = decodeUnreservedEscapes(path);
+  if (isUnsafePath(decoded)) return null;
+  return decoded + query;
+}
+
+function rejectInvalidPath(res) {
+  sendJson(res, 400, { statusCode: 400, message: 'invalid path' }, 'local');
+}
+
+// Client-supplied forwarding headers are dropped; X-Forwarded-For is set from
+// the socket address. CF-Connecting-IP is passed through unchanged.
+const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded'];
+
+function forwardHeaders(req, host) {
+  const headers = { ...req.headers, host };
+  for (const name of CLIENT_FORWARDING_HEADERS) delete headers[name];
+  const remoteAddress = req.socket?.remoteAddress;
+  if (remoteAddress !== undefined) headers['x-forwarded-for'] = remoteAddress;
+  return headers;
+}
+
 function proxy(req, res) {
   if (!canWrite(res)) return;
   const target = new URL(BACKEND);
@@ -414,7 +473,7 @@ function proxy(req, res) {
     port: backendPortFor(target),
     path: req.url ?? '/',
     method: req.method,
-    headers: { ...req.headers, host: target.host },
+    headers: forwardHeaders(req, target.host),
   };
   const p = http.request(opts, (up) => {
     const chunks = [];
@@ -444,8 +503,10 @@ function proxy(req, res) {
   req.pipe(p);
 }
 
+// Case-insensitive because upstream route matching is case-insensitive; the
+// forwarded path keeps its case.
 function isWalletPath(url) {
-  const path = (url ?? '/').split('?')[0];
+  const path = (url ?? '/').split('?')[0].toLowerCase();
   return path === '/v1/wallet' || path.startsWith('/v1/wallet/');
 }
 
@@ -466,7 +527,7 @@ function proxyWallet(req, res) {
     port: backendPortFor(target),
     path: req.url,
     method: req.method,
-    headers: { ...req.headers, host: target.host },
+    headers: forwardHeaders(req, target.host),
   };
   const p = http.request(opts, (up) => {
     const chunks = [];
@@ -513,6 +574,13 @@ async function refreshCache() {
 }
 
 const server = http.createServer((req, res) => {
+  const canonicalTarget = canonicalRequestTarget(req.url);
+  if (canonicalTarget === null) {
+    rejectInvalidPath(res);
+    return;
+  }
+  // Routing and forwarding below read this same target.
+  req.url = canonicalTarget;
   if (isWalletPath(req.url)) {
     proxyWallet(req, res);
     return;
@@ -666,6 +734,11 @@ module.exports = {
   refreshCache,
   cacheRefreshPaths,
   rejectUnserved,
+  isUnsafePath,
+  decodeUnreservedEscapes,
+  canonicalRequestTarget,
+  rejectInvalidPath,
+  forwardHeaders,
   proxy,
   isWalletPath,
   proxyWallet,
