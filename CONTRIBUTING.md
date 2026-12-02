@@ -193,6 +193,13 @@ Missing any applicable item = changes requested.
   without a query string. With either it is unlisted and forwarded to
   `BACKEND_URL` like every other unlisted request, with no 100ms rule. A listed
   request still never reads a cache entry for another query or another caller.
+  This forwarding of listed paths with `Authorization` or a query string
+  (introduced in #25) is a **temporary owner exception**, not the target rule:
+  its reversal is tracked, and the target is that listed routes are answered
+  from local state, per caller and per filter, and never forwarded
+  ([docs/target.md](docs/target.md)). Do not extend it to new routes or new
+  request shapes, and do not cite it as precedent for forwarding a listed
+  route.
 - HEAD on a listed path is listed. It follows the same local body rules as GET
   and sends an empty response body.
 - Unlisted requests (everything for which `isKnownLocalRequest` is false)
