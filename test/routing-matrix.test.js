@@ -35,12 +35,6 @@ const catalog = JSON.parse(fs.readFileSync(path.join(repoRoot, 'offered-routes.j
 const CACHED_MARKER = 'cached-public-body';
 const SWAGGER_NESTED = '/v1/setting/infoBanner';
 const SWAGGER_TEMPLATE = '/v1/asset/{id}';
-const LOADED_SWAGGER = {
-  paths: {
-    [SWAGGER_NESTED]: { get: {} },
-    [SWAGGER_TEMPLATE]: { get: {} },
-  },
-};
 
 const seen = [];
 const stub = http.createServer((req, res) => {
@@ -97,6 +91,17 @@ async function main() {
   for (const p of EXACT_GET_PATHS) if (!exactRows.includes(p)) fail('exact path missing from the catalog: ' + p);
 
   const fillable = new Set([...exactRows, ...prefixRows, ...DERIVED_GET_PATHS]);
+  // A sibling of a prefix that only shares its characters. The loaded snapshot
+  // lists it with a GET, so a prefix check without the `/` boundary would make
+  // it local; it must stay forwarded.
+  const prefixBoundary = prefixRows[0] + 'foo';
+  const LOADED_SWAGGER = {
+    paths: {
+      [SWAGGER_NESTED]: { get: {} },
+      [SWAGGER_TEMPLATE]: { get: {} },
+      [prefixBoundary]: { get: {} },
+    },
+  };
   const paths = [
     ...exactRows,
     ...prefixRows,
@@ -104,10 +109,10 @@ async function main() {
     SWAGGER_NESTED,
     SWAGGER_TEMPLATE,
     ...prefixRows.map((p) => p + '/unsupported-nested'),
-    prefixRows[0] + 'foo',
+    prefixBoundary,
     '/v1/other',
   ];
-  const methods = ['GET', 'HEAD', 'POST'];
+  const methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
   const auths = [
     { name: 'no-auth', headers: {} },
     { name: 'empty-auth', headers: { authorization: '' } },
