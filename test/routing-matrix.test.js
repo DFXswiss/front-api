@@ -1,0 +1,213 @@
+'use strict';
+
+// routing_matrix: one table-driven pin for the routing predicate.
+//
+// Every path of offered-routes.json, the derived path, a swagger-listed nested
+// path, a swagger template, an unsupported nested path under every prefix row,
+// a prefix boundary and a path outside the allowlist are crossed with method,
+// Authorization (absent, empty, set), query string (none, empty, set) and
+// swagger snapshot (none, loaded). The expected outcome comes from the rules in
+// CONTRIBUTING.md, written out here independently of server.js:
+//
+//   local  = GET or HEAD, no Authorization header at all, no `?` in the URL,
+//            and the exact path can be filled here (exact path, prefix itself,
+//            derived path, or a GET in the loaded swagger snapshot)
+//   other  = forwarded to BACKEND_URL
+//
+// For every combination the test asserts isKnownLocalRequest and the real
+// HTTP round-trip: a local answer never reaches the stub backend and finishes
+// within 100ms; a forwarded request reaches the stub exactly once with its URL
+// and Authorization header intact and never returns the local cache body,
+// even when a cache entry exists for that path.
+
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+
+function fail(msg) {
+  console.error('FAIL: routing_matrix:', msg);
+  process.exit(1);
+}
+
+const repoRoot = path.join(__dirname, '..');
+const catalog = JSON.parse(fs.readFileSync(path.join(repoRoot, 'offered-routes.json'), 'utf8'));
+
+const CACHED_MARKER = 'cached-public-body';
+const SWAGGER_NESTED = '/v1/setting/infoBanner';
+const SWAGGER_TEMPLATE = '/v1/asset/{id}';
+const LOADED_SWAGGER = {
+  paths: {
+    [SWAGGER_NESTED]: { get: {} },
+    [SWAGGER_TEMPLATE]: { get: {} },
+  },
+};
+
+const seen = [];
+const stub = http.createServer((req, res) => {
+  req.resume();
+  req.on('end', () => {
+    seen.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
+    res.writeHead(200, { 'content-type': 'application/json', 'x-stub': 'upstream' });
+    res.end(JSON.stringify({ upstream: true }));
+  });
+});
+
+function listen(srv) {
+  return new Promise((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => resolve(srv.address().port));
+  });
+}
+
+function close(srv) {
+  return new Promise((resolve) => srv.close(() => resolve()));
+}
+
+function send(port, method, url, headers) {
+  return new Promise((resolve, reject) => {
+    const t0 = Date.now();
+    const req = http.request({ hostname: '127.0.0.1', port, path: url, method, headers, agent: false }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks).toString('utf8'),
+          ms: Date.now() - t0,
+        });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function main() {
+  const stubPort = await listen(stub);
+  process.env.BACKEND_URL = 'http://127.0.0.1:' + stubPort;
+  delete process.env.SQL_HOST;
+  const s = require('../server.js');
+  const { CACHE_PREFIXES, EXACT_GET_PATHS, DERIVED_GET_PATHS, isKnownLocalRequest, putCache, cache, setSwaggerSpec, server } = s;
+
+  // Inventory: the rows of offered-routes.json, not a second hand-written list.
+  const exactRows = catalog.routes.filter((row) => row.match === 'exact').map((row) => row.path);
+  const prefixRows = catalog.routes.filter((row) => row.match === 'prefix').map((row) => row.path);
+  if (prefixRows.length !== CACHE_PREFIXES.length) fail('every CACHE_PREFIXES entry must be a prefix row');
+  for (const p of EXACT_GET_PATHS) if (!exactRows.includes(p)) fail('exact path missing from the catalog: ' + p);
+
+  const fillable = new Set([...exactRows, ...prefixRows, ...DERIVED_GET_PATHS]);
+  const paths = [
+    ...exactRows,
+    ...prefixRows,
+    ...DERIVED_GET_PATHS,
+    SWAGGER_NESTED,
+    SWAGGER_TEMPLATE,
+    ...prefixRows.map((p) => p + '/unsupported-nested'),
+    prefixRows[0] + 'foo',
+    '/v1/other',
+  ];
+  const methods = ['GET', 'HEAD', 'POST'];
+  const auths = [
+    { name: 'no-auth', headers: {} },
+    { name: 'empty-auth', headers: { authorization: '' } },
+    { name: 'auth', headers: { authorization: 'Bearer matrix' } },
+  ];
+  const queries = ['', '?', '?x=1'];
+  const snapshots = [
+    { name: 'no-swagger', spec: null },
+    { name: 'swagger', spec: LOADED_SWAGGER },
+  ];
+
+  function expectLocal(method, urlPath, auth, query, snapshot) {
+    if (method !== 'GET' && method !== 'HEAD') return false;
+    if (auth.headers.authorization !== undefined) return false;
+    if (query !== '') return false;
+    if (fillable.has(urlPath)) return true;
+    return snapshot.spec !== null && urlPath === SWAGGER_NESTED;
+  }
+
+  const port = await listen(server);
+  let rows = 0;
+  let localRows = 0;
+  try {
+    for (const snapshot of snapshots) {
+      setSwaggerSpec(snapshot.spec);
+      for (const urlPath of paths) {
+        for (const method of methods) {
+          for (const auth of auths) {
+            for (const query of queries) {
+              const url = urlPath + query;
+              const label = [snapshot.name, method, url, auth.name].join(' ');
+              const local = expectLocal(method, urlPath, auth, query, snapshot);
+              rows += 1;
+              if (local) localRows += 1;
+
+              const predicate = isKnownLocalRequest({ method, url, headers: { ...auth.headers } });
+              if (predicate !== local) fail(label + ': isKnownLocalRequest ' + predicate + ', expected ' + local);
+
+              // A cache entry for the path must never make it local: it is
+              // only read for a request that is local by the rule above.
+              cache.clear();
+              if (urlPath !== '/') {
+                putCache('GET ' + urlPath, 200, { 'content-type': 'application/json' }, Buffer.from(JSON.stringify({ marker: CACHED_MARKER })));
+              }
+              const before = seen.length;
+              const got = await send(port, method, url, auth.headers);
+              const upstreamCalls = seen.length - before;
+              if (local) {
+                if (upstreamCalls !== 0) fail(label + ': a local request must not reach the backend');
+                if (got.headers['x-stub'] !== undefined) fail(label + ': a local request must not return the backend answer');
+                if (got.ms > 100) fail(label + ': a local request took ' + got.ms + 'ms');
+                if (urlPath === '/') {
+                  if (got.status !== 302 || got.headers.location !== 'swagger') fail(label + ': / must 302 to swagger');
+                } else if (urlPath === '/version') {
+                  if (got.status !== 200 || got.headers['x-front-api'] !== 'local') fail(label + ': /version must be local');
+                } else if (got.status !== 200 || got.headers['x-front-api'] !== 'hit') {
+                  fail(label + ': a local path with a fresh cache entry must be a cache hit');
+                }
+                if (method === 'HEAD' && got.body !== '') fail(label + ': HEAD must have an empty body');
+                continue;
+              }
+              if (upstreamCalls !== 1) fail(label + ': a forwarded request must reach the backend once, got ' + upstreamCalls);
+              const hit = seen[seen.length - 1];
+              if (hit.method !== method || hit.url !== url) fail(label + ': forwarded as ' + hit.method + ' ' + hit.url);
+              if (hit.authorization !== auth.headers.authorization) fail(label + ': Authorization must be forwarded unchanged');
+              if (got.headers['x-stub'] !== 'upstream') fail(label + ': must return the backend answer');
+              if (got.headers['x-front-api'] !== undefined) fail(label + ': a forwarded answer must not carry x-front-api');
+              if (got.body.includes(CACHED_MARKER)) fail(label + ': a forwarded request must not read the local cache');
+            }
+          }
+        }
+      }
+    }
+
+    // A listed path with no fresh cache entry is a local 503, never forwarded.
+    setSwaggerSpec(LOADED_SWAGGER);
+    cache.clear();
+    for (const urlPath of [...prefixRows, ...DERIVED_GET_PATHS, SWAGGER_NESTED]) {
+      for (const method of ['GET', 'HEAD']) {
+        const label = 'miss ' + method + ' ' + urlPath;
+        const before = seen.length;
+        const got = await send(port, method, urlPath, {});
+        if (seen.length !== before) fail(label + ': a local miss must not reach the backend');
+        if (got.status !== 503 || got.headers['x-front-api'] !== 'local') fail(label + ': a local miss must be 503 not served');
+        if (method === 'GET' && !got.body.includes('not served')) fail(label + ': a local miss body must say not served');
+        if (got.ms > 100) fail(label + ': a local miss took ' + got.ms + 'ms');
+      }
+    }
+  } finally {
+    setSwaggerSpec(null);
+    cache.clear();
+    await close(server);
+    await close(stub);
+  }
+
+  if (localRows === 0 || localRows === rows) fail('the matrix must contain local and forwarded rows');
+  console.log('ok routing matrix', rows, 'rows,', localRows, 'local');
+}
+
+main().catch((err) => {
+  console.error('FAIL: routing_matrix:', err && err.stack ? err.stack : err);
+  process.exit(1);
+});

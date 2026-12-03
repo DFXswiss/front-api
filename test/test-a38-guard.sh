@@ -11,6 +11,8 @@
 #   pr-guard enforces develop and leaves draft         pr_guard
 #   contributing pointer names the config files        contributing
 #   the standard document is not copied into this repo no_copy
+#   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
+#   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -118,5 +120,30 @@ grep -Fq 'A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.' "$
 if [ -e "$repo_root/docs/a38.md" ] || [ -e "$repo_root/docs/a38-guard.md" ]; then
   fail "no_copy: do not copy the A38 standard into this repository"
 fi
+
+# suite_wiring: a test/test-*.sh that is not listed in all four places is a
+# scenario that never runs in one of them.
+shopt -s nullglob
+scripts=("$repo_root"/test/test-*.sh)
+[ "${#scripts[@]}" -gt 0 ] || fail "suite_wiring: no test/test-*.sh found"
+for script in "${scripts[@]}"; do
+  cmd="bash test/$(basename "$script")"
+  grep -Fxq "      - run: ${cmd}" "$test_wf" || fail "suite_wiring: test.yml must have the step '- run: ${cmd}'"
+  grep -Eq "\"test\": \".*${cmd}( &&|\")" "$pkg" || fail "suite_wiring: package.json test must run ${cmd}"
+  grep -Eq "\"command\": \".*${cmd}( &&|\")" "$manifest" || fail "suite_wiring: .github/a38.json command must run ${cmd}"
+  grep -Fxq "${cmd}" "$contrib" || fail "suite_wiring: the CONTRIBUTING command list must name ${cmd}"
+done
+run_steps=$(grep -c '^      - run: bash test/test-' "$test_wf")
+[ "$run_steps" -eq "${#scripts[@]}" ] || fail "suite_wiring: test.yml runs ${run_steps} test scripts, test/ has ${#scripts[@]}"
+
+# arms_asserted: every arm in an `# Arms:` header block is the last word of
+# its line and must label at least one `fail "<arm>..."` in the same script.
+for script in "${scripts[@]}"; do
+  arms=$(awk '/^# Arms:$/ { inside = 1; next } inside && /^#   / { print $NF; next } inside { exit }' "$script")
+  for arm in $arms; do
+    [[ "$arm" =~ ^[a-z0-9_]+$ ]] || fail "arms_asserted: $(basename "$script") arm '${arm}' must be the last word of its line"
+    grep -Eq "fail \"${arm}[:\" ]" "$script" || fail "arms_asserted: $(basename "$script") declares ${arm} but no fail is labelled with it"
+  done
+done
 
 echo "ok front-api a38-guard"

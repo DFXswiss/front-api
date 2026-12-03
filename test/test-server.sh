@@ -4,7 +4,7 @@
 #
 # Arms:
 #   local one-command start (stub + process)          local_start
-#   listed_auth_query_forward  listed path with Authorization or a query is forwarded
+#   listed path with Authorization or a query is forwarded  listed_auth_query_forward
 #   a path outside the allowlist is forwarded        unknown_forward
 #   expired GET /v1/asset after TTL → 503            ttl_expire
 #   200 with an empty upstream body is cached        empty_body_cache
@@ -15,6 +15,7 @@
 #   known GET ≤ 100ms; unknown is forwarded          max_response_100
 #   known miss is 503 not served                     known_local
 #   nested path not fillable here is forwarded       nested_unfillable_forward
+#   method x Authorization x query x path x swagger table  routing_matrix
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production .js file  coverage_all
 set -euo pipefail
@@ -39,12 +40,14 @@ if grep -q 'low.includes' "$server_js"; then
 fi
 for banned in quoteBook refreshQuoteBook QUOTE_BOOK_REFRESH RAM_GET_PATHS scaleQuote isQuoteFresh pairKey rememberQuote EXACT_PUT_PATHS QUOTE_TTL_MS; do
   if grep -q "$banned" "$server_js"; then
-    fail "server.js must not contain $banned"
+    fail "quotes_gone: server.js must not contain $banned"
   fi
 done
 if grep -qE "x-front-api': 'stale'|\"x-front-api\": \"stale\"" "$server_js"; then
-  fail "server.js must not serve stale cache"
+  fail "quotes_gone: server.js must not serve stale cache"
 fi
+grep -Fq 'attachRequestTimeout(req, REQUEST_TIMEOUT_MS, () => {' "$server_js" || fail "refresh_timeout: background outbound requests must use attachRequestTimeout"
+[ "$(grep -c 'attachRequestTimeout(' "$server_js")" -eq 2 ] || fail "refresh_timeout: attachRequestTimeout must have one definition and one background call only"
 grep -q 'unknown_forward' "$test_js" || fail "unknown_forward: pin missing"
 grep -q 'isWalletPath' "$test_js" || fail "wallet_forward: pin missing"
 grep -Fq 'wallet-api unavailable' "$test_js" || fail "wallet_forward: 503 pin missing"
@@ -205,5 +208,7 @@ bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run f
 npm run coverage:report || fail "coverage 100% gate failed"
 
 node "$repo_root/test/local-start.test.js" || fail "local_start: node test/local-start.test.js failed"
+
+node "$repo_root/test/routing-matrix.test.js" || fail "routing_matrix: node test/routing-matrix.test.js failed"
 
 echo "ok front-api server.js"

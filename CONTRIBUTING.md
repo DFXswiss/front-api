@@ -246,6 +246,22 @@ if CI is green.
 There is no production JavaScript in this repository that may ship below 100%
 coverage. The coverage gate is the CI job, not a review courtesy.
 
+`test/routing-matrix.test.js` (arm `routing_matrix` of `test/test-server.sh`)
+crosses every `offered-routes.json` path, an unsupported nested path under every
+prefix row, the method, `Authorization` (absent, empty, set), the query string
+and the swagger snapshot. For each row it asserts `isKnownLocalRequest` and the
+real round-trip: a local answer without a backend call, or exactly one forward.
+`isKnownLocalRequest` is the one predicate that decides local versus forwarded;
+prefix membership or a cache entry alone never makes a request local. A change
+to which requests are answered here updates the expected rule in that file in
+the same pull request.
+
+A new `test/test-*.sh` is added to `test.yml`, the npm `test` script, the
+`.github/a38.json` command and the command list under Build & Test (arm
+`suite_wiring` of `test/test-a38-guard.sh`). Every arm in a script's
+`# Arms:` header is the last word of its line and labels at least one `fail`
+in that script (arm `arms_asserted`).
+
 There is no **known** HTTP response this process may take longer than 100ms
 to finish. Known/listed routes are never forwarded. Unknown/unlisted requests
 are forwarded and are not in that budget. Nested paths under a listed prefix
