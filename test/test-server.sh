@@ -15,6 +15,8 @@
 #   known GET ≤ 100ms; unknown is forwarded          max_response_100
 #   known miss is 503 not served                     known_local
 #   nested path not fillable here is forwarded       nested_unfillable_forward
+#   client cancellation is not a proxy error         proxy_cancel_quiet
+#   bodyless GET/HEAD/OPTIONS retried while refused  proxy_restart_retry
 #   method x Authorization x query x path x swagger table  routing_matrix
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production .js file  coverage_all
@@ -68,6 +70,16 @@ grep -Fq 'orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000)' "$server_js
 grep -Fq "{ name: 'backend', url: BACKEND }," "$server_js" || fail "upstream_status: backend check missing"
 grep -Fq "getUpstreamJson(check.url, '/version')" "$server_js" || fail "upstream_status: probe must read the upstream /version"
 grep -Fq 'setInterval(checkUpstreams, UPSTREAM_CHECK_INTERVAL_MS).unref();' "$server_js" || fail "upstream_status: probe must run in the background"
+resilience_js="$repo_root/test/proxy-resilience.test.js"
+[ -f "$resilience_js" ] || fail "proxy_cancel_quiet: test/proxy-resilience.test.js missing"
+[ "$(grep -c 'if (isClientGone) return;' "$server_js")" -eq 2 ] || fail "proxy_cancel_quiet: proxy and proxyWallet must skip the error path after a client cancellation"
+grep -Fq "console.error('proxy error', err.message);" "$server_js" || fail "proxy_cancel_quiet: a real upstream error must keep the proxy error line"
+grep -Fq 'proxy_cancel_quiet' "$resilience_js" || fail "proxy_cancel_quiet: pin missing"
+grep -Fq 'orFallback(process.env.BACKEND_RETRY_WINDOW_MS, 6000)' "$server_js" || fail "proxy_restart_retry: default retry window missing"
+grep -Fq "const RETRYABLE_METHODS = ['GET', 'HEAD', 'OPTIONS'];" "$server_js" || fail "proxy_restart_retry: only GET, HEAD and OPTIONS may be retried"
+grep -Fq "return err.code === 'ECONNREFUSED';" "$server_js" || fail "proxy_restart_retry: only a refused connection may be retried"
+grep -Fq 'BACKEND_RETRY_WINDOW_MS' "$repo_root/README.md" || fail "proxy_restart_retry: README must name BACKEND_RETRY_WINDOW_MS"
+grep -Fq 'proxy_restart_retry' "$resilience_js" || fail "proxy_restart_retry: pin missing"
 
 c8rc="$repo_root/.c8rc.json"
 [ -f "$c8rc" ] || fail "coverage_100: missing .c8rc.json"
@@ -202,6 +214,8 @@ if [ ! -d node_modules/c8 ]; then
 fi
 
 npx c8 --reporter=text --reporter=text-summary node test/server.test.js || fail "server tests failed"
+
+npx c8 --clean=false --reporter=none node test/proxy-resilience.test.js || fail "proxy_restart_retry: node test/proxy-resilience.test.js failed"
 
 bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run failed"
 

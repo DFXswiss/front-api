@@ -32,6 +32,12 @@ const REQUEST_TIMEOUT_MS = outboundTimeoutMs(orFallback(process.env.REQUEST_TIME
 const STARTED = new Date().toISOString();
 const UPSTREAM_CHECK_INTERVAL_MS = +(orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000));
 const UPSTREAM_STALE_MS = +(orFallback(process.env.UPSTREAM_STALE_MS, 30000));
+// How long a forwarded bodyless GET/HEAD/OPTIONS keeps retrying while the
+// backend refuses connections (for example during a short restart).
+const BACKEND_RETRY_WINDOW_MS = +(orFallback(process.env.BACKEND_RETRY_WINDOW_MS, 6000));
+const BACKEND_RETRY_FIRST_DELAY_MS = 100;
+const BACKEND_RETRY_MAX_DELAY_MS = 1000;
+const RETRYABLE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
 // Upstreams whose GET /version is probed in the background and reported under
 // `upstreams` in this process's own /version. Another upstream is one more
@@ -445,6 +451,29 @@ function rejectUnserved(res) {
   });
 }
 
+function hasRequestBody(req) {
+  if (req.headers['transfer-encoding'] !== undefined) return true;
+  const length = req.headers['content-length'];
+  if (length === undefined) return false;
+  return +length !== 0;
+}
+
+// Only a request that can be sent again unchanged is retried: an idempotent
+// method without a request body.
+function isRetryableRequest(req) {
+  return RETRYABLE_METHODS.includes(req.method) && !hasRequestBody(req);
+}
+
+// A refused connection fails before anything was sent to the backend.
+function isConnectionRefused(err) {
+  return err.code === 'ECONNREFUSED';
+}
+
+function retryDelayMs(attempt, remainingMs) {
+  const backoffMs = Math.min(BACKEND_RETRY_MAX_DELAY_MS, BACKEND_RETRY_FIRST_DELAY_MS * 2 ** attempt);
+  return Math.min(backoffMs, remainingMs);
+}
+
 function proxy(req, res) {
   if (!canWrite(res)) return;
   const target = new URL(BACKEND);
@@ -455,32 +484,58 @@ function proxy(req, res) {
     method: req.method,
     headers: { ...req.headers, host: target.host },
   };
-  const p = http.request(opts, (up) => {
-    const chunks = [];
-    up.on('data', (c) => chunks.push(c));
-    up.on('end', () => {
+  const isRetryable = isRetryableRequest(req);
+  const retryUntil = Date.now() + BACKEND_RETRY_WINDOW_MS;
+  let attempt = 0;
+  let retryTimer = null;
+  let isClientGone = false;
+  let p;
+  const send = () => {
+    p = http.request(opts, (up) => {
+      const chunks = [];
+      up.on('data', (c) => chunks.push(c));
+      up.on('end', () => {
+        if (!canWrite(res)) return;
+        const body = Buffer.concat(chunks);
+        const headers = { ...up.headers };
+        delete headers['transfer-encoding'];
+        res.writeHead(up.statusCode, headers);
+        res.end(body);
+      });
+    });
+    p.on('error', (err) => {
+      // The client went away and the upstream request was destroyed on purpose.
+      if (isClientGone) return;
+      const remainingMs = retryUntil - Date.now();
+      if (isRetryable && isConnectionRefused(err) && canWrite(res) && remainingMs > 0) {
+        retryTimer = setTimeout(send, retryDelayMs(attempt, remainingMs));
+        attempt += 1;
+        return;
+      }
+      console.error('proxy error', err.message);
       if (!canWrite(res)) return;
-      const body = Buffer.concat(chunks);
-      const headers = { ...up.headers };
-      delete headers['transfer-encoding'];
-      res.writeHead(up.statusCode, headers);
-      res.end(body);
+      res.writeHead(503, {
+        'content-type': 'application/json',
+        'retry-after': '30',
+        'access-control-allow-origin': '*',
+      });
+      res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
     });
-  });
-  p.on('error', (err) => {
-    console.error('proxy error', err.message);
-    if (!canWrite(res)) return;
-    res.writeHead(503, {
-      'content-type': 'application/json',
-      'retry-after': '30',
-      'access-control-allow-origin': '*',
-    });
-    res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
-  });
+    if (isRetryable) {
+      p.end();
+      return;
+    }
+    req.pipe(p);
+  };
+  const cancel = () => {
+    isClientGone = true;
+    clearTimeout(retryTimer);
+    p.destroy();
+  };
+  send();
   res.on('finish', () => p.destroy());
-  res.on('close', () => p.destroy());
-  req.on('aborted', () => p.destroy());
-  req.pipe(p);
+  res.on('close', cancel);
+  req.on('aborted', cancel);
 }
 
 function isWalletPath(url) {
@@ -519,12 +574,21 @@ function proxyWallet(req, res) {
       res.end(body);
     });
   });
+  let isClientGone = false;
   p.on('error', () => {
+    // The client went away and the upstream request was destroyed on purpose.
+    if (isClientGone) return;
     sendJson(res, 503, { statusCode: 503, message: 'wallet-api unavailable', retryAfter: 30 }, 'wallet', {
       connection: 'close',
       'retry-after': '30',
     });
   });
+  const cancel = () => {
+    isClientGone = true;
+    p.destroy();
+  };
+  res.on('close', cancel);
+  req.on('aborted', cancel);
   req.pipe(p);
 }
 
@@ -763,5 +827,6 @@ module.exports = {
   boot,
   maybeExitAfterBoot,
   REQUEST_TIMEOUT_MS,
+  BACKEND_RETRY_WINDOW_MS,
   server,
 };
