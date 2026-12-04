@@ -88,7 +88,7 @@ grep -Fxq '  event:' "$event_wf" || fail "pr_event: job id event missing"
 
 shopt -s nullglob
 for workflow in "$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml; do
-  if grep -v '^[[:space:]]*#' "$workflow" | grep -q 'pull_request_target'; then
+  if grep -Eq '^[^#]*pull_request_target' "$workflow"; then
     fail "no_pull_request_target: $(basename "$workflow") uses pull_request_target, which GitHub restricts on public repositories"
   fi
 done
