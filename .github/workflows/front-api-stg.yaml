@@ -20,10 +20,11 @@ jobs:
   build-and-push:
     name: Build and push Docker image (STG)
     runs-on: ubuntu-24.04-arm
-    # The publishing credentials live in this environment. Its deployment
-    # branch policy admits only staging once an admin has applied README.md,
-    # Release environments; until stg has a repository of its own, these
-    # credentials can also push :latest (step 3 there).
+    # Once an admin has applied README.md, Release environments, the publishing
+    # credentials live only in this environment, and its deployment branch
+    # policy admits only staging; until then they are stored at repository
+    # level. Until stg has a repository of its own, these credentials can also
+    # push :latest (step 3 there).
     environment: staging
     steps:
       - name: Check publish branch

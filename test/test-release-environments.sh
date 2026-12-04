@@ -113,7 +113,7 @@ scan_workflow() {
     !in_jobs { scan_secrets(line); next }
     line ~ /^[ \t]*$/ { next }
     line ~ /^[ \t]*#/ { scan_secrets(line); next }
-    line ~ /^\t/ || line ~ /^ \t/ {
+    line ~ /^ *\t/ {
       problem("job_layout", "line " NR " is indented with a tab")
       scan_secrets(line)
       next
@@ -316,16 +316,27 @@ expect_problem late-guard.yml guard_first
     steps:
       - run: echo "${{ secrets.DOCKER_PASSWORD }}"'
   expect_problem key-comment.yml job_environment
+  # Each layout fixture below is reported by exactly one rule of the checker.
+  # Jobs at 4 spaces: lines inside jobs that are not inside a job key.
   write_raw_fixture indent-4.yml '    leak:
       runs-on: ubuntu-latest
       steps:
-        - run: echo "${{ secrets.DOCKER_PASSWORD }}"'
+        - run: echo hi'
   expect_problem indent-4.yml job_layout
-  write_raw_fixture quoted-key.yml '  "leak":
+  # A quoted job key after a plain job: not a plain job key at the 2-space depth.
+  write_raw_fixture quoted-key.yml '  first:
     runs-on: ubuntu-latest
-    steps:
-      - run: echo "${{ secrets.DOCKER_PASSWORD }}"'
+  "leak":
+    runs-on: ubuntu-latest'
   expect_problem quoted-key.yml job_layout
+  # A secret in a comment before the first job: a read outside a recognised job.
+  write_raw_fixture comment-before-job.yml '  # ${{ secrets.DOCKER_PASSWORD }}
+  build:
+    runs-on: ubuntu-latest'
+  expect_problem comment-before-job.yml job_layout
+  # A quoted top-level jobs key.
+  printf 'name: fixture\non:\n  workflow_dispatch:\n"jobs":\n  build:\n    runs-on: ubuntu-latest\n' >"$fixtures/quoted-jobs.yml"
+  expect_problem quoted-jobs.yml job_layout
   write_raw_fixture upper-case.yml '  leak:
     runs-on: ubuntu-latest
     steps:
@@ -346,8 +357,9 @@ expect_problem late-guard.yml guard_first
     steps:
       - run: echo "${{ tojson(secrets) }}"'
   expect_problem to-json.yml secret_forms
-  # A tab in the indentation of a job line.
-  write_raw_fixture tab-indent.yml "$(printf '  leak:\n\truns-on: ubuntu-latest\n    steps:\n      - run: echo hi')"
+  # A tab after the 4-space indent of a job line (YAML allows no tab in
+  # indentation): only the tab rule reports it.
+  write_raw_fixture tab-indent.yml "$(printf '  build:\n    runs-on: ubuntu-latest\n    \ttimeout-minutes: 5\n    steps:\n      - run: echo hi')"
   expect_problem tab-indent.yml job_layout
   # A comment that names the word in another form than secrets.NAME.
   write_raw_fixture comment-word.yml '  build:
@@ -368,6 +380,10 @@ expect_problem late-guard.yml guard_first
   write_fixture renamed-guard.yml '    environment: production' main guard-first
   sed -i 's/- name: Check publish branch/- name: Verify branch/' "$fixtures/renamed-guard.yml"
   expect_problem renamed-guard.yml guard_first
+  # The first step is the right guard, but a job-level env: reads the secret
+  # above steps:, before the guard runs.
+  write_fixture env-before-guard.yml "$(printf '    environment: production\n    env:\n      LEAK: ${{ secrets.DOCKER_PASSWORD }}')" main guard-first
+  expect_problem env-before-guard.yml guard_first
   # The guard compares REF, but REF is not set from github.ref.
   write_fixture no-ref.yml '    environment: production' main guard-first
   sed -i '/REF: \${{ github.ref }}/d' "$fixtures/no-ref.yml"
