@@ -1,0 +1,22 @@
+# Pull request event for dfx pr guard. Runs no pull request code.
+# GitHub restricts pull_request_target on public repositories, so the guard
+# no longer listens to pull requests directly. This workflow only records
+# that a pull request changed; its completion starts the guard through
+# workflow_run in the trusted context of the default branch.
+# Do not add a checkout, a secret, a permission or another step.
+
+name: a38 pr event
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions: {}
+
+jobs:
+  event:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Record the pull request event
+        run: echo "pull request event recorded for dfx pr guard"
