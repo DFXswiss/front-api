@@ -53,6 +53,10 @@ grep -Fq 'issue_comment:' "$wf" || fail "events_permissions: issue_comment missi
 grep -Fq 'types: [created, edited, deleted]' "$wf" || fail "events_permissions: issue_comment types missing"
 grep -Fq "cron: '17,47 * * * *'" "$wf" || fail "events_permissions: schedule missing"
 grep -Fq 'workflow_dispatch:' "$wf" || fail "events_permissions: workflow_dispatch missing"
+if grep -Fq 'github.event.pull_request' "$wf"; then
+  fail "events_permissions: the guard must not read github.event.pull_request; pull requests arrive through workflow_run"
+fi
+grep -Fq "github.event.workflow_run.head_sha || github.event.issue.number || github.event.inputs.pr || github.run_id" "$wf" || fail "events_permissions: concurrency key must start with github.event.workflow_run.head_sha || github.event.issue.number"
 grep -Fq 'workflows: ["test", "a38 pr event"]' "$wf" || fail "events_permissions: workflow_run must name the test and a38 pr event workflows"
 grep -Fq 'types: [completed]' "$wf" || fail "events_permissions: workflow_run completed missing"
 grep -Fq 'contents: write' "$wf" || fail "events_permissions: contents write missing"
