@@ -16,6 +16,7 @@
 #   known miss is 503 not served                     known_local
 #   nested path not fillable here is forwarded       nested_unfillable_forward
 #   method x Authorization x query x path x swagger table  routing_matrix
+#   client cancel quiet; bodyless idempotent forward retried  proxy_cancel_retry
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production .js file  coverage_all
 set -euo pipefail
@@ -68,6 +69,15 @@ grep -Fq 'orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000)' "$server_js
 grep -Fq "{ name: 'backend', url: BACKEND }," "$server_js" || fail "upstream_status: backend check missing"
 grep -Fq "getUpstreamJson(check.url, '/version')" "$server_js" || fail "upstream_status: probe must read the upstream /version"
 grep -Fq 'setInterval(checkUpstreams, UPSTREAM_CHECK_INTERVAL_MS).unref();' "$server_js" || fail "upstream_status: probe must run in the background"
+retry_test_js="$repo_root/test/proxy-retry.test.js"
+[ -f "$retry_test_js" ] || fail "proxy_cancel_retry: missing $retry_test_js"
+grep -Fq 'orFallback(process.env.BACKEND_RETRY_WINDOW_MS, 6000)' "$server_js" || fail "proxy_cancel_retry: retry window default missing"
+grep -Fq "const RETRYABLE_METHODS = ['GET', 'HEAD', 'OPTIONS'];" "$server_js" || fail "proxy_cancel_retry: only GET/HEAD/OPTIONS may be retried"
+grep -Fq "err.code === 'ECONNREFUSED'" "$server_js" || fail "proxy_cancel_retry: only a refused connection may be retried"
+grep -Fq 'BACKEND_RETRY_WINDOW_MS' "$repo_root/README.md" || fail "proxy_cancel_retry: README must document BACKEND_RETRY_WINDOW_MS"
+if awk '/^function proxyWallet/,/^}$/' "$server_js" | grep -Eq 'ECONNREFUSED|setTimeout|BACKEND_RETRY'; then
+  fail "proxy_cancel_retry: wallet forwards must not be retried"
+fi
 
 c8rc="$repo_root/.c8rc.json"
 [ -f "$c8rc" ] || fail "coverage_100: missing .c8rc.json"
@@ -204,6 +214,8 @@ fi
 npx c8 --reporter=text --reporter=text-summary node test/server.test.js || fail "server tests failed"
 
 bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run failed"
+
+npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"
 
 npm run coverage:report || fail "coverage 100% gate failed"
 

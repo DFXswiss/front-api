@@ -32,6 +32,10 @@ const REQUEST_TIMEOUT_MS = outboundTimeoutMs(orFallback(process.env.REQUEST_TIME
 const STARTED = new Date().toISOString();
 const UPSTREAM_CHECK_INTERVAL_MS = +(orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000));
 const UPSTREAM_STALE_MS = +(orFallback(process.env.UPSTREAM_STALE_MS, 30000));
+const BACKEND_RETRY_WINDOW_MS = +(orFallback(process.env.BACKEND_RETRY_WINDOW_MS, 6000));
+const BACKEND_RETRY_FIRST_DELAY_MS = 100;
+const BACKEND_RETRY_MAX_DELAY_MS = 1000;
+const RETRYABLE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
 // Upstreams whose GET /version is probed in the background and reported under
 // `upstreams` in this process's own /version. Another upstream is one more
@@ -445,6 +449,20 @@ function rejectUnserved(res) {
   });
 }
 
+function hasRequestBody(req) {
+  if (req.headers['transfer-encoding'] !== undefined) return true;
+  const length = req.headers['content-length'];
+  return length !== undefined && length !== '0';
+}
+
+function isRetryableForward(req) {
+  return RETRYABLE_METHODS.includes(req.method) && !hasRequestBody(req);
+}
+
+function retryDelayMs(attempt) {
+  return Math.min(BACKEND_RETRY_MAX_DELAY_MS, BACKEND_RETRY_FIRST_DELAY_MS * 2 ** attempt);
+}
+
 function proxy(req, res) {
   if (!canWrite(res)) return;
   const target = new URL(BACKEND);
@@ -455,32 +473,58 @@ function proxy(req, res) {
     method: req.method,
     headers: { ...req.headers, host: target.host },
   };
-  const p = http.request(opts, (up) => {
-    const chunks = [];
-    up.on('data', (c) => chunks.push(c));
-    up.on('end', () => {
+  const isRetryable = isRetryableForward(req);
+  const startedAt = Date.now();
+  let attempt = 0;
+  let retryTimer = null;
+  let isClientGone = false;
+  let p = null;
+  const forward = () => {
+    p = http.request(opts, (up) => {
+      const chunks = [];
+      up.on('data', (c) => chunks.push(c));
+      up.on('end', () => {
+        if (!canWrite(res)) return;
+        const body = Buffer.concat(chunks);
+        const headers = { ...up.headers };
+        delete headers['transfer-encoding'];
+        res.writeHead(up.statusCode, headers);
+        res.end(body);
+      });
+    });
+    p.on('error', (err) => {
+      if (isClientGone) return;
+      // ECONNREFUSED means no byte reached the backend, so a bodyless
+      // idempotent request can be sent again while the backend restarts.
+      const remainingMs = BACKEND_RETRY_WINDOW_MS - (Date.now() - startedAt);
+      if (isRetryable && err.code === 'ECONNREFUSED' && canWrite(res) && remainingMs > 0) {
+        retryTimer = setTimeout(() => forward().end(), Math.min(retryDelayMs(attempt), remainingMs));
+        attempt += 1;
+        return;
+      }
+      console.error('proxy error', err.message);
       if (!canWrite(res)) return;
-      const body = Buffer.concat(chunks);
-      const headers = { ...up.headers };
-      delete headers['transfer-encoding'];
-      res.writeHead(up.statusCode, headers);
-      res.end(body);
+      res.writeHead(503, {
+        'content-type': 'application/json',
+        'retry-after': '30',
+        'access-control-allow-origin': '*',
+      });
+      res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
     });
-  });
-  p.on('error', (err) => {
-    console.error('proxy error', err.message);
-    if (!canWrite(res)) return;
-    res.writeHead(503, {
-      'content-type': 'application/json',
-      'retry-after': '30',
-      'access-control-allow-origin': '*',
-    });
-    res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
-  });
-  res.on('finish', () => p.destroy());
-  res.on('close', () => p.destroy());
-  req.on('aborted', () => p.destroy());
-  req.pipe(p);
+    return p;
+  };
+  const stopForward = () => {
+    clearTimeout(retryTimer);
+    p.destroy();
+  };
+  const cancelForward = () => {
+    isClientGone = true;
+    stopForward();
+  };
+  res.on('finish', stopForward);
+  res.on('close', cancelForward);
+  req.on('aborted', cancelForward);
+  req.pipe(forward());
 }
 
 function isWalletPath(url) {
@@ -730,6 +774,8 @@ module.exports = {
   cacheRefreshPaths,
   rejectUnserved,
   proxy,
+  BACKEND_RETRY_WINDOW_MS,
+  retryDelayMs,
   isWalletPath,
   proxyWallet,
   countryDto,
