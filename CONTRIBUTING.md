@@ -82,8 +82,9 @@ documented exception exclude.
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
   environment (`production`, `staging` or `development`) and starts with a
   `Check publish branch` step that refuses every ref except that environment's
-  branch. The publishing secrets live only in those environments; the GitHub
-  settings are listed in README.md (Release environments).
+  branch. The publishing secrets live only in those environments once an admin
+  has applied the GitHub settings listed in README.md (Release environments);
+  until then they are repository secrets that any job can read.
 
 ## Local CI report (A38)
 

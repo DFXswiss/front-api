@@ -70,7 +70,7 @@ This repository does not describe a particular deployment environment.
 
 ## Release environments
 
-The image workflows read their publishing secrets from GitHub environments, one per branch:
+Once an admin has applied the settings below, the image workflows read their publishing secrets only from GitHub environments, one per branch (until then the secrets are repository secrets that any job can read):
 
 - `production`: deployment branch `main` (`front-api-prd.yaml`, tag `latest`)
 - `staging`: deployment branch `staging` (`front-api-stg.yaml`, tag `stg`)

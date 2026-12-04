@@ -346,6 +346,32 @@ expect_problem late-guard.yml guard_first
     steps:
       - run: echo "${{ tojson(secrets) }}"'
   expect_problem to-json.yml secret_forms
+  # A tab in the indentation of a job line.
+  write_raw_fixture tab-indent.yml "$(printf '  leak:\n\truns-on: ubuntu-latest\n    steps:\n      - run: echo hi')"
+  expect_problem tab-indent.yml job_layout
+  # A comment that names the word in another form than secrets.NAME.
+  write_raw_fixture comment-word.yml '  build:
+    runs-on: ubuntu-latest
+    # reads no secrets here
+    steps:
+      - run: echo hi'
+  expect_problem comment-word.yml secret_forms
+  # A comment with a plain secrets.NAME counts as a read of that secret, so the
+  # job needs an environment like any other.
+  write_raw_fixture comment-read.yml '  build:
+    runs-on: ubuntu-latest
+    # ${{ secrets.DOCKER_PASSWORD }}
+    steps:
+      - run: echo hi'
+  expect_problem comment-read.yml job_environment
+  # The right guard and environment, but the first step has another name.
+  write_fixture renamed-guard.yml '    environment: production' main guard-first
+  sed -i 's/- name: Check publish branch/- name: Verify branch/' "$fixtures/renamed-guard.yml"
+  expect_problem renamed-guard.yml guard_first
+  # The guard compares REF, but REF is not set from github.ref.
+  write_fixture no-ref.yml '    environment: production' main guard-first
+  sed -i '/REF: \${{ github.ref }}/d' "$fixtures/no-ref.yml"
+  expect_problem no-ref.yml job_ref_guard
 }
 write_fixture good.yml '    environment: production' main guard-first
 [ "$(check_dir "$fixtures")" = "bound 1" ] || fail "self_check: a bound fixture must pass"
