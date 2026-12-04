@@ -58,6 +58,22 @@ outside `test/` and `scripts/` into the report at 0% until tests exist.
 Production code must not be listed in `--exclude`; `scripts/` remains the
 documented exception exclude.
 
+### CI runs
+
+Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
+`ubuntu-24.04-arm` for the image builds); there is no self-hosted runner.
+Every run that a pull request, a comment or a push starts ends within ten minutes, waiting in a concurrency group included.
+Each job has a `timeout-minutes` that keeps it there: `test` 8 (a new commit
+of a pull request cancels the older run; push runs do not queue), the guard
+4 per event (45 only for the scheduled or dispatched sweep of all open pull
+requests), `Main only from develop` 2, and 4 each for the image builds,
+`Staging from main` and `Auto Release PR`, which may queue one run behind
+another (4 + 4). A slow job is made faster, not given a higher limit.
+Pull-request jobs read no secret, get a read-only token and check out without
+persisted credentials. Actions from outside this repository are pinned to a
+full commit SHA with the tag as a comment. Arm `ci_workflows` of
+`test/test-a38-guard.sh` pins these rules.
+
 ## Git & PRs
 
 - Branch from `develop`. Never commit directly to `develop` or `main`.

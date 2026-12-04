@@ -11,6 +11,7 @@
 #   pr-guard enforces develop and leaves draft         pr_guard
 #   contributing pointer names the config files        contributing
 #   the standard document is not copied into this repo no_copy
+#   hosted runners, job time limits, pinned actions    ci_workflows
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
@@ -120,6 +121,48 @@ grep -Fq 'A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.' "$
 if [ -e "$repo_root/docs/a38.md" ] || [ -e "$repo_root/docs/a38-guard.md" ]; then
   fail "no_copy: do not copy the A38 standard into this repository"
 fi
+
+# ci_workflows: every job runs on a GitHub-hosted runner with a time limit that
+# keeps a run, waiting included, under ten minutes (CONTRIBUTING.md, CI runs),
+# and every action outside this repository is pinned to a full commit SHA.
+shopt -s nullglob
+workflows=("$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml)
+[ "${#workflows[@]}" -gt 0 ] || fail "ci_workflows: no workflow found"
+for file in "${workflows[@]}"; do
+  base=$(basename "$file")
+  while read -r runner; do
+    case "$runner" in
+      ubuntu-latest | ubuntu-24.04-arm) ;;
+      *) fail "ci_workflows: ${base} runs on '${runner}', not on ubuntu-latest or ubuntu-24.04-arm" ;;
+    esac
+  done < <(sed -n 's/^    runs-on:[[:space:]]*//p' "$file")
+  untimed=$(awk '
+    /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
+    in_jobs && /^[^[:space:]#]/ { in_jobs = 0 }
+    !in_jobs { next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      if (job != "" && !timed) print job
+      job = $1; sub(/:$/, "", job); timed = 0; next
+    }
+    /^    timeout-minutes:/ { timed = 1 }
+    END { if (job != "" && !timed) print job }
+  ' "$file")
+  [ -z "$untimed" ] || fail "ci_workflows: ${base} jobs without timeout-minutes: ${untimed}"
+  while read -r ref; do
+    case "$ref" in
+      ./*) ;;
+      *) [[ "$ref" =~ ^[^@[:space:]]+@[0-9a-f]{40}$ ]] || fail "ci_workflows: ${base} uses ${ref}, not a full commit SHA" ;;
+    esac
+  done < <(sed -n 's/^[[:space:]-]*uses:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$file")
+  if grep -Eq 'secrets:[[:space:]]*inherit' "$file"; then
+    fail "ci_workflows: ${base} passes secrets: inherit"
+  fi
+done
+grep -Fxq '    timeout-minutes: 8' "$test_wf" || fail "ci_workflows: test job must have timeout-minutes: 8"
+grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
+grep -Fq "cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$test_wf" || fail "ci_workflows: a new pull request commit must cancel the older test run"
+grep -Fq '&& 45 || 4 }}' "$wf" || fail "ci_workflows: guard events must stop after 4 minutes"
+grep -Fq 'Every run that a pull request, a comment or a push starts ends within ten minutes' "$contrib" || fail "ci_workflows: CONTRIBUTING must state the ten-minute limit"
 
 # suite_wiring: a test/test-*.sh that is not listed in all four places is a
 # scenario that never runs in one of them.
