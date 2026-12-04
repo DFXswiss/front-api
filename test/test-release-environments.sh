@@ -13,20 +13,22 @@
 # a job this check recognises. Anything else is reported.
 #
 # The branch check refuses only when REF comes from github.ref, it compares
-# the environment's branch, and its step has no if: and no
-# continue-on-error: (then it would refuse nothing). It runs before every
-# secret only when it is the first step, the first step reads no secret
-# anywhere (its env: is set before its run:, whether written above or below
-# it), no secret is read before the comparison, and no secret is read at job
-# level outside the steps list (a job-level env: above or below steps: is set
-# before the first step runs).
+# the environment's branch inside the first step, and that step has no if:
+# and no continue-on-error: (then it would refuse nothing); a comparison in
+# a later step does not count. It runs before every secret only when it is
+# the first step, no secret is read before the comparison, the first step
+# reads no secret anywhere (its env: is set before its run:, whether
+# written above or below it), and no secret is read at job level outside
+# the steps list (a job-level env: above or below steps: is set before the
+# first step runs).
 #
 # This is a text match line by line, not an evaluation of the YAML or of
 # the shell. What it reads: jobs: unquoted at column 0; job keys unquoted at
 # 2 spaces; environment: and steps: at 4 spaces; steps as "- " at 6 spaces;
 # step keys if: and continue-on-error: on the "- " line or at 8 spaces;
 # name: on the "- " line; REF: at any depth with exactly ${{ github.ref }};
-# the comparison "${REF}" != "refs/heads/<branch>" anywhere in the job. The
+# the comparison "${REF}" != "refs/heads/<branch>" inside the first step. A
+# trailing comment is a blank, then # and the rest of the line. The
 # keys environment, steps, name, if, continue-on-error and REF match plain,
 # 'single-' or "double-quoted". Refused as job_layout: a quoted or otherwise
 # written jobs: or job key, tab indentation, anchors, aliases, merge keys,
@@ -138,7 +140,7 @@ scan_workflow() {
     line ~ /^[^ \t#]/ {
       flush()
       in_jobs = 0
-      if (line ~ /^jobs:[ \t]*(#.*)?$/) {
+      if (line ~ /^jobs:([ \t]+#.*)?[ \t]*$/) {
         in_jobs = 1
         next
       }
@@ -159,7 +161,7 @@ scan_workflow() {
       indent = RLENGTH
     }
     indent == 2 {
-      if (line ~ /^  [A-Za-z0-9_-]+:[ \t]*(#.*)?$/) {
+      if (line ~ /^  [A-Za-z0-9_-]+:([ \t]+#.*)?[ \t]*$/) {
         flush()
         job = line
         sub(/^  /, "", job)
@@ -188,29 +190,31 @@ scan_workflow() {
     line ~ ("^    " key("environment")) {
       envname = line
       sub("^    " key("environment") "[ \t]*", "", envname)
-      sub(/[ \t]*(#.*)?$/, "", envname)
+      sub(/([ \t]+#.*)?[ \t]*$/, "", envname)
       if (envname ~ /^".*"$/ || envname ~ /^\047.*\047$/) envname = substr(envname, 2, length(envname) - 2)
     }
     # The steps list runs from steps: to the next job key at 4 spaces; a
     # secret read anywhere else in the job is a job-level read.
     line ~ /^    [^ ]/ { in_steps = 0 }
-    line ~ ("^    " key("steps") "[ \t]*(#.*)?$") { in_steps = 1 }
+    line ~ ("^    " key("steps") "([ \t]+#.*)?[ \t]*$") { in_steps = 1 }
     in_steps && line ~ /^      - / {
       step_count++
       if (first_step == "") {
         first_step = line
         sub("^      - (" key("name") "[ \t]*)?", "", first_step)
-        sub(/[ \t]*(#.*)?$/, "", first_step)
+        sub(/([ \t]+#.*)?[ \t]*$/, "", first_step)
         if (first_step ~ /^".*"$/ || first_step ~ /^\047.*\047$/) first_step = substr(first_step, 2, length(first_step) - 2)
       }
     }
     # A guard step that is skipped or whose failure is ignored refuses nothing.
     in_steps && step_count == 1 && (line ~ ("^      - (" key("if") "|" key("continue-on-error") ")") || line ~ ("^        (" key("if") "|" key("continue-on-error") ")")) { guard_cond = 1 }
-    line ~ ("^ +" key("REF") "[ \t]*\\$\\{\\{ github\\.ref \\}\\}[ \t]*(#.*)?$") { ref_env = 1 }
+    line ~ ("^ +" key("REF") "[ \t]*\\$\\{\\{ github\\.ref \\}\\}([ \t]+#.*)?[ \t]*$") { ref_env = 1 }
+    # The comparison counts only inside the first step, the step whose if:
+    # and continue-on-error: are checked above.
     {
       marker = "\"${REF}\" != \"refs/heads/"
       at = index(line, marker)
-      if (at > 0 && guard == "") {
+      if (at > 0 && guard == "" && in_steps && step_count == 1) {
         rest = substr(line, at + length(marker))
         guard = substr(rest, 1, index(rest, "\"") - 1)
         guard_line = NR
@@ -254,12 +258,12 @@ check_dir() {
         echo "guard_first: ${base} job ${job} must start with the step Check publish branch"
         continue
       fi
-      if [ "$guard_secret" = 1 ]; then
-        echo "guard_first: ${base} job ${job} reads a secret inside its step Check publish branch, which GitHub sets before the check runs"
-        continue
-      fi
       if [ "$guard_line" -ge "$secret_line" ]; then
         echo "guard_first: ${base} job ${job} reads a secret before the branch check"
+        continue
+      fi
+      if [ "$guard_secret" = 1 ]; then
+        echo "guard_first: ${base} job ${job} reads a secret inside its step Check publish branch, which GitHub sets before the check runs"
         continue
       fi
       if [ "$job_level" = 1 ]; then
@@ -355,10 +359,15 @@ write_raw_fixture() {
   printf 'name: fixture\non:\n  workflow_dispatch:\njobs:\n%s\n' "$2" >"$fixtures/$1"
 }
 
+# expect_problem NAME ARM [TEXT]: NAME is reported under ARM (with TEXT in
+# the message, when given).
 expect_problem() {
-  local name=$1 arm=$2 out
+  local name=$1 arm=$2 text=${3:-} out hits
   out=$(check_dir "$fixtures")
-  printf '%s\n' "$out" | grep -q "^${arm}: ${name} " || fail "self_check: ${name} must be reported as ${arm}, got: ${out}"
+  hits=$(printf '%s\n' "$out" | grep "^${arm}: ${name} " || true)
+  if [ -z "$hits" ] || ! printf '%s\n' "$hits" | grep -Fq -- "$text"; then
+    fail "self_check: ${name} must be reported as ${arm}${text:+ ($text)}, got: ${out}"
+  fi
   rm -f "$fixtures/$name"
 }
 
@@ -369,7 +378,8 @@ expect_problem unknown-env.yml job_environment
 write_fixture wrong-branch.yml '    environment: production' develop guard-first
 expect_problem wrong-branch.yml job_ref_guard
 write_fixture late-guard.yml '    environment: production' main secret-first
-expect_problem late-guard.yml guard_first
+# The guard as second step: its comparison is not in the first step.
+expect_problem late-guard.yml job_ref_guard
 # The fixtures below hold literal GitHub expressions, not shell expansions.
 # shellcheck disable=SC2016
 {
@@ -458,10 +468,11 @@ expect_problem late-guard.yml guard_first
   write_fixture env-after-steps.yml '    environment: production' main guard-first
   printf '    env:\n      LEAK: ${{ secrets.DOCKER_PASSWORD }}\n' >>"$fixtures/env-after-steps.yml"
   expect_problem env-after-steps.yml guard_first
-  # The guard step itself reads the secret in its env:, before its check.
+  # The guard step itself reads the secret in its env:, on a line before its
+  # comparison (the line-order rule reports it).
   write_fixture secret-in-guard-step.yml '    environment: production' main guard-first
   sed -i 's/^          REF: \${{ github.ref }}$/&\n          LEAK: ${{ secrets.DOCKER_PASSWORD }}/' "$fixtures/secret-in-guard-step.yml"
-  expect_problem secret-in-guard-step.yml guard_first
+  expect_problem secret-in-guard-step.yml guard_first 'reads a secret before the branch check'
   # A guard step that is skipped (if:) or whose failure is ignored
   # (continue-on-error:) refuses nothing.
   write_fixture guard-if.yml '    environment: production' main guard-first
@@ -486,7 +497,7 @@ expect_problem late-guard.yml guard_first
           LEAK: ${{ secrets.DOCKER_PASSWORD }}'
   expect_problem env-below-run.yml guard_first
   # The first step is named as the guard, but the comparison stands in a later
-  # step, after a step that reads the secret (only the line-order rule sees it).
+  # step, after a step that reads the secret: no comparison in the first step.
   write_raw_fixture guard-in-later-step.yml '  publish:
     runs-on: ubuntu-latest
     environment: production
@@ -503,7 +514,30 @@ expect_problem late-guard.yml guard_first
           if [ "${REF}" != "refs/heads/main" ]; then
             exit 1
           fi'
-  expect_problem guard-in-later-step.yml guard_first
+  expect_problem guard-in-later-step.yml job_ref_guard
+  # The first step only echoes; the comparison stands in step 2 under
+  # if: false, so nothing refuses the ref before step 3 reads the secret.
+  write_raw_fixture guard-later-if.yml '  publish:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Check publish branch
+        env:
+          REF: ${{ github.ref }}
+        run: echo checking
+      - name: Compare
+        if: false
+        run: |
+          if [ "${REF}" != "refs/heads/main" ]; then
+            exit 1
+          fi
+      - name: Log in
+        with:
+          password: ${{ secrets.DOCKER_PASSWORD }}'
+  expect_problem guard-later-if.yml job_ref_guard
+  # A # right after the value, without a blank, is part of the value.
+  write_fixture env-hash.yml '    environment: production#x' main guard-first
+  expect_problem env-hash.yml job_environment
   # Quoted if and continue-on-error keys on the guard step.
   write_fixture guard-if-quoted.yml '    environment: production' main guard-first
   sed -i 's/^      - name: Check publish branch$/&\n        "if": false/' "$fixtures/guard-if-quoted.yml"
