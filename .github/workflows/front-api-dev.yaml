@@ -16,7 +16,7 @@ jobs:
   build-and-push:
     name: Build and push Docker image (DEV)
     runs-on: ubuntu-24.04-arm
-    # The publishing secrets live in this environment, whose deployment
+    # The publishing credentials live in this environment, whose deployment
     # branch policy admits only develop (README.md, Release environments).
     environment: development
     steps:

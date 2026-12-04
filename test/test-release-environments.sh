@@ -8,12 +8,17 @@
 # deployment branch policies and the secrets themselves are GitHub settings;
 # README.md lists them for the admin.
 #
+# The check fails closed: every occurrence of "secrets" in any letter case,
+# other than exactly secrets.GITHUB_TOKEN, must be a plain secrets.NAME inside
+# a job this check recognises. Anything else is reported.
+#
 # Arms:
 #   every secret-using job names a known environment   job_environment
 #   first step refuses refs other than its branch      job_ref_guard
 #   guard runs before the first secret is read         guard_first
 #   no secret form that hides from this check          secret_forms
 #   no secret read outside jobs (workflow-level env)   workflow_secrets
+#   jobs use the 2-space layout this check reads       job_layout
 #   prd, stg and dev publish from main, staging, develop  image_workflows
 #   the checker catches unbound fixtures               self_check
 #   README lists the admin settings                    admin_docs
@@ -39,95 +44,141 @@ branch_for_environment() {
   esac
 }
 
-# job_records FILE: one line per job, fields separated by \037 (a tab would
-# let read collapse empty fields):
-#   job, environment, guard branch, guard line, first secret line,
-#   REF env present (1/0), first step name, secret names (comma list).
-job_records() {
-  awk '
+# scan_workflow FILE BASE: one line per finding, fields separated by \037 (a
+# tab would let read collapse empty fields):
+#   P, "<arm>: <BASE> <problem>"
+#   J, job, environment, guard branch, guard line, first secret line,
+#      REF env present (1/0), first step name, secret names (comma list)
+scan_workflow() {
+  awk -v base="$2" '
+    function problem(arm, text) {
+      printf "P\037%s: %s %s\n", arm, base, text
+    }
     function flush() {
       if (job != "") {
-        printf "%s\037%s\037%s\037%d\037%d\037%d\037%s\037%s\n", job, envname, guard, guard_line, secret_line, ref_env, first_step, secrets
+        printf "J\037%s\037%s\037%s\037%d\037%d\037%d\037%s\037%s\n", job, envname, guard, guard_line, secret_line, ref_env, first_step, secrets
       }
       job = ""; envname = ""; guard = ""; guard_line = 0; secret_line = 0
       ref_env = 0; first_step = ""; in_steps = 0; secrets = ""
     }
-    /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
-    in_jobs && /^[^[:space:]#]/ { flush(); in_jobs = 0 }
-    !in_jobs { next }
-    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+    function add_name(list, name) {
+      if (index("," list ",", "," name ",") > 0) return list
+      return list == "" ? name : list "," name
+    }
+    # Every "secrets" in any case must be a plain secrets.NAME; the reads
+    # are recorded on the current job, or reported outside a job.
+    function scan_secrets(line, lc, off, at, before, tail, token, name) {
+      lc = tolower(line)
+      off = 1
+      while ((at = index(substr(lc, off), "secrets")) > 0) {
+        at = off + at - 1
+        before = at > 1 ? substr(lc, at - 1, 1) : ""
+        tail = substr(lc, at)
+        if (before !~ /[a-z0-9_]/ && match(tail, /^secrets\.[a-z_][a-z0-9_]*/)) {
+          token = substr(line, at, RLENGTH)
+          name = substr(token, 9)
+          off = at + RLENGTH
+          if (token == "secrets.GITHUB_TOKEN") continue
+          if (!in_jobs) {
+            outside = add_name(outside, name)
+          } else if (job == "") {
+            problem("job_layout", "line " NR " reads secrets." name " outside a recognised job")
+          } else {
+            if (secret_line == 0) secret_line = NR
+            secrets = add_name(secrets, name)
+          }
+        } else {
+          problem("secret_forms", "line " NR " reads secrets in a form this check cannot bind")
+          off = at + 7
+        }
+      }
+    }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+    }
+    # Top level: a plain jobs: key opens the jobs block; any other top-level
+    # key closes it.
+    line ~ /^[^ \t#]/ {
       flush()
-      job = $1; sub(/:$/, "", job)
+      in_jobs = 0
+      if (line ~ /^jobs:[ \t]*(#.*)?$/) {
+        in_jobs = 1
+        next
+      }
+      if (tolower(line) ~ /^["\047]?jobs["\047]?[ \t]*:/) problem("job_layout", "line " NR " opens jobs in a form this check cannot read")
+      scan_secrets(line)
       next
     }
-    job == "" { next }
-    /^    environment:/ {
-      envname = $0
-      sub(/^    environment:[[:space:]]*/, "", envname)
-      sub(/[[:space:]]+$/, "", envname)
+    !in_jobs { scan_secrets(line); next }
+    line ~ /^[ \t]*$/ { next }
+    line ~ /^[ \t]*#/ { scan_secrets(line); next }
+    line ~ /^\t/ || line ~ /^ \t/ {
+      problem("job_layout", "line " NR " is indented with a tab")
+      scan_secrets(line)
+      next
     }
-    /^    steps:[[:space:]]*$/ { in_steps = 1; next }
-    in_steps && first_step == "" && /^      - / {
-      first_step = $0
-      sub(/^      - (name:[[:space:]]*)?/, "", first_step)
+    {
+      match(line, /^ */)
+      indent = RLENGTH
     }
-    index($0, "REF: ${{ github.ref }}") > 0 { ref_env = 1 }
+    indent == 2 {
+      if (line ~ /^  [A-Za-z0-9_-]+:[ \t]*(#.*)?$/) {
+        flush()
+        job = line
+        sub(/^  /, "", job)
+        sub(/:.*$/, "", job)
+        next
+      }
+      problem("job_layout", "line " NR " is not a plain job key at the job-key depth of 2 spaces")
+      scan_secrets(line)
+      next
+    }
+    indent < 2 || job == "" {
+      problem("job_layout", "line " NR " is not inside a job key indented by 2 spaces")
+      scan_secrets(line)
+      next
+    }
+    line ~ /^    environment:/ {
+      envname = line
+      sub(/^    environment:[ \t]*/, "", envname)
+      sub(/[ \t]+$/, "", envname)
+    }
+    line ~ /^    steps:[ \t]*$/ { in_steps = 1 }
+    in_steps && first_step == "" && line ~ /^      - / {
+      first_step = line
+      sub(/^      - (name:[ \t]*)?/, "", first_step)
+    }
+    index(line, "REF: ${{ github.ref }}") > 0 { ref_env = 1 }
     {
       marker = "\"${REF}\" != \"refs/heads/"
-      at = index($0, marker)
+      at = index(line, marker)
       if (at > 0 && guard == "") {
-        rest = substr($0, at + length(marker))
+        rest = substr(line, at + length(marker))
         guard = substr(rest, 1, index(rest, "\"") - 1)
         guard_line = NR
       }
-      line = $0
-      while (match(line, /secrets\.[A-Za-z_][A-Za-z0-9_]*/)) {
-        name = substr(line, RSTART + 8, RLENGTH - 8)
-        line = substr(line, RSTART + RLENGTH)
-        if (name == "GITHUB_TOKEN") continue
-        if (secret_line == 0) secret_line = NR
-        if (index("," secrets ",", "," name ",") == 0) secrets = (secrets == "" ? name : secrets "," name)
-      }
+      scan_secrets(line)
     }
-    END { flush() }
+    END {
+      flush()
+      if (outside != "") problem("workflow_secrets", "reads " outside " outside a job, where no environment binds them")
+    }
   ' "$1"
 }
 
-# outside_job_secrets FILE: comma list of the secrets other than GITHUB_TOKEN
-# read outside jobs: (for example a workflow-level env:, which every job gets).
-outside_job_secrets() {
-  awk '
-    /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
-    in_jobs && /^[^[:space:]#]/ { in_jobs = 0 }
-    in_jobs { next }
-    {
-      line = $0
-      while (match(line, /secrets\.[A-Za-z_][A-Za-z0-9_]*/)) {
-        name = substr(line, RSTART + 8, RLENGTH - 8)
-        line = substr(line, RSTART + RLENGTH)
-        if (name == "GITHUB_TOKEN") continue
-        if (index("," found ",", "," name ",") == 0) found = (found == "" ? name : found "," name)
-      }
-    }
-    END { print found }
-  ' "$1"
-}
-
-# check_dir DIR: prints one "<arm>: <problem>" line per problem; prints
+# check_dir DIR: prints one "<arm>: <file> <problem>" line per problem; prints
 # "bound <n>" last with the number of secret-using jobs that passed.
 check_dir() {
-  local dir=$1 file base job envname guard guard_line secret_line ref_env first_step secrets expected bound=0
+  local dir=$1 file base kind job envname guard guard_line secret_line ref_env first_step secrets expected bound=0
   shopt -s nullglob
   for file in "$dir"/*.yml "$dir"/*.yaml; do
     base=$(basename "$file")
-    if grep -Eq 'secrets:[[:space:]]*inherit|secrets\[|toJSON\(secrets\)|toJson\(secrets\)' "$file"; then
-      echo "secret_forms: ${base} reads secrets in a form this check cannot bind"
-    fi
-    secrets=$(outside_job_secrets "$file")
-    if [ -n "$secrets" ]; then
-      echo "workflow_secrets: ${base} reads ${secrets} outside a job, where no environment binds them"
-    fi
-    while IFS=$'\037' read -r job envname guard guard_line secret_line ref_env first_step secrets; do
+    while IFS=$'\037' read -r kind job envname guard guard_line secret_line ref_env first_step secrets; do
+      if [ "$kind" = P ]; then
+        echo "$job"
+        continue
+      fi
       [ -n "$secrets" ] || continue
       expected=$(branch_for_environment "$envname")
       if [ -z "$expected" ]; then
@@ -147,7 +198,7 @@ check_dir() {
         continue
       fi
       bound=$((bound + 1))
-    done < <(job_records "$file")
+    done < <(scan_workflow "$file" "$base")
   done
   echo "bound ${bound}"
 }
@@ -161,13 +212,15 @@ problems=$(problems_for secret_forms)
 [ -z "$problems" ] || fail "secret_forms: ${problems}"
 problems=$(problems_for workflow_secrets)
 [ -z "$problems" ] || fail "workflow_secrets: ${problems}"
+problems=$(problems_for job_layout)
+[ -z "$problems" ] || fail "job_layout: ${problems}"
 problems=$(problems_for job_environment)
 [ -z "$problems" ] || fail "job_environment: ${problems}"
 problems=$(problems_for job_ref_guard)
 [ -z "$problems" ] || fail "job_ref_guard: ${problems}"
 problems=$(problems_for guard_first)
 [ -z "$problems" ] || fail "guard_first: ${problems}"
-if printf '%s\n' "$result" | grep -Ev '^(bound [0-9]+|(secret_forms|workflow_secrets|job_environment|job_ref_guard|guard_first): .*)$'; then
+if printf '%s\n' "$result" | grep -Ev '^(bound [0-9]+|(secret_forms|workflow_secrets|job_layout|job_environment|job_ref_guard|guard_first): .*)$'; then
   fail "job_environment: unexpected checker output"
 fi
 bound=$(printf '%s\n' "$result" | sed -n 's/^bound //p')
@@ -228,6 +281,11 @@ EOF
   } >"$fixtures/$name"
 }
 
+# write_raw_fixture NAME JOBS_BLOCK: a workflow whose jobs: block is JOBS_BLOCK.
+write_raw_fixture() {
+  printf 'name: fixture\non:\n  workflow_dispatch:\njobs:\n%s\n' "$2" >"$fixtures/$1"
+}
+
 expect_problem() {
   local name=$1 arm=$2 out
   out=$(check_dir "$fixtures")
@@ -243,12 +301,52 @@ write_fixture wrong-branch.yml '    environment: production' develop guard-first
 expect_problem wrong-branch.yml job_ref_guard
 write_fixture late-guard.yml '    environment: production' main secret-first
 expect_problem late-guard.yml guard_first
-printf 'name: fixture\non:\n  workflow_dispatch:\njobs:\n  call:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n' >"$fixtures/inherit.yml"
-expect_problem inherit.yml secret_forms
-write_fixture workflow-env.yml '    environment: production' main guard-first
+# The fixtures below hold literal GitHub expressions, not shell expansions.
 # shellcheck disable=SC2016
-sed -i 's/^jobs:$/env:\n  LEAK: ${{ secrets.DOCKER_PASSWORD }}\njobs:/' "$fixtures/workflow-env.yml"
-expect_problem workflow-env.yml workflow_secrets
+{
+  write_raw_fixture inherit.yml '  call:
+    uses: ./.github/workflows/x.yml
+    secrets: inherit'
+  expect_problem inherit.yml secret_forms
+  write_fixture workflow-env.yml '    environment: production' main guard-first
+  sed -i 's/^jobs:$/env:\n  LEAK: ${{ secrets.DOCKER_PASSWORD }}\njobs:/' "$fixtures/workflow-env.yml"
+  expect_problem workflow-env.yml workflow_secrets
+  write_raw_fixture key-comment.yml '  leak: # comment
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ secrets.DOCKER_PASSWORD }}"'
+  expect_problem key-comment.yml job_environment
+  write_raw_fixture indent-4.yml '    leak:
+      runs-on: ubuntu-latest
+      steps:
+        - run: echo "${{ secrets.DOCKER_PASSWORD }}"'
+  expect_problem indent-4.yml job_layout
+  write_raw_fixture quoted-key.yml '  "leak":
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ secrets.DOCKER_PASSWORD }}"'
+  expect_problem quoted-key.yml job_layout
+  write_raw_fixture upper-case.yml '  leak:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ SECRETS.DOCKER_PASSWORD }}"'
+  expect_problem upper-case.yml job_environment
+  write_raw_fixture join-all.yml '  leak:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ join(secrets.*, '"' '"') }}"'
+  expect_problem join-all.yml secret_forms
+  write_raw_fixture index-space.yml '  leak:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ secrets ['"'DOCKER_PASSWORD'"'] }}"'
+  expect_problem index-space.yml secret_forms
+  write_raw_fixture to-json.yml '  leak:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ tojson(secrets) }}"'
+  expect_problem to-json.yml secret_forms
+}
 write_fixture good.yml '    environment: production' main guard-first
 [ "$(check_dir "$fixtures")" = "bound 1" ] || fail "self_check: a bound fixture must pass"
 
