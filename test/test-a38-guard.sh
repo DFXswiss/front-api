@@ -62,6 +62,7 @@ grep -Fq 'statuses: write' "$wf" || fail "events_permissions: statuses write mis
 grep -Fq 'actions: write' "$wf" || fail "events_permissions: actions write missing"
 grep -Fq 'checks: read' "$wf" || fail "events_permissions: checks read missing"
 grep -Fq 'runs-on: ubuntu-latest' "$wf" || fail "runner_job: ubuntu-latest missing"
+grep -Fq "inputs.all_open)) && 45 || 4 }}" "$wf" || fail "runner_job: event runs need timeout 4 (wait plus run under ten minutes), the sweep 45"
 grep -Fq '  guard:' "$wf" || fail "runner_job: job id guard missing"
 grep -Fq 'token: ${{ secrets.GITHUB_TOKEN }}' "$wf" || fail "runner_job: token must be GITHUB_TOKEN"
 
@@ -80,7 +81,11 @@ if grep -Eq 'uses:|secrets\.|github\.token|checkout' <<<"$event_code"; then
   fail "pr_event: no action, checkout, token or secret"
 fi
 [ "$(grep -cE '^[[:space:]]+(- )?run:' "$event_wf")" -eq 1 ] || fail "pr_event: exactly one run step"
-grep -Eq '^        run: echo "[^"$`]*"$' "$event_wf" || fail "pr_event: the run step is one literal echo"
+grep -Fxq '      - name: Signal the pull request event to the A38 guard' "$event_wf" || fail "pr_event: step name missing"
+grep -Fxq '          PR_NUMBER: ${{ github.event.pull_request.number }}' "$event_wf" || fail "pr_event: env PR_NUMBER missing"
+grep -Fxq '          ACTION: ${{ github.event.action }}' "$event_wf" || fail "pr_event: env ACTION missing"
+[ "$(grep -cE '^          [A-Z_]+:' "$event_wf")" -eq 2 ] || fail "pr_event: only PR_NUMBER and ACTION in env"
+grep -Fxq '        run: echo "pull request ${PR_NUMBER} ${ACTION}"' "$event_wf" || fail "pr_event: the run step is one echo of env values"
 [ "$(grep -cE '^      - ' "$event_wf")" -eq 1 ] || fail "pr_event: exactly one step"
 grep -Fxq '    timeout-minutes: 1' "$event_wf" || fail "pr_event: timeout 1 minute missing"
 grep -Fxq '    runs-on: ubuntu-latest' "$event_wf" || fail "pr_event: GitHub-hosted ubuntu-latest missing"
