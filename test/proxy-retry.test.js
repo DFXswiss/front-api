@@ -13,7 +13,7 @@ const { Readable } = require('stream');
 const { spawnSync } = require('child_process');
 
 const serverJs = path.join(__dirname, '..', 'server.js');
-const RETRY_WINDOW_MS = 1500;
+const RETRY_WINDOW_MS = 1200;
 const UNAVAILABLE_BODY = JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 });
 
 function fail(msg) {
@@ -110,6 +110,12 @@ async function main() {
   process.env.BACKEND_RETRY_WINDOW_MS = String(RETRY_WINDOW_MS);
   delete process.env.SQL_HOST;
   delete process.env.WALLET_API_URL;
+  const attemptTimes = [];
+  const httpRequest = http.request;
+  http.request = function request(opts, ...rest) {
+    if (opts.port === backendPort) attemptTimes.push(Date.now());
+    return httpRequest.call(this, opts, ...rest);
+  };
   const { server, proxy, BACKEND_RETRY_WINDOW_MS, retryDelayMs } = require(serverJs);
   if (BACKEND_RETRY_WINDOW_MS !== RETRY_WINDOW_MS) fail('BACKEND_RETRY_WINDOW_MS env');
   const delays = [0, 1, 2, 3, 4, 5, 10].map(retryDelayMs);
@@ -169,14 +175,30 @@ async function main() {
     if (errorLines.length !== 0) fail(label + ': must not log: ' + JSON.stringify(errorLines));
   }
 
-  // Refused for the whole window: today's 503 and today's line, once.
+  // Refused for the whole window: today's 503 and today's line, once. The
+  // attempts follow the backoff, the last one capped to the end of the window.
   clearErrors();
+  attemptTimes.length = 0;
   got = await send(port, 'GET');
   assertUnavailable(got, 'refused for the whole window');
   if (got.ms < RETRY_WINDOW_MS || got.ms > RETRY_WINDOW_MS + 1000) {
     fail('refused for the whole window: answered after ' + got.ms + 'ms');
   }
   assertOneRefusedLine('refused for the whole window');
+  const gaps = attemptTimes.slice(1).map((t, i) => t - attemptTimes[i]);
+  const expectedGaps = [100, 200, 400];
+  const lastAttemptMs = attemptTimes[attemptTimes.length - 1] - attemptTimes[0];
+  if (
+    gaps.length !== expectedGaps.length + 1 ||
+    expectedGaps.some((gap, i) => gaps[i] < gap - 5 || gaps[i] > gap + 90) ||
+    lastAttemptMs < RETRY_WINDOW_MS - 10 ||
+    lastAttemptMs > RETRY_WINDOW_MS + 90
+  ) {
+    fail(
+      'refused for the whole window: attempt gaps must be ' + JSON.stringify(expectedGaps) +
+        ' then one capped at the window end, got ' + JSON.stringify(gaps),
+    );
+  }
 
   // Other methods and requests with a body: immediate 503, no retry.
   const immediate = [
@@ -272,6 +294,12 @@ process.exit(s.BACKEND_RETRY_WINDOW_MS === 6000 ? 0 : 2);`,
       `process.env.BACKEND_URL='http://127.0.0.1:${zeroBackendPort}';
 process.env.BACKEND_RETRY_WINDOW_MS='0';
 const http=require('http');
+let attempts=0;
+const httpRequest=http.request;
+http.request=function request(opts,...rest){
+  if(opts.port===${zeroBackendPort}) attempts+=1;
+  return httpRequest.call(this,opts,...rest);
+};
 const lines=[];
 console.error=(...args)=>lines.push(args.join(' '));
 const s=require(${JSON.stringify(serverJs)});
@@ -281,7 +309,7 @@ s.server.listen(0,'127.0.0.1',()=>{
     const chunks=[];
     res.on('data',(c)=>chunks.push(c));
     res.on('end',()=>{
-      process.stdout.write(JSON.stringify({status:res.statusCode,body:Buffer.concat(chunks).toString('utf8'),ms:Date.now()-t0,lines}));
+      process.stdout.write(JSON.stringify({status:res.statusCode,body:Buffer.concat(chunks).toString('utf8'),ms:Date.now()-t0,lines,attempts}));
       process.exit(0);
     });
   }).on('error',()=>process.exit(3));
@@ -292,6 +320,7 @@ s.server.listen(0,'127.0.0.1',()=>{
   if (zeroWindow.status !== 0) fail('zero window run: ' + (zeroWindow.stderr || zeroWindow.status));
   const zero = JSON.parse(zeroWindow.stdout);
   if (zero.status !== 503 || zero.body !== UNAVAILABLE_BODY) fail('zero window must answer the unchanged 503: ' + zeroWindow.stdout);
+  if (zero.attempts !== 1) fail('zero window must make exactly one attempt, made ' + zero.attempts);
   if (zero.ms > 300) fail('zero window must not retry, answered after ' + zero.ms + 'ms');
   if (zero.lines.length !== 1 || !zero.lines[0].startsWith('proxy error connect ECONNREFUSED')) {
     fail('zero window must log one refused proxy error line: ' + JSON.stringify(zero.lines));
