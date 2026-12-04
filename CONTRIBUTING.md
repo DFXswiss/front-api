@@ -80,11 +80,11 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   by `repository_dispatch`. That starts a run in another repository, outside
   this repository and outside these chains.
 
-Required checks: `test` on `develop`; on `main` only `test`, from the push
-run on the `develop` head. `Main only from develop` is not a required check
-on `main`: the release pull request is opened with `GITHUB_TOKEN`, so its
-`pull_request` runs are created and held for approval until a person
-approves them, and a required check would block it until then.
+Required checks: `test` on `develop`; on `main` `test` (from the push run on
+the `develop` head) and `Main only from develop`. The release pull request is
+opened with `GITHUB_TOKEN`, so its `pull_request` runs are created and held
+for approval: a person clicks "Approve workflows to run" on the release pull
+request before the merge, which is a human decision anyway.
 
 A slow job is made faster, not given a higher limit. Each push to a branch
 has a `test` group of its own (branch and commit), so push runs do not queue,
