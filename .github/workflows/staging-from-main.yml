@@ -15,12 +15,16 @@ jobs:
   fast-forward:
     name: Fast-forward staging to main
     runs-on: ubuntu-latest
+    # A push to main opens the chain this job (2, may queue behind the previous
+    # run: 2 + 2) -> front-api STG (2 + 2): 8 minutes.
+    timeout-minutes: 2
     permissions:
       contents: write
       actions: write
     steps:
+      # Keeps the persisted credentials: the next steps push refs/heads/staging.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 

@@ -58,6 +58,53 @@ outside `test/` and `scripts/` into the report at 0% until tests exist.
 Production code must not be listed in `--exclude`; `scripts/` remains the
 documented exception exclude.
 
+### CI runs
+
+Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
+`ubuntu-24.04-arm` for the image builds); there is no self-hosted runner.
+Every run that a pull request, a comment or a push starts
+ends within ten minutes, together with the runs it starts and the waiting in
+concurrency groups. Each job has a `timeout-minutes` that keeps it there:
+
+- A pull request starts `test` (3 minutes; a new commit cancels the older
+  run), then the guard on `workflow_run` (3), which may queue behind the
+  guard run of the same head (3): 9 minutes. The guard has 3 minutes per
+  event; only the scheduled or dispatched sweep of all open pull requests
+  has 45.
+- A push to `main` starts `Staging from main` (2, may queue behind its
+  previous run: 2 + 2), which starts `front-api STG` (2, may queue: 2 + 2):
+  8 minutes.
+- `Main only from develop` 2; `front-api DEV` and `front-api PRD` 4 (no
+  queue); `Auto Release PR` 4 (may queue: 4 + 4).
+- After a published image, the image jobs notify the deployment environment
+  by `repository_dispatch`. That starts a run in another repository, outside
+  this repository and outside these chains.
+
+Required checks: `test` on `develop`; on `main` `test` (from the push run on
+the `develop` head) and `Main only from develop`. The release pull request is
+opened with `GITHUB_TOKEN`, so its `pull_request` runs are created and held
+for approval: a person clicks "Approve workflows to run" on the release pull
+request before the merge, which is a human decision anyway.
+
+A slow job is made faster, not given a higher limit. Each push to a branch
+has a `test` group of its own (branch and commit), so push runs do not queue,
+also when one commit reaches `develop` and `main`. Arm `ci_workflows` pins
+the exact limit of every job.
+
+The job that runs pull request code (`test`) reads no secret, gets a
+read-only token (`contents: read`) and checks out without persisted
+credentials; `Main only from develop` also has a read-only token and checks
+out nothing. The one deliberate exception with a write token on pull request
+events is the A38 guard (`a38-guard.yml`): it runs on `pull_request_target`
+and `issue_comment` with the write scopes its guide requires, but it is a
+trusted action pinned to a reviewed commit and checks out and runs no pull
+request code.
+
+Every action from outside this repository is pinned to a full commit SHA.
+Third-party actions carry their tag as a comment; the guard is pinned to its
+reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
+`test/test-a38-guard.sh` pins these rules and the two chain sums.
+
 ## Git & PRs
 
 - Branch from `develop`. Never commit directly to `develop` or `main`.

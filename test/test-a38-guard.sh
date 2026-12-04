@@ -11,6 +11,7 @@
 #   pr-guard enforces develop and leaves draft         pr_guard
 #   contributing pointer names the config files        contributing
 #   the standard document is not copied into this repo no_copy
+#   hosted runners, job time limits, pinned actions    ci_workflows
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
@@ -120,6 +121,91 @@ grep -Fq 'A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.' "$
 if [ -e "$repo_root/docs/a38.md" ] || [ -e "$repo_root/docs/a38-guard.md" ]; then
   fail "no_copy: do not copy the A38 standard into this repository"
 fi
+
+# ci_workflows: every job runs on a GitHub-hosted runner with a time limit that
+# keeps a run, waiting included, under ten minutes (CONTRIBUTING.md, CI runs),
+# and every action outside this repository is pinned to a full commit SHA.
+shopt -s nullglob
+workflows=("$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml)
+[ "${#workflows[@]}" -gt 0 ] || fail "ci_workflows: no workflow found"
+for file in "${workflows[@]}"; do
+  base=$(basename "$file")
+  while read -r runner; do
+    case "$runner" in
+      ubuntu-latest | ubuntu-24.04-arm) ;;
+      *) fail "ci_workflows: ${base} runs on '${runner}', not on ubuntu-latest or ubuntu-24.04-arm" ;;
+    esac
+  done < <(sed -n 's/^    runs-on:[[:space:]]*//p' "$file")
+  untimed=$(awk '
+    /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
+    in_jobs && /^[^[:space:]#]/ { in_jobs = 0 }
+    !in_jobs { next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      if (job != "" && !timed) print job
+      job = $1; sub(/:$/, "", job); timed = 0; next
+    }
+    /^    timeout-minutes:/ { timed = 1 }
+    END { if (job != "" && !timed) print job }
+  ' "$file")
+  [ -z "$untimed" ] || fail "ci_workflows: ${base} jobs without timeout-minutes: ${untimed}"
+  while read -r ref; do
+    case "$ref" in
+      ./*) ;;
+      *) [[ "$ref" =~ ^[^@[:space:]]+@[0-9a-f]{40}$ ]] || fail "ci_workflows: ${base} uses ${ref}, not a full commit SHA" ;;
+    esac
+  done < <(sed -n 's/^[[:space:]-]*uses:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$file")
+  if grep -Eq 'secrets:[[:space:]]*inherit' "$file"; then
+    fail "ci_workflows: ${base} passes secrets: inherit"
+  fi
+done
+grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
+grep -Fq "cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$test_wf" || fail "ci_workflows: a new pull request commit must cancel the older test run"
+grep -Fxq "  group: test-\${{ github.event_name }}-\${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}" "$test_wf" || fail "ci_workflows: every push (branch and commit) must have a test group of its own"
+# Exact limit of every job. A changed limit changes this table and the
+# chain sums below; a limit above it fails. The guard sweep (45) is the one
+# run longer than ten minutes, and never a pull request or push run.
+expected_limits=(
+  "a38-guard.yml|\${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}"
+  "test.yml|3"
+  "main-from-develop.yml|2"
+  "staging-from-main.yml|2"
+  "front-api-stg.yaml|2"
+  "front-api-dev.yaml|4"
+  "front-api-prd.yaml|4"
+  "auto-release-pr.yaml|4"
+)
+for file in "${workflows[@]}"; do
+  base=$(basename "$file")
+  expected=""
+  for row in "${expected_limits[@]}"; do
+    [ "${row%%|*}" = "$base" ] && expected="${row#*|}"
+  done
+  [ -n "$expected" ] || fail "ci_workflows: ${base} has no expected time limit in this check"
+  while read -r limit; do
+    [ "$limit" = "$expected" ] || fail "ci_workflows: ${base} timeout-minutes '${limit}', expected '${expected}'"
+  done < <(sed -n 's/^    timeout-minutes:[[:space:]]*//p' "$file")
+done
+# Chains, waiting included, stay strictly under ten minutes:
+#   pull request: test -> guard on workflow_run, queued behind the guard run
+#   of the same head (test + 2 x guard event limit);
+#   push to main: Staging from main and front-api STG, each queued behind
+#   one run of its own group (2 x fast-forward + 2 x STG).
+job_limit() {
+  sed -n 's/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p' "$1"
+}
+ff_wf="$repo_root/.github/workflows/staging-from-main.yml"
+stg_wf="$repo_root/.github/workflows/front-api-stg.yaml"
+test_limit=$(job_limit "$test_wf")
+guard_limit=$(sed -n 's/^    timeout-minutes: .*&& 45 || \([0-9][0-9]*\) }}$/\1/p' "$wf")
+ff_limit=$(job_limit "$ff_wf")
+stg_limit=$(job_limit "$stg_wf")
+for limit in "$test_limit" "$guard_limit" "$ff_limit" "$stg_limit"; do
+  [[ "$limit" =~ ^[0-9]+$ ]] || fail "ci_workflows: a chain time limit is missing or not a single number"
+done
+[ $((test_limit + 2 * guard_limit)) -lt 10 ] || fail "ci_workflows: test ${test_limit} + 2 x guard ${guard_limit} minutes is not under ten"
+[ $((2 * ff_limit + 2 * stg_limit)) -lt 10 ] || fail "ci_workflows: 2 x staging ${ff_limit} + 2 x STG ${stg_limit} minutes is not under ten"
+grep -Fq 'gh workflow run front-api-stg.yaml --ref staging' "$ff_wf" || fail "ci_workflows: Staging from main must start the STG chain"
+grep -Fq 'Every run that a pull request, a comment or a push starts' "$contrib" || fail "ci_workflows: CONTRIBUTING must state the ten-minute limit"
 
 # suite_wiring: a test/test-*.sh that is not listed in all four places is a
 # scenario that never runs in one of them.

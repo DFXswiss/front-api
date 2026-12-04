@@ -8,15 +8,28 @@ on:
 permissions:
   contents: read
 
+# A new commit of a pull request cancels the older run of that pull request.
+# Every push has a group of its own (branch and commit), so a push run is
+# neither cancelled nor queued, also when one commit reaches develop and main.
+concurrency:
+  group: test-${{ github.event_name }}-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The guard follows this run (workflow_run) and may queue behind the guard
+    # run of the same head: 3 + 3 + 3 minutes stays under ten.
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - run: npm ci
+          cache: npm
+      - run: npm ci --no-audit --no-fund
       - run: bash test/test-server.sh
       - run: bash test/test-offered-routes.sh
       - run: bash test/test-main-from-develop.sh
