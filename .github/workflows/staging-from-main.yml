@@ -15,8 +15,9 @@ jobs:
   fast-forward:
     name: Fast-forward staging to main
     runs-on: ubuntu-latest
-    # The staging-from-main group may queue one run behind another: 4 + 4 minutes.
-    timeout-minutes: 4
+    # A push to main opens the chain this job (2, may queue behind the previous
+    # run: 2 + 2) -> front-api STG (2 + 2): 8 minutes.
+    timeout-minutes: 2
     permissions:
       contents: write
       actions: write

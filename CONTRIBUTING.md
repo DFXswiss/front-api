@@ -62,17 +62,34 @@ documented exception exclude.
 
 Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
 `ubuntu-24.04-arm` for the image builds); there is no self-hosted runner.
-Every run that a pull request, a comment or a push starts ends within ten minutes, waiting in a concurrency group included.
-Each job has a `timeout-minutes` that keeps it there: `test` 8 (a new commit
-of a pull request cancels the older run; push runs do not queue), the guard
-4 per event (45 only for the scheduled or dispatched sweep of all open pull
-requests), `Main only from develop` 2, and 4 each for the image builds,
-`Staging from main` and `Auto Release PR`, which may queue one run behind
-another (4 + 4). A slow job is made faster, not given a higher limit.
+Every run that a pull request, a comment or a push starts
+ends within ten minutes, together with the runs it starts and the waiting in
+concurrency groups. Each job has a `timeout-minutes` that keeps it there:
+
+- A pull request starts `test` (3 minutes; a new commit cancels the older
+  run), then the guard on `workflow_run` (3), which may queue behind the
+  guard run of the same head (3): 9 minutes. The guard has 3 minutes per
+  event; only the scheduled or dispatched sweep of all open pull requests
+  has 45.
+- A push to `main` starts `Staging from main` (2, may queue behind its
+  previous run: 2 + 2), which starts `front-api STG` (2, may queue: 2 + 2):
+  8 minutes.
+- `Main only from develop` 2; `front-api DEV` and `front-api PRD` 4 (no
+  queue); `Auto Release PR` 4 (may queue: 4 + 4).
+
+A slow job is made faster, not given a higher limit. Push runs do not queue
+in `test`.
+
 Pull-request jobs read no secret, get a read-only token and check out without
-persisted credentials. Actions from outside this repository are pinned to a
-full commit SHA with the tag as a comment. Arm `ci_workflows` of
-`test/test-a38-guard.sh` pins these rules.
+persisted credentials. The one deliberate exception is the A38 guard
+(`a38-guard.yml`): it runs on `pull_request_target` and `issue_comment` with
+the write scopes its guide requires, but it is a trusted action pinned to a
+reviewed commit and checks out and runs no pull request code.
+
+Every action from outside this repository is pinned to a full commit SHA.
+Third-party actions carry their tag as a comment; the guard is pinned to its
+reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
+`test/test-a38-guard.sh` pins these rules and the two chain sums.
 
 ## Git & PRs
 

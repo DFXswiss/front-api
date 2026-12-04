@@ -158,11 +158,29 @@ for file in "${workflows[@]}"; do
     fail "ci_workflows: ${base} passes secrets: inherit"
   fi
 done
-grep -Fxq '    timeout-minutes: 8' "$test_wf" || fail "ci_workflows: test job must have timeout-minutes: 8"
 grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
 grep -Fq "cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$test_wf" || fail "ci_workflows: a new pull request commit must cancel the older test run"
-grep -Fq '&& 45 || 4 }}' "$wf" || fail "ci_workflows: guard events must stop after 4 minutes"
-grep -Fq 'Every run that a pull request, a comment or a push starts ends within ten minutes' "$contrib" || fail "ci_workflows: CONTRIBUTING must state the ten-minute limit"
+# Chains, waiting included, stay strictly under ten minutes:
+#   pull request: test -> guard on workflow_run, queued behind the guard run
+#   of the same head (test + 2 x guard event limit);
+#   push to main: Staging from main and front-api STG, each queued behind
+#   one run of its own group (2 x fast-forward + 2 x STG).
+job_limit() {
+  sed -n 's/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p' "$1"
+}
+ff_wf="$repo_root/.github/workflows/staging-from-main.yml"
+stg_wf="$repo_root/.github/workflows/front-api-stg.yaml"
+test_limit=$(job_limit "$test_wf")
+guard_limit=$(sed -n 's/^    timeout-minutes: .*&& 45 || \([0-9][0-9]*\) }}$/\1/p' "$wf")
+ff_limit=$(job_limit "$ff_wf")
+stg_limit=$(job_limit "$stg_wf")
+for limit in "$test_limit" "$guard_limit" "$ff_limit" "$stg_limit"; do
+  [[ "$limit" =~ ^[0-9]+$ ]] || fail "ci_workflows: a chain time limit is missing or not a single number"
+done
+[ $((test_limit + 2 * guard_limit)) -lt 10 ] || fail "ci_workflows: test ${test_limit} + 2 x guard ${guard_limit} minutes is not under ten"
+[ $((2 * ff_limit + 2 * stg_limit)) -lt 10 ] || fail "ci_workflows: 2 x staging ${ff_limit} + 2 x STG ${stg_limit} minutes is not under ten"
+grep -Fq 'gh workflow run front-api-stg.yaml --ref staging' "$ff_wf" || fail "ci_workflows: Staging from main must start the STG chain"
+grep -Fq 'Every run that a pull request, a comment or a push starts' "$contrib" || fail "ci_workflows: CONTRIBUTING must state the ten-minute limit"
 
 # suite_wiring: a test/test-*.sh that is not listed in all four places is a
 # scenario that never runs in one of them.
