@@ -16,7 +16,20 @@ jobs:
   build-and-push:
     name: Build and push Docker image (DEV)
     runs-on: ubuntu-24.04-arm
+    # The publishing secrets live in this environment, whose deployment
+    # branch policy admits only develop (README.md, Release environments).
+    environment: development
     steps:
+      - name: Check publish branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "${REF}" != "refs/heads/develop" ]; then
+            echo "::error::The beta tag publishes only from refs/heads/develop"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
 

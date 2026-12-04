@@ -59,6 +59,8 @@ changes have a pin in `test/test-main-from-develop.sh`. Automatic release-PR
 body-form changes have a pin in `test/test-auto-release-pr.sh`.
 A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.
 Staging-line and STG image workflow changes have a pin in `test/test-staging-from-main.sh`.
+Changes to which jobs read publishing secrets, their environments or their
+branch checks have a pin in `test/test-release-environments.sh`.
 A change to which requests are answered here versus forwarded updates the
 expected rule in `test/routing-matrix.test.js`.
 Green CI without a pin for a behaviour change is fail. Every production `*.js` file
@@ -77,7 +79,9 @@ Dockerfile, workflows, and tags `:beta` / `:stg` / `:latest` / SHA stay on the
 existing pattern (`develop` → `:beta`, `staging` → `:stg` with `staging`
 fast-forwarded from `main` only, `main` → `:latest`, notify via
 `DISPATCH_TOKEN` / `DISPATCH_REPO` when set). No silent change of `runs-on`,
-secret names, or dispatch payload.
+secret names, or dispatch payload. Every job that reads a publishing secret
+keeps its `environment:` (`production` / `staging` / `development`) and its
+`Check publish branch` first step (README.md, Release environments).
 
 ## 9. Scope
 

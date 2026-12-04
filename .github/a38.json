@@ -10,7 +10,7 @@
       "timeout_s": 1200,
       "workflow": ".github/workflows/test.yml",
       "job": "test",
-      "command": "npm ci && bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-main-from-develop.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-staging-from-main.sh"
+      "command": "npm ci && bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-main-from-develop.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-staging-from-main.sh && bash test/test-release-environments.sh"
     }
   ],
   "exclusions": [
@@ -27,12 +27,12 @@
     {
       "workflow": ".github/workflows/front-api-dev.yaml",
       "job": "build-and-push",
-      "reason": "Publishes the development image after a push to develop. It is not an author test."
+      "reason": "Publishes the development image after a push to develop, only from develop and in the development environment. It is not an author test."
     },
     {
       "workflow": ".github/workflows/front-api-prd.yaml",
       "job": "build-and-push",
-      "reason": "Publishes the production image after a push to main. It is not an author test."
+      "reason": "Publishes the production image after a push to main, only from main and in the production environment. It is not an author test."
     },
     {
       "workflow": ".github/workflows/main-from-develop.yml",
@@ -42,7 +42,7 @@
     {
       "workflow": ".github/workflows/front-api-stg.yaml",
       "job": "build-and-push",
-      "reason": "Publishes the staging image after a push to staging or a dispatch from the staging-from-main workflow. It is not an author test."
+      "reason": "Publishes the staging image after a push to staging or a dispatch from the staging-from-main workflow, only from staging and in the staging environment. It is not an author test."
     },
     {
       "workflow": ".github/workflows/staging-from-main.yml",

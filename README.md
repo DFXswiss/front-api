@@ -68,6 +68,25 @@ Push to `develop` publishes `dfxswiss/front-api:beta` and the git SHA. Push to `
 
 This repository does not describe a particular deployment environment.
 
+## Release environments
+
+The image workflows read their publishing secrets from GitHub environments, one per branch:
+
+- `production`: deployment branch `main` (`front-api-prd.yaml`, tag `latest`)
+- `staging`: deployment branch `staging` (`front-api-stg.yaml`, tag `stg`)
+- `development`: deployment branch `develop` (`front-api-dev.yaml`, tag `beta`)
+
+Each publishing job names its environment and first runs `Check publish branch`, which fails on any other ref. That step is a second line only: `workflow_dispatch` runs the workflow file of the dispatched ref, so a branch could remove it. The protection comes from the GitHub settings below, which a repository admin applies in Settings → Environments and Settings → Secrets and variables → Actions:
+
+1. Create the environments `production`, `staging` and `development`.
+2. In each environment set Deployment branches and tags to "Selected branches and tags" with exactly one branch rule: `main` for `production`, `staging` for `staging`, `develop` for `development`. Add no tag rule.
+3. Add `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `DISPATCH_TOKEN` and `DISPATCH_REPO` as environment secrets to each of the three environments.
+4. Delete `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `DISPATCH_TOKEN` and `DISPATCH_REPO` from the repository secrets, and make sure no organization secret of the same names is available to this repository. A job without an environment, for example one in a pushed branch that removed `environment:`, then gets none of them.
+5. Keep `main` behind its pull-request ruleset. Protect `develop` and `staging` the same way, so a branch policy on them admits only reviewed code: `develop` takes changes only through pull requests, and only the `staging-from-main.yml` workflow (the GitHub Actions app) may update `staging`.
+6. Optional for `production`: add required reviewers and turn on "Prevent self-review".
+
+Until steps 1 to 4 are done, a write collaborator can still start the PRD workflow from any branch with the repository secrets.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Reviewers follow [REVIEW.md](REVIEW.md).

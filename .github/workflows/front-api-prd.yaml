@@ -16,7 +16,20 @@ jobs:
   build-and-push:
     name: Build and push Docker image (PRD)
     runs-on: ubuntu-24.04-arm
+    # The publishing secrets live in this environment, whose deployment
+    # branch policy admits only main (README.md, Release environments).
+    environment: production
     steps:
+      - name: Check publish branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "${REF}" != "refs/heads/main" ]; then
+            echo "::error::The latest tag publishes only from refs/heads/main"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
 
