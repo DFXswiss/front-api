@@ -13,6 +13,7 @@
 #   first step refuses refs other than its branch      job_ref_guard
 #   guard runs before the first secret is read         guard_first
 #   no secret form that hides from this check          secret_forms
+#   no secret read outside jobs (workflow-level env)   workflow_secrets
 #   prd, stg and dev publish from main, staging, develop  image_workflows
 #   the checker catches unbound fixtures               self_check
 #   README lists the admin settings                    admin_docs
@@ -92,6 +93,26 @@ job_records() {
   ' "$1"
 }
 
+# outside_job_secrets FILE: comma list of the secrets other than GITHUB_TOKEN
+# read outside jobs: (for example a workflow-level env:, which every job gets).
+outside_job_secrets() {
+  awk '
+    /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
+    in_jobs && /^[^[:space:]#]/ { in_jobs = 0 }
+    in_jobs { next }
+    {
+      line = $0
+      while (match(line, /secrets\.[A-Za-z_][A-Za-z0-9_]*/)) {
+        name = substr(line, RSTART + 8, RLENGTH - 8)
+        line = substr(line, RSTART + RLENGTH)
+        if (name == "GITHUB_TOKEN") continue
+        if (index("," found ",", "," name ",") == 0) found = (found == "" ? name : found "," name)
+      }
+    }
+    END { print found }
+  ' "$1"
+}
+
 # check_dir DIR: prints one "<arm>: <problem>" line per problem; prints
 # "bound <n>" last with the number of secret-using jobs that passed.
 check_dir() {
@@ -101,6 +122,10 @@ check_dir() {
     base=$(basename "$file")
     if grep -Eq 'secrets:[[:space:]]*inherit|secrets\[|toJSON\(secrets\)|toJson\(secrets\)' "$file"; then
       echo "secret_forms: ${base} reads secrets in a form this check cannot bind"
+    fi
+    secrets=$(outside_job_secrets "$file")
+    if [ -n "$secrets" ]; then
+      echo "workflow_secrets: ${base} reads ${secrets} outside a job, where no environment binds them"
     fi
     while IFS=$'\037' read -r job envname guard guard_line secret_line ref_env first_step secrets; do
       [ -n "$secrets" ] || continue
@@ -134,13 +159,15 @@ problems_for() {
 }
 problems=$(problems_for secret_forms)
 [ -z "$problems" ] || fail "secret_forms: ${problems}"
+problems=$(problems_for workflow_secrets)
+[ -z "$problems" ] || fail "workflow_secrets: ${problems}"
 problems=$(problems_for job_environment)
 [ -z "$problems" ] || fail "job_environment: ${problems}"
 problems=$(problems_for job_ref_guard)
 [ -z "$problems" ] || fail "job_ref_guard: ${problems}"
 problems=$(problems_for guard_first)
 [ -z "$problems" ] || fail "guard_first: ${problems}"
-if printf '%s\n' "$result" | grep -Ev '^(bound [0-9]+|(secret_forms|job_environment|job_ref_guard|guard_first): .*)$'; then
+if printf '%s\n' "$result" | grep -Ev '^(bound [0-9]+|(secret_forms|workflow_secrets|job_environment|job_ref_guard|guard_first): .*)$'; then
   fail "job_environment: unexpected checker output"
 fi
 bound=$(printf '%s\n' "$result" | sed -n 's/^bound //p')
@@ -218,6 +245,10 @@ write_fixture late-guard.yml '    environment: production' main secret-first
 expect_problem late-guard.yml guard_first
 printf 'name: fixture\non:\n  workflow_dispatch:\njobs:\n  call:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n' >"$fixtures/inherit.yml"
 expect_problem inherit.yml secret_forms
+write_fixture workflow-env.yml '    environment: production' main guard-first
+# shellcheck disable=SC2016
+sed -i 's/^jobs:$/env:\n  LEAK: ${{ secrets.DOCKER_PASSWORD }}\njobs:/' "$fixtures/workflow-env.yml"
+expect_problem workflow-env.yml workflow_secrets
 write_fixture good.yml '    environment: production' main guard-first
 [ "$(check_dir "$fixtures")" = "bound 1" ] || fail "self_check: a bound fixture must pass"
 
