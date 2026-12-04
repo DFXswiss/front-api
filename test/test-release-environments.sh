@@ -12,6 +12,13 @@
 # other than exactly secrets.GITHUB_TOKEN, must be a plain secrets.NAME inside
 # a job this check recognises. Anything else is reported.
 #
+# The branch check refuses only when REF comes from github.ref, it compares
+# the environment's branch, and its step has no if: and no
+# continue-on-error: (then it would refuse nothing). It runs before every
+# secret only when it is the first step, no secret is read before its check,
+# and no secret is read at job level outside the steps list (a job-level env:
+# above or below steps: is set before the first step runs).
+#
 # Arms:
 #   every secret-using job names a known environment   job_environment
 #   first step refuses refs other than its branch      job_ref_guard
@@ -48,7 +55,9 @@ branch_for_environment() {
 # tab would let read collapse empty fields):
 #   P, "<arm>: <BASE> <problem>"
 #   J, job, environment, guard branch, guard line, first secret line,
-#      REF env present (1/0), first step name, secret names (comma list)
+#      REF env present (1/0), first step name, secret read at job level
+#      outside the steps list (1/0), first step with if: or
+#      continue-on-error: (1/0), secret names (comma list)
 scan_workflow() {
   awk -v base="$2" '
     function problem(arm, text) {
@@ -56,10 +65,11 @@ scan_workflow() {
     }
     function flush() {
       if (job != "") {
-        printf "J\037%s\037%s\037%s\037%d\037%d\037%d\037%s\037%s\n", job, envname, guard, guard_line, secret_line, ref_env, first_step, secrets
+        printf "J\037%s\037%s\037%s\037%d\037%d\037%d\037%s\037%d\037%d\037%s\n", job, envname, guard, guard_line, secret_line, ref_env, first_step, job_level, guard_cond, secrets
       }
       job = ""; envname = ""; guard = ""; guard_line = 0; secret_line = 0
       ref_env = 0; first_step = ""; in_steps = 0; secrets = ""
+      job_level = 0; guard_cond = 0; step_count = 0
     }
     function add_name(list, name) {
       if (index("," list ",", "," name ",") > 0) return list
@@ -85,6 +95,7 @@ scan_workflow() {
             problem("job_layout", "line " NR " reads secrets." name " outside a recognised job")
           } else {
             if (secret_line == 0) secret_line = NR
+            if (!in_steps) job_level = 1
             secrets = add_name(secrets, name)
           }
         } else {
@@ -144,11 +155,19 @@ scan_workflow() {
       sub(/^    environment:[ \t]*/, "", envname)
       sub(/[ \t]+$/, "", envname)
     }
+    # The steps list runs from steps: to the next job key at 4 spaces; a
+    # secret read anywhere else in the job is a job-level read.
+    line ~ /^    [^ ]/ { in_steps = 0 }
     line ~ /^    steps:[ \t]*$/ { in_steps = 1 }
-    in_steps && first_step == "" && line ~ /^      - / {
-      first_step = line
-      sub(/^      - (name:[ \t]*)?/, "", first_step)
+    in_steps && line ~ /^      - / {
+      step_count++
+      if (first_step == "") {
+        first_step = line
+        sub(/^      - (name:[ \t]*)?/, "", first_step)
+      }
     }
+    # A guard step that is skipped or whose failure is ignored refuses nothing.
+    in_steps && step_count == 1 && (line ~ /^      - (if|continue-on-error)[ \t]*:/ || line ~ /^        (if|continue-on-error)[ \t]*:/) { guard_cond = 1 }
     index(line, "REF: ${{ github.ref }}") > 0 { ref_env = 1 }
     {
       marker = "\"${REF}\" != \"refs/heads/"
@@ -170,11 +189,11 @@ scan_workflow() {
 # check_dir DIR: prints one "<arm>: <file> <problem>" line per problem; prints
 # "bound <n>" last with the number of secret-using jobs that passed.
 check_dir() {
-  local dir=$1 file base kind job envname guard guard_line secret_line ref_env first_step secrets expected bound=0
+  local dir=$1 file base kind job envname guard guard_line secret_line ref_env first_step job_level guard_cond secrets expected bound=0
   shopt -s nullglob
   for file in "$dir"/*.yml "$dir"/*.yaml; do
     base=$(basename "$file")
-    while IFS=$'\037' read -r kind job envname guard guard_line secret_line ref_env first_step secrets; do
+    while IFS=$'\037' read -r kind job envname guard guard_line secret_line ref_env first_step job_level guard_cond secrets; do
       if [ "$kind" = P ]; then
         echo "$job"
         continue
@@ -189,12 +208,20 @@ check_dir() {
         echo "job_ref_guard: ${base} job ${job} (environment ${envname}) must refuse every ref except refs/heads/${expected}"
         continue
       fi
+      if [ "$guard_cond" = 1 ]; then
+        echo "job_ref_guard: ${base} job ${job} has if: or continue-on-error: on its step Check publish branch, which then refuses nothing"
+        continue
+      fi
       if [ "$first_step" != "Check publish branch" ]; then
         echo "guard_first: ${base} job ${job} must start with the step Check publish branch"
         continue
       fi
       if [ "$guard_line" -ge "$secret_line" ]; then
         echo "guard_first: ${base} job ${job} reads a secret before the branch check"
+        continue
+      fi
+      if [ "$job_level" = 1 ]; then
+        echo "guard_first: ${base} job ${job} reads a secret at job level, outside its steps, where it is set before the branch check runs"
         continue
       fi
       bound=$((bound + 1))
@@ -384,6 +411,23 @@ expect_problem late-guard.yml guard_first
   # above steps:, before the guard runs.
   write_fixture env-before-guard.yml "$(printf '    environment: production\n    env:\n      LEAK: ${{ secrets.DOCKER_PASSWORD }}')" main guard-first
   expect_problem env-before-guard.yml guard_first
+  # A job-level env: written below steps: also reads the secret before the
+  # guard runs (GitHub sets job env before the first step).
+  write_fixture env-after-steps.yml '    environment: production' main guard-first
+  printf '    env:\n      LEAK: ${{ secrets.DOCKER_PASSWORD }}\n' >>"$fixtures/env-after-steps.yml"
+  expect_problem env-after-steps.yml guard_first
+  # The guard step itself reads the secret in its env:, before its check.
+  write_fixture secret-in-guard-step.yml '    environment: production' main guard-first
+  sed -i 's/^          REF: \${{ github.ref }}$/&\n          LEAK: ${{ secrets.DOCKER_PASSWORD }}/' "$fixtures/secret-in-guard-step.yml"
+  expect_problem secret-in-guard-step.yml guard_first
+  # A guard step that is skipped (if:) or whose failure is ignored
+  # (continue-on-error:) refuses nothing.
+  write_fixture guard-if.yml '    environment: production' main guard-first
+  sed -i "s/^      - name: Check publish branch$/&\n        if: github.event_name == 'push'/" "$fixtures/guard-if.yml"
+  expect_problem guard-if.yml job_ref_guard
+  write_fixture guard-continue.yml '    environment: production' main guard-first
+  sed -i 's/^      - name: Check publish branch$/&\n        continue-on-error: true/' "$fixtures/guard-continue.yml"
+  expect_problem guard-continue.yml job_ref_guard
   # The guard compares REF, but REF is not set from github.ref.
   write_fixture no-ref.yml '    environment: production' main guard-first
   sed -i '/REF: \${{ github.ref }}/d' "$fixtures/no-ref.yml"
