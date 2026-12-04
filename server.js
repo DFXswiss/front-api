@@ -775,6 +775,7 @@ module.exports = {
   rejectUnserved,
   proxy,
   BACKEND_RETRY_WINDOW_MS,
+  retryDelayMs,
   isWalletPath,
   proxyWallet,
   countryDto,

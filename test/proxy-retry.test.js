@@ -110,8 +110,12 @@ async function main() {
   process.env.BACKEND_RETRY_WINDOW_MS = String(RETRY_WINDOW_MS);
   delete process.env.SQL_HOST;
   delete process.env.WALLET_API_URL;
-  const { server, proxy, BACKEND_RETRY_WINDOW_MS } = require(serverJs);
+  const { server, proxy, BACKEND_RETRY_WINDOW_MS, retryDelayMs } = require(serverJs);
   if (BACKEND_RETRY_WINDOW_MS !== RETRY_WINDOW_MS) fail('BACKEND_RETRY_WINDOW_MS env');
+  const delays = [0, 1, 2, 3, 4, 5, 10].map(retryDelayMs);
+  if (JSON.stringify(delays) !== JSON.stringify([100, 200, 400, 800, 1000, 1000, 1000])) {
+    fail('retry backoff must be 100, 200, 400, 800 ms, then 1000 ms steps: ' + JSON.stringify(delays));
+  }
   const port = await listen(server, 0);
 
   // Client cancels while the upstream is still working: no proxy error line.
@@ -258,6 +262,40 @@ process.exit(s.BACKEND_RETRY_WINDOW_MS === 6000 ? 0 : 2);`,
     { encoding: 'utf8', timeout: 5000 },
   );
   if (defaults.status !== 0) fail('BACKEND_RETRY_WINDOW_MS default must be 6000: ' + (defaults.stderr || defaults.status));
+
+  // BACKEND_RETRY_WINDOW_MS=0 turns the retry off: one attempt, immediate unchanged 503.
+  const zeroBackendPort = await freePort();
+  const zeroWindow = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      `process.env.BACKEND_URL='http://127.0.0.1:${zeroBackendPort}';
+process.env.BACKEND_RETRY_WINDOW_MS='0';
+const http=require('http');
+const lines=[];
+console.error=(...args)=>lines.push(args.join(' '));
+const s=require(${JSON.stringify(serverJs)});
+s.server.listen(0,'127.0.0.1',()=>{
+  const t0=Date.now();
+  http.get({hostname:'127.0.0.1',port:s.server.address().port,path:'/v1/other',agent:false},(res)=>{
+    const chunks=[];
+    res.on('data',(c)=>chunks.push(c));
+    res.on('end',()=>{
+      process.stdout.write(JSON.stringify({status:res.statusCode,body:Buffer.concat(chunks).toString('utf8'),ms:Date.now()-t0,lines}));
+      process.exit(0);
+    });
+  }).on('error',()=>process.exit(3));
+});`,
+    ],
+    { encoding: 'utf8', timeout: 5000 },
+  );
+  if (zeroWindow.status !== 0) fail('zero window run: ' + (zeroWindow.stderr || zeroWindow.status));
+  const zero = JSON.parse(zeroWindow.stdout);
+  if (zero.status !== 503 || zero.body !== UNAVAILABLE_BODY) fail('zero window must answer the unchanged 503: ' + zeroWindow.stdout);
+  if (zero.ms > 300) fail('zero window must not retry, answered after ' + zero.ms + 'ms');
+  if (zero.lines.length !== 1 || !zero.lines[0].startsWith('proxy error connect ECONNREFUSED')) {
+    fail('zero window must log one refused proxy error line: ' + JSON.stringify(zero.lines));
+  }
 
   process.stdout.write('ok proxy_cancel_retry\n');
   process.exit(0);
