@@ -36,7 +36,7 @@ BACKEND_URL=http://127.0.0.1:4000 node server.js
 
 Direct `node server.js` continues to default `BIND` to `0.0.0.0`; the loopback bind default applies only to `npm start`.
 
-Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
+Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `BACKEND_RETRY_WINDOW_MS` (default 6000), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
 
 ## Local answers
 
@@ -55,6 +55,8 @@ expired cache body, never a live backend wait on that request.
 Everything this process does not list is forwarded to `BACKEND_URL` with
 no 100ms rule. Those routes belong to the upstream HTTP backend, not to this process.
 This repository does not name them.
+A forwarded `GET`, `HEAD` or `OPTIONS` without a request body is retried with a short backoff while `BACKEND_URL` refuses the connection, for at most `BACKEND_RETRY_WINDOW_MS`; after that window, and for every other request or error, the answer is `503` `backend-api unavailable` as before.
+A client that closes its connection before the forwarded answer arrives cancels the upstream request; that cancellation is not logged as a proxy error.
 `/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`.
 
 Every **known** HTTP response must finish within 100ms. Forwarding a known
