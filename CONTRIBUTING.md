@@ -77,14 +77,19 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 - `Main only from develop` 2; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4).
 
-A slow job is made faster, not given a higher limit. Push runs do not queue
-in `test`.
+A slow job is made faster, not given a higher limit. Each push to a branch
+has a `test` group of its own (branch and commit), so push runs do not queue,
+also when one commit reaches `develop` and `main`. Arm `ci_workflows` pins
+the exact limit of every job.
 
-Pull-request jobs read no secret, get a read-only token and check out without
-persisted credentials. The one deliberate exception is the A38 guard
-(`a38-guard.yml`): it runs on `pull_request_target` and `issue_comment` with
-the write scopes its guide requires, but it is a trusted action pinned to a
-reviewed commit and checks out and runs no pull request code.
+The job that runs pull request code (`test`) reads no secret, gets a
+read-only token (`contents: read`) and checks out without persisted
+credentials; `Main only from develop` also has a read-only token and checks
+out nothing. The one deliberate exception with a write token on pull request
+events is the A38 guard (`a38-guard.yml`): it runs on `pull_request_target`
+and `issue_comment` with the write scopes its guide requires, but it is a
+trusted action pinned to a reviewed commit and checks out and runs no pull
+request code.
 
 Every action from outside this repository is pinned to a full commit SHA.
 Third-party actions carry their tag as a comment; the guard is pinned to its

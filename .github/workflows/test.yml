@@ -9,9 +9,10 @@ permissions:
   contents: read
 
 # A new commit of a pull request cancels the older run of that pull request.
-# Every push has a group of its own, so a push run is neither cancelled nor queued.
+# Every push has a group of its own (branch and commit), so a push run is
+# neither cancelled nor queued, also when one commit reaches develop and main.
 concurrency:
-  group: test-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  group: test-${{ github.event_name }}-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

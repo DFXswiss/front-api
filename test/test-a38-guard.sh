@@ -160,6 +160,31 @@ for file in "${workflows[@]}"; do
 done
 grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
 grep -Fq "cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$test_wf" || fail "ci_workflows: a new pull request commit must cancel the older test run"
+grep -Fxq "  group: test-\${{ github.event_name }}-\${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}" "$test_wf" || fail "ci_workflows: every push (branch and commit) must have a test group of its own"
+# Exact limit of every job. A changed limit changes this table and the
+# chain sums below; a limit above it fails. The guard sweep (45) is the one
+# run longer than ten minutes, and never a pull request or push run.
+expected_limits=(
+  "a38-guard.yml|\${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}"
+  "test.yml|3"
+  "main-from-develop.yml|2"
+  "staging-from-main.yml|2"
+  "front-api-stg.yaml|2"
+  "front-api-dev.yaml|4"
+  "front-api-prd.yaml|4"
+  "auto-release-pr.yaml|4"
+)
+for file in "${workflows[@]}"; do
+  base=$(basename "$file")
+  expected=""
+  for row in "${expected_limits[@]}"; do
+    [ "${row%%|*}" = "$base" ] && expected="${row#*|}"
+  done
+  [ -n "$expected" ] || fail "ci_workflows: ${base} has no expected time limit in this check"
+  while read -r limit; do
+    [ "$limit" = "$expected" ] || fail "ci_workflows: ${base} timeout-minutes '${limit}', expected '${expected}'"
+  done < <(sed -n 's/^    timeout-minutes:[[:space:]]*//p' "$file")
+done
 # Chains, waiting included, stay strictly under ten minutes:
 #   pull request: test -> guard on workflow_run, queued behind the guard run
 #   of the same head (test + 2 x guard event limit);
