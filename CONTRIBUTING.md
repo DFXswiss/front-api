@@ -32,9 +32,9 @@ The complete c8 exclude list is:
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
-allowlist), `bash test/test-main-from-develop.sh`,
+allowlist), `bash test/test-release-source.sh`,
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
-`bash test/test-staging-from-main.sh`.
+`bash test/test-stg-from-develop.sh`.
 Employees are not required to run it locally; those six commands are the
 local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
@@ -43,10 +43,10 @@ still run `test`. This repository does not skip CI on drafts and has no
 ```bash
 bash test/test-server.sh
 bash test/test-offered-routes.sh
-bash test/test-main-from-develop.sh
+bash test/test-release-source.sh
 bash test/test-auto-release-pr.sh
 bash test/test-a38-guard.sh
-bash test/test-staging-from-main.sh
+bash test/test-stg-from-develop.sh
 ```
 
 Every production JavaScript file must stay at **100% statement, branch,
@@ -60,21 +60,38 @@ documented exception exclude.
 
 ## Git & PRs
 
-- Branch from `develop`. Never commit directly to `develop` or `main`.
+Branches (README.md, Branches and releases):
+
+- `develop` is the integration branch and the test environment: every push
+  publishes the `beta` and `stg` image tags.
+- `staging` holds the release candidate for production. It publishes no image.
+- `main` is production: every push publishes the `latest` image tag.
+
+Rules:
+
+- Branch from `develop`. Never commit directly to `develop`, `staging` or
+  `main`.
 - Feature branch names are short and unique. An 8-character work prefix plus a
   topic is fine. `feat/` and `fix/` prefixes are not required.
 - Commit subjects: imperative mood, no trailing period.
 - Commits must be GitHub-verified (signed with the author's GitHub-mapped
   identity). Do not rewrite already-pushed commits to re-sign.
-- Open feature pull requests as drafts against `develop`.
+- Every pull request you open targets `develop`; open it as a draft.
 - Squash-and-merge when merging to `develop` — the squash keeps only the PR
   title.
-- Release PRs (`develop` → `main`) are created automatically — never open them
-  manually.
-- `staging` is moved only by the `staging-from-main.yml` workflow: it creates `staging` when absent, fast-forwards it to every new `main` head, and then starts the `front-api STG` build, which publishes the `stg` image tag. Pull requests never target `staging`.
-- CI rejects a pull request into `main` unless its head is this repository's
-  `develop` branch (check name `Main only from develop`). The check also rejects
-  forks even if the branch is named `develop`.
+- An AI agent may merge its own pull request into `develop` without a human
+  review once the reviews this repository requires have passed on its current
+  head (the A38 review comments, see Local CI report (A38)) and every required
+  check on that head is green. It never approves its own pull request.
+- Releases go `develop` → `staging` → `main`, each step as a release PR that a
+  person merges. The `Auto Release PR` workflow opens them as drafts: a push
+  to `develop` opens `develop` → `staging`, a push to `staging` opens
+  `staging` → `main`. Never open them manually and never point another branch
+  at `staging` or `main`.
+- CI rejects a pull request into `staging` unless its head is this
+  repository's `develop` branch, and a pull request into `main` unless its head
+  is this repository's `staging` branch (check name `Release source branch`).
+  The check also rejects forks even if the branch has the expected name.
 - Merging into `main` publishes the production image tag; that merge is a human
   decision.
 
@@ -130,11 +147,11 @@ When applicable, every pull request must include:
    `REQUEST_TIMEOUT_MS`, `FRONT_API_EXIT_AFTER_BOOT`, `PORT`, `BIND`,
    Dockerfile, `.github/workflows`).
 2. **A pin** in `test/test-server.sh` (`server.js` behaviour),
-   `test/test-main-from-develop.sh` (the main-source gate),
-   `test/test-auto-release-pr.sh` (the automatic release-PR body),
-   `test/test-staging-from-main.sh` (the staging line and the STG image
-   workflow), and/or `test/test-a38-guard.sh` (the A38 guard workflow and its
-   manifest) for every behaviour the pull request changes.
+   `test/test-release-source.sh` (the release-source gate for `staging` and
+   `main`), `test/test-auto-release-pr.sh` (the automatic release PRs, their
+   directions and body), `test/test-stg-from-develop.sh` (the STG image
+   workflow on `develop`), and/or `test/test-a38-guard.sh` (the A38 guard
+   workflow and its manifest) for every behaviour the pull request changes.
 3. **Swagger allowlist** update when the set of paths this process answers
    itself changes (`isServedPath`, `isLocallyFilledPath`, `CACHE_PREFIXES`).
 4. **`offered-routes.json`** update for every path this process answers

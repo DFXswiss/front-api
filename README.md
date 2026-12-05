@@ -62,9 +62,19 @@ route is forbidden because that cannot guarantee 100ms. A slower known
 response is a hard bug: the process answers `503` `response deadline
 exceeded`, emits an `ERROR` log, and CI fails.
 
+## Branches and releases
+
+Pull requests always target `develop`.
+
+- `develop` is the integration branch and the test environment. Every feature pull request is merged here, and every push to it is deployed to the test environment (image tags `beta` and `stg`, see Images).
+- `staging` holds the release candidate for production. It receives `develop` only through a release pull request and publishes no image.
+- `main` is production. It receives `staging` only through a release pull request, and every push to it publishes the production image.
+
+The release path is `develop` → `staging` → `main`. The `Auto Release PR` workflow opens both release pull requests as drafts (a push to `develop` opens `develop` → `staging`, a push to `staging` opens `staging` → `main`), and a person merges each of them. The check `Release source branch` rejects a pull request into `staging` whose head is not this repository's `develop`, and one into `main` whose head is not this repository's `staging`; whether such a pull request is the automatic release PR is a reviewer check ([REVIEW.md](REVIEW.md), item 3). AI agents may merge their own pull requests into `develop` once the reviews this repository requires have passed on the head and all required checks on that head are green ([CONTRIBUTING.md](CONTRIBUTING.md), Git & PRs).
+
 ## Images
 
-Push to `develop` publishes `dfxswiss/front-api:beta` and the git SHA. Push to `main` publishes `dfxswiss/front-api:latest` and the git SHA. The `staging-from-main.yml` workflow fast-forwards `staging` to every new `main` head and then starts the STG build, which publishes `dfxswiss/front-api:stg` and the git SHA; nothing else moves `staging`, and pull requests never target it. After a successful push the workflow notifies the configured infrastructure repo (`DISPATCH_TOKEN` + `DISPATCH_REPO`). If those secrets are unset, the image is still published.
+Push to `develop` publishes `dfxswiss/front-api:beta` and `dfxswiss/front-api:stg` (test environment), each with the git SHA. Push to `main` publishes `dfxswiss/front-api:latest` and the git SHA. `staging` publishes no image. After a successful push each workflow notifies the configured infrastructure repo (`DISPATCH_TOKEN` + `DISPATCH_REPO`). If those secrets are unset, the image is still published.
 
 This repository does not describe a particular deployment environment.
 

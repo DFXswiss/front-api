@@ -1,0 +1,60 @@
+# Release PRs follow develop -> staging -> main.
+# PRs into staging must come from this repository's develop branch,
+# PRs into main from this repository's staging branch.
+# GitHub has no native source-branch restriction; this job is the gate.
+# Do not add a YAML `if:` key (job or step): a skipped required check
+# counts as passing.
+
+name: Release source branch
+
+on:
+  pull_request:
+    branches:
+      - staging
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+      - edited
+      - labeled
+      - unlabeled
+
+permissions:
+  contents: read
+
+jobs:
+  release-source:
+    name: Release source branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject any head other than the previous branch of the release path
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE_REF" ] || [ -z "$HEAD_REF" ] || [ -z "$HEAD_REPO" ] || [ -z "$THIS_REPO" ]; then
+            echo "::error::Missing pull_request metadata; refusing to pass."
+            exit 1
+          fi
+          case "$BASE_REF" in
+            staging) EXPECTED="develop" ;;
+            main) EXPECTED="staging" ;;
+            *)
+              echo "::error::This gate covers PRs into staging and main only (got '${BASE_REF}')."
+              exit 1
+              ;;
+          esac
+          if [ "$HEAD_REPO" != "$THIS_REPO" ]; then
+            echo "::error::PRs into ${BASE_REF} must come from ${THIS_REPO}@${EXPECTED}, not a fork (${HEAD_REPO})."
+            exit 1
+          fi
+          if [ "$HEAD_REF" != "$EXPECTED" ]; then
+            echo "::error::PRs into ${BASE_REF} must come from ${EXPECTED} (got '${HEAD_REF}'). Merge into develop first; releases go develop -> staging -> main."
+            exit 1
+          fi
+          echo "Head is ${THIS_REPO}@${EXPECTED}."

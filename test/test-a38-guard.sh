@@ -12,6 +12,7 @@
 #   contributing pointer names the config files        contributing
 #   the standard document is not copied into this repo no_copy
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
+#   test runs on PRs and on develop, staging, main     test_triggers
 #   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
 
@@ -71,10 +72,10 @@ grep -Fq '"workflow": ".github/workflows/test.yml"' "$manifest" || fail "manifes
 grep -Fq '"job": "test"' "$manifest" || fail "manifest: test job missing"
 grep -Fq 'bash test/test-server.sh' "$manifest" || fail "manifest: test-server.sh missing from the command"
 grep -Fq 'bash test/test-offered-routes.sh' "$manifest" || fail "manifest: test-offered-routes.sh missing from the command"
-grep -Fq 'bash test/test-main-from-develop.sh' "$manifest" || fail "manifest: test-main-from-develop.sh missing from the command"
+grep -Fq 'bash test/test-release-source.sh' "$manifest" || fail "manifest: test-release-source.sh missing from the command"
 grep -Fq 'bash test/test-auto-release-pr.sh' "$manifest" || fail "manifest: test-auto-release-pr.sh missing from the command"
 grep -Fq 'bash test/test-a38-guard.sh' "$manifest" || fail "manifest: test-a38-guard.sh missing from the command"
-grep -Fq 'bash test/test-staging-from-main.sh' "$manifest" || fail "manifest: test-staging-from-main.sh missing from the command"
+grep -Fq 'bash test/test-stg-from-develop.sh' "$manifest" || fail "manifest: test-stg-from-develop.sh missing from the command"
 grep -Fq '"workflow": ".github/workflows/a38-guard.yml"' "$manifest" || fail "manifest: guard exclusion missing"
 grep -Fq '"job": "guard"' "$manifest" || fail "manifest: guard job exclusion missing"
 grep -Fq '"workflow": ".github/workflows/auto-release-pr.yaml"' "$manifest" || fail "manifest: auto-release exclusion missing"
@@ -82,17 +83,20 @@ grep -Fq '"job": "create-release-pr"' "$manifest" || fail "manifest: create-rele
 grep -Fq '"workflow": ".github/workflows/front-api-dev.yaml"' "$manifest" || fail "manifest: dev image exclusion missing"
 grep -Fq '"workflow": ".github/workflows/front-api-prd.yaml"' "$manifest" || fail "manifest: prd image exclusion missing"
 grep -Fq '"job": "build-and-push"' "$manifest" || fail "manifest: build-and-push exclusion missing"
-grep -Fq '"workflow": ".github/workflows/main-from-develop.yml"' "$manifest" || fail "manifest: main-from-develop exclusion missing"
-grep -Fq '"job": "only-develop"' "$manifest" || fail "manifest: only-develop exclusion missing"
+grep -Fq '"workflow": ".github/workflows/release-source.yml"' "$manifest" || fail "manifest: release-source exclusion missing"
+grep -Fq '"job": "release-source"' "$manifest" || fail "manifest: release-source job exclusion missing"
 grep -Fq '"workflow": ".github/workflows/front-api-stg.yaml"' "$manifest" || fail "manifest: stg image exclusion missing"
-grep -Fq '"workflow": ".github/workflows/staging-from-main.yml"' "$manifest" || fail "manifest: staging-from-main exclusion missing"
-grep -Fq '"job": "fast-forward"' "$manifest" || fail "manifest: fast-forward exclusion missing"
+if grep -Fq 'staging-from-main' "$manifest" || grep -Fq 'main-from-develop' "$manifest"; then
+  fail "manifest: removed workflows must not stay in the manifest"
+fi
 
 grep -Fq '"schema": "pr-guard/v1"' "$guard_cfg" || fail "pr_guard: schema missing"
 grep -Fq '"enforce": [' "$guard_cfg" || fail "pr_guard: enforce missing"
 grep -Fq '"develop"' "$guard_cfg" || fail "pr_guard: develop missing"
 grep -Fq '"exclude": [' "$guard_cfg" || fail "pr_guard: exclude missing"
-grep -Fq '"main"' "$guard_cfg" || fail "pr_guard: main missing"
+exclude_block=$(awk '/"exclude": \[/ { inside = 1; next } inside && /\]/ { exit } inside { print }' "$guard_cfg")
+echo "$exclude_block" | grep -Fq '"staging"' || fail "pr_guard: staging missing from exclude (release PRs develop -> staging)"
+echo "$exclude_block" | grep -Fq '"main"' || fail "pr_guard: main missing from exclude (release PRs staging -> main)"
 grep -Fq '"default": "enforce"' "$guard_cfg" || fail "pr_guard: default enforce missing"
 grep -Fq '"auto_ready": true' "$guard_cfg" || fail "pr_guard: auto_ready missing"
 grep -Fq '"enabled": true' "$guard_cfg" || fail "pr_guard: enabled missing"
@@ -113,13 +117,18 @@ grep -Fq 'bash test/test-a38-guard.sh' "$contrib" || fail "contributing: suite m
 grep -Fq 'the six bash commands documented below.' "$contrib" || fail "contributing: six bash commands missing"
 grep -Fq 'test/test-a38-guard.sh' "$test_wf" || fail "contributing: test.yml must run this script"
 grep -Fq 'test/test-a38-guard.sh' "$pkg" || fail "contributing: package.json test must run this script"
-grep -Fq 'test/test-staging-from-main.sh' "$test_wf" || fail "contributing: test.yml must run the staging script"
-grep -Fq 'test/test-staging-from-main.sh' "$pkg" || fail "contributing: package.json test must run the staging script"
+grep -Fq 'test/test-stg-from-develop.sh' "$test_wf" || fail "contributing: test.yml must run the STG script"
+grep -Fq 'test/test-stg-from-develop.sh' "$pkg" || fail "contributing: package.json test must run the STG script"
 grep -Fq 'A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.' "$review" || fail "contributing: REVIEW.md pin sentence missing"
 
 if [ -e "$repo_root/docs/a38.md" ] || [ -e "$repo_root/docs/a38-guard.md" ]; then
   fail "no_copy: do not copy the A38 standard into this repository"
 fi
+
+# test_triggers: the suite runs on every pull request and on every push to a
+# branch of the release path develop -> staging -> main.
+grep -Eq '^  pull_request:$' "$test_wf" || fail "test_triggers: test.yml must run on pull_request"
+grep -Fxq '    branches: [develop, staging, main]' "$test_wf" || fail "test_triggers: test.yml must run on push to develop, staging and main"
 
 # suite_wiring: a test/test-*.sh that is not listed in all four places is a
 # scenario that never runs in one of them.

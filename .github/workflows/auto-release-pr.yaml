@@ -1,8 +1,11 @@
 name: Auto Release PR
 
+# A push to develop opens the release PR develop -> staging.
+# A push to staging opens the release PR staging -> main.
+
 on:
   push:
-    branches: [develop]
+    branches: [develop, staging]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +13,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: auto-release-pr
+  group: auto-release-pr-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -23,58 +26,109 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Fetch main branch
-        run: git fetch origin main
+      - name: Select release direction
+        id: direction
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "${REF_NAME}" in
+            develop)
+              echo "head=develop" >> "$GITHUB_OUTPUT"
+              echo "base=staging" >> "$GITHUB_OUTPUT"
+              ;;
+            staging)
+              echo "head=staging" >> "$GITHUB_OUTPUT"
+              echo "base=main" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Release PRs start only from develop or staging (got '${REF_NAME}')."
+              exit 1
+              ;;
+          esac
+
+      - name: Fetch release branches
+        env:
+          HEAD_BRANCH: ${{ steps.direction.outputs.head }}
+          BASE_BRANCH: ${{ steps.direction.outputs.base }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "${HEAD_BRANCH}" "${BASE_BRANCH}"
 
       - name: Check for existing PR
         id: check-pr
-        run: |
-          PR_COUNT=$(gh pr list --base main --head develop --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)] | length')
-          echo "pr_exists=$([[ $PR_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_BRANCH: ${{ steps.direction.outputs.head }}
+          BASE_BRANCH: ${{ steps.direction.outputs.base }}
+        run: |
+          set -euo pipefail
+          PR_COUNT=$(gh pr list --base "${BASE_BRANCH}" --head "${HEAD_BRANCH}" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)] | length')
+          echo "pr_exists=$([[ $PR_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> "$GITHUB_OUTPUT"
 
       - name: Check for differences
         id: check-diff
         if: steps.check-pr.outputs.pr_exists == 'false'
+        env:
+          HEAD_BRANCH: ${{ steps.direction.outputs.head }}
+          BASE_BRANCH: ${{ steps.direction.outputs.base }}
         run: |
-          DIFF_COUNT=$(git rev-list --count origin/main..origin/develop)
-          echo "has_changes=$([[ $DIFF_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
-          echo "commit_count=$DIFF_COUNT" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          # Compare the trees, not the commit lists: after a squash merge the
+          # commits differ although the content is already released.
+          if git diff --quiet "origin/${BASE_BRANCH}" "origin/${HEAD_BRANCH}"; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          fi
+          DIFF_COUNT=$(git rev-list --count "origin/${BASE_BRANCH}..origin/${HEAD_BRANCH}")
+          echo "commit_count=$DIFF_COUNT" >> "$GITHUB_OUTPUT"
 
       - name: Create Release PR
         if: steps.check-pr.outputs.pr_exists == 'false' && steps.check-diff.outputs.has_changes == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COMMIT_COUNT: ${{ steps.check-diff.outputs.commit_count }}
+          HEAD_BRANCH: ${{ steps.direction.outputs.head }}
+          BASE_BRANCH: ${{ steps.direction.outputs.base }}
         run: |
+          set -euo pipefail
+          if [ "${BASE_BRANCH}" = "main" ]; then
+            SUMMARY_EN="Automatic release PR from staging onto main. Merging publishes the production image tag and is a human decision."
+            SUMMARY_DE="Automatischer Release-PR von staging nach main. Der Merge veröffentlicht das Produktions-Image und ist eine menschliche Entscheidung."
+            CHECK_LINE="Do not merge until the \`develop\` state merged into \`staging\` was checked in the test environment before it was merged."
+          else
+            SUMMARY_EN="Automatic release PR from develop onto staging. Merging makes this state the release candidate for main and is a human decision."
+            SUMMARY_DE="Automatischer Release-PR von develop nach staging. Der Merge macht diesen Stand zum Release-Kandidaten für main und ist eine menschliche Entscheidung."
+            CHECK_LINE="Do not merge until the \`develop\` head was checked in the test environment, which deploys from develop."
+          fi
           printf '%s\n' \
             "EN:" \
-            "Automatic release PR from develop onto main. Merging publishes the production image tag and is a human decision." \
+            "${SUMMARY_EN}" \
             "" \
             "DE:" \
-            "Automatischer Release-PR von develop nach main. Der Merge veröffentlicht das Produktions-Image und ist eine menschliche Entscheidung." \
+            "${SUMMARY_DE}" \
             "" \
             "<details>" \
             "<summary>Details</summary>" \
             "" \
-            "This PR was automatically created after changes were pushed to develop." \
-            "It is the only path from develop onto main for this repository." \
-            "Do not merge until develop has been checked on the development hub." \
+            "This PR was automatically created after changes were pushed to ${HEAD_BRANCH}." \
+            "The release path of this repository is develop -> staging -> main; each step is a release PR that a person merges." \
+            "${CHECK_LINE}" \
             "" \
             "**Commits:** ${COMMIT_COUNT} new commit(s)" \
             "" \
             "### Checklist" \
             "- [ ] Review all changes" \
             "- [ ] Verify CI passes" \
-            "- [ ] Approve and merge when ready for production" \
+            "- [ ] Approve and merge when ready for ${BASE_BRANCH}" \
             "" \
             "</details>" \
             > /tmp/pr-body.md
 
           gh pr create \
             --draft \
-            --base main \
-            --head develop \
-            --title "Release: develop -> main" \
+            --base "${BASE_BRANCH}" \
+            --head "${HEAD_BRANCH}" \
+            --title "Release: ${HEAD_BRANCH} -> ${BASE_BRANCH}" \
             --body-file /tmp/pr-body.md

@@ -1,8 +1,11 @@
 name: front-api STG
 
+# The test environment deploys from develop; staging only collects release
+# candidates for main and publishes no image.
+
 on:
   push:
-    branches: [staging]
+    branches: [develop]
   workflow_dispatch:
 
 permissions:
@@ -26,8 +29,8 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          if [ "${REF}" != "refs/heads/staging" ]; then
-            echo "::error::The stg tag publishes only from refs/heads/staging"
+          if [ "${REF}" != "refs/heads/develop" ]; then
+            echo "::error::The stg tag publishes only from refs/heads/develop"
             exit 1
           fi
 
