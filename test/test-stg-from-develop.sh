@@ -66,7 +66,7 @@ if [ -e "$wf_dir/staging-from-main.yml" ]; then
 fi
 shopt -s nullglob
 for f in "$wf_dir"/*.yml "$wf_dir"/*.yaml; do
-  if grep -Fq ':refs/heads/staging' "$f"; then
+  if grep -Fq ':refs/heads/staging' "$f" || grep -E 'git push.*staging' "$f" >/dev/null; then
     fail "no_staging_push: $(basename "$f") pushes to staging"
   fi
   if grep -Fq 'gh workflow run front-api-stg.yaml' "$f"; then

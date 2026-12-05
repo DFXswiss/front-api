@@ -58,6 +58,12 @@ grep -q '</details>' "$wf" || fail "body_form: closing details missing"
 grep -A1 '<summary>Details</summary>' "$wf" | grep -q '^            "" \\$' || fail "body_form: blank line after </summary> missing"
 grep -Fq 'Automatic release PR from develop onto staging.' "$wf" || fail "body_form: develop -> staging summary missing"
 grep -Fq 'Automatic release PR from staging onto main. Merging publishes the production image tag and is a human decision.' "$wf" || fail "body_form: staging -> main summary missing"
+grep -Fq 'CHECK_LINE="Do not merge until the \`staging\` head was checked in the test environment when it was the \`develop\` head."' "$wf" || fail "body_form: staging -> main check line missing"
+grep -Fq 'CHECK_LINE="Do not merge until the \`develop\` head was checked in the test environment, which deploys from develop."' "$wf" || fail "body_form: develop -> staging check line missing"
+grep -Fq '            "${CHECK_LINE}" \' "$wf" || fail "body_form: the body must use the check line of its direction"
+if grep -Fq 'Do not merge until ${HEAD_BRANCH}' "$wf"; then
+  fail "body_form: a shared check line would send staging to the test environment"
+fi
 
 grep -q 'isCrossRepository' "$wf" || fail "same_repo: same-repo filter missing on existing-PR search"
 grep -Fq 'select(.isCrossRepository == false)' "$wf" || fail "same_repo: fork PRs must not count as the release PR"

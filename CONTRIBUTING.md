@@ -76,13 +76,13 @@ Rules:
 - Commit subjects: imperative mood, no trailing period.
 - Commits must be GitHub-verified (signed with the author's GitHub-mapped
   identity). Do not rewrite already-pushed commits to re-sign.
-- Every pull request targets `develop`; open it as a draft.
+- Every pull request you open targets `develop`; open it as a draft.
 - Squash-and-merge when merging to `develop` — the squash keeps only the PR
   title.
 - An AI agent may merge its own pull request into `develop` without a human
-  review once the reviews this repository requires (the A38 review comments,
-  see Local CI report (A38)) cover its current head and every required check
-  on that head is green. It never approves its own pull request.
+  review once the reviews this repository requires have passed on its current
+  head (the A38 review comments, see Local CI report (A38)) and every required
+  check on that head is green. It never approves its own pull request.
 - Releases go `develop` → `staging` → `main`, each step as a release PR that a
   person merges. The `Auto Release PR` workflow opens them as drafts: a push
   to `develop` opens `develop` → `staging`, a push to `staging` opens

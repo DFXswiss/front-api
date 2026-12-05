@@ -96,9 +96,11 @@ jobs:
           if [ "${BASE_BRANCH}" = "main" ]; then
             SUMMARY_EN="Automatic release PR from staging onto main. Merging publishes the production image tag and is a human decision."
             SUMMARY_DE="Automatischer Release-PR von staging nach main. Der Merge veröffentlicht das Produktions-Image und ist eine menschliche Entscheidung."
+            CHECK_LINE="Do not merge until the \`staging\` head was checked in the test environment when it was the \`develop\` head."
           else
             SUMMARY_EN="Automatic release PR from develop onto staging. Merging makes this state the release candidate for main and is a human decision."
             SUMMARY_DE="Automatischer Release-PR von develop nach staging. Der Merge macht diesen Stand zum Release-Kandidaten für main und ist eine menschliche Entscheidung."
+            CHECK_LINE="Do not merge until the \`develop\` head was checked in the test environment, which deploys from develop."
           fi
           printf '%s\n' \
             "EN:" \
@@ -112,7 +114,7 @@ jobs:
             "" \
             "This PR was automatically created after changes were pushed to ${HEAD_BRANCH}." \
             "The release path of this repository is develop -> staging -> main; each step is a release PR that a person merges." \
-            "Do not merge until ${HEAD_BRANCH} has been checked in the test environment, which deploys from develop." \
+            "${CHECK_LINE}" \
             "" \
             "**Commits:** ${COMMIT_COUNT} new commit(s)" \
             "" \
