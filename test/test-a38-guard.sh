@@ -12,6 +12,7 @@
 #   contributing pointer names the config files        contributing
 #   the standard document is not copied into this repo no_copy
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
+#   test runs on PRs and on develop, staging, main     test_triggers
 #   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
 
@@ -123,6 +124,11 @@ grep -Fq 'A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.' "$
 if [ -e "$repo_root/docs/a38.md" ] || [ -e "$repo_root/docs/a38-guard.md" ]; then
   fail "no_copy: do not copy the A38 standard into this repository"
 fi
+
+# test_triggers: the suite runs on every pull request and on every push to a
+# branch of the release path develop -> staging -> main.
+grep -Eq '^  pull_request:$' "$test_wf" || fail "test_triggers: test.yml must run on pull_request"
+grep -Fxq '    branches: [develop, staging, main]' "$test_wf" || fail "test_triggers: test.yml must run on push to develop, staging and main"
 
 # suite_wiring: a test/test-*.sh that is not listed in all four places is a
 # scenario that never runs in one of them.

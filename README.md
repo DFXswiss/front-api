@@ -70,7 +70,7 @@ Pull requests always target `develop`.
 - `staging` holds the release candidate for production. It receives `develop` only through a release pull request and publishes no image.
 - `main` is production. It receives `staging` only through a release pull request, and every push to it publishes the production image.
 
-The release path is `develop` → `staging` → `main`. The `Auto Release PR` workflow opens both release pull requests as drafts (a push to `develop` opens `develop` → `staging`, a push to `staging` opens `staging` → `main`), and a person merges each of them. The check `Release source branch` rejects every other pull request into `staging` or `main`. AI agents may merge their own pull requests into `develop` once the reviews this repository requires have passed on the head and all required checks on that head are green ([CONTRIBUTING.md](CONTRIBUTING.md), Git & PRs).
+The release path is `develop` → `staging` → `main`. The `Auto Release PR` workflow opens both release pull requests as drafts (a push to `develop` opens `develop` → `staging`, a push to `staging` opens `staging` → `main`), and a person merges each of them. The check `Release source branch` rejects a pull request into `staging` whose head is not this repository's `develop`, and one into `main` whose head is not this repository's `staging`; whether such a pull request is the automatic release PR is a reviewer check ([REVIEW.md](REVIEW.md), item 3). AI agents may merge their own pull requests into `develop` once the reviews this repository requires have passed on the head and all required checks on that head are green ([CONTRIBUTING.md](CONTRIBUTING.md), Git & PRs).
 
 ## Images
 

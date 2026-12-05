@@ -3,6 +3,7 @@
 #
 # Arms:
 #   push to develop and staging opens release PRs     trigger
+#   one queued run per branch, never cancelled        concurrency
 #   develop -> staging and staging -> main only       direction
 #   any other ref refuses                             other_ref
 #   tree comparison decides whether to open a PR      tree_diff
@@ -24,6 +25,9 @@ grep -Fq 'branches: [develop, staging]' "$wf" || fail "trigger: push to develop 
 if grep -E '^  pull_request' "$wf"; then
   fail "trigger: pull_request trigger must not be present"
 fi
+
+grep -Fq 'group: auto-release-pr-${{ github.ref_name }}' "$wf" || fail "concurrency: per-branch group auto-release-pr-<ref> missing"
+grep -Fq 'cancel-in-progress: false' "$wf" || fail "concurrency: cancel-in-progress false missing"
 
 grep -Fq 'REF_NAME: ${{ github.ref_name }}' "$wf" || fail "direction: REF_NAME from github.ref_name missing"
 dev_block=$(grep -A3 '^            develop)$' "$wf" || true)
@@ -58,7 +62,7 @@ grep -q '</details>' "$wf" || fail "body_form: closing details missing"
 grep -A1 '<summary>Details</summary>' "$wf" | grep -q '^            "" \\$' || fail "body_form: blank line after </summary> missing"
 grep -Fq 'Automatic release PR from develop onto staging.' "$wf" || fail "body_form: develop -> staging summary missing"
 grep -Fq 'Automatic release PR from staging onto main. Merging publishes the production image tag and is a human decision.' "$wf" || fail "body_form: staging -> main summary missing"
-grep -Fq 'CHECK_LINE="Do not merge until the \`staging\` head was checked in the test environment when it was the \`develop\` head."' "$wf" || fail "body_form: staging -> main check line missing"
+grep -Fq 'CHECK_LINE="Do not merge until the \`develop\` state merged into \`staging\` was checked in the test environment before it was merged."' "$wf" || fail "body_form: staging -> main check line missing"
 grep -Fq 'CHECK_LINE="Do not merge until the \`develop\` head was checked in the test environment, which deploys from develop."' "$wf" || fail "body_form: develop -> staging check line missing"
 grep -Fq '            "${CHECK_LINE}" \' "$wf" || fail "body_form: the body must use the check line of its direction"
 if grep -Fq 'Do not merge until ${HEAD_BRANCH}' "$wf"; then
