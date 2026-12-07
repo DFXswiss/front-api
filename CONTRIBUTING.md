@@ -378,8 +378,9 @@ it ends green with a warning, so a published tag does not show that an
 environment runs it, and `/version` reports a fixed `commit` value, not the
 build. A test on Develop therefore does not show by itself that it ran against
 the merged commit; the AI agent does not count it as passed for that commit
-without that proof and reports that. Each of the three image workflows can also be started by
-hand (`workflow_dispatch`); only `front-api STG` checks its branch. The check
+without that proof and reports that. Each of the three image workflows can
+also be started by hand (`workflow_dispatch`); only `front-api STG` checks its
+branch. The check
 `Main only from develop` fails a pull request into `main` whose head is not
 this repository's `develop`; it blocks a merge only where GitHub settings
 require it, which are not in the repository's files. Git & PRs allows only
