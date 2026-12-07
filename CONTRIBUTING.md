@@ -323,7 +323,8 @@ plugin `dfx` in the DFX team rule set). Its binding core:
   existing permissions.
 - An activation follows the same path: a person orders it explicitly, the AI
   agent opens the isolated pull request with the configuration change for
-  Staging and Production, merges it into `develop` and then into `staging`,
+  Staging and Production, merges it into `develop` (no new function test
+  there, the feature is already on and tested) and then into `staging`,
   tests the activated function and runs regression tests on Staging, and
   reports that the activation is ready for Production.
 - After a failed test an AI agent neither moves on to the next release stage
@@ -359,8 +360,8 @@ request there.
 
 This flow differs from the rule. The rule releases `develop` → `staging` →
 `main` and tests a change on Staging before Production. Here `staging` takes a
-commit only after it is on `main`, so Staging runs what Production runs (or an
-older head), no pull request targets `staging`, and no stage between Develop
+commit only after it is on `main`, so on push Staging runs what `main` holds
+(or an older head), no pull request targets `staging`, and no stage between Develop
 and Production runs an unreleased change with its feature off.
 
 Where this section and an older rule of this file, [REVIEW.md](REVIEW.md) or
