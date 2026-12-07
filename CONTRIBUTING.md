@@ -295,9 +295,9 @@ the named public repo).
 
 ## Development and release workflow
 
-This repository applies the DFX team rule "DFX – Verbindlicher Entwicklungs-
-und Freigabeworkflow" (skill `entwicklungs-und-freigabeworkflow` of the team
-plugin `dfx` in the DFX team rule set). Its binding core:
+This repository applies the rule "DFX – Verbindlicher Entwicklungs- und
+Freigabeworkflow" of the DFX team rule set. Its binding core, which applies
+here as written below:
 
 - Development, deployment and feature activation are separate steps.
 - Every new feature is defined explicitly in the versioned feature
@@ -347,26 +347,28 @@ that adds a new feature cannot meet the rule here, because it needs an entry
 the repository cannot hold: the AI agent stops and reports instead of adding
 one.
 
-**Branches and environments today** (from `.github/workflows`):
+**Branches and environments as configured in `.github/workflows`:**
 
-| Environment | Branch | What publishes it today |
+| Environment | Branch | What publishes it |
 |---|---|---|
 | Develop | `develop` | push to `develop`: `front-api DEV` publishes `:beta` |
-| Staging | `staging` | push to `main`: `staging-from-main.yml` fast-forwards `staging` to the new `main` head, then `front-api STG` publishes `:stg` |
+| Staging | `staging` | push to `main`: `staging-from-main.yml` fast-forwards `staging` to the new `main` head, then `front-api STG` publishes `:stg`; `front-api STG` also runs on any other push to `staging` |
 | Production | `main` | push to `main`: `front-api PRD` publishes `:latest` |
 
-Each of the three image workflows can also be started by hand
+These workflows run only while GitHub Actions are enabled for this
+repository. Each of the three image workflows can also be started by hand
 (`workflow_dispatch`); only `front-api STG` checks its branch. CI accepts a
 pull request into `main` only from this repository's `develop` (check
 `Main only from develop`); Git & PRs allows only the automatic release pull
 request there.
 
 This flow differs from the rule. The rule releases `develop` → `staging` →
-`main` and tests a change on Staging before Production. Here `staging` takes a
-commit only after it is on `main`, so on push the `:stg` image holds what
-`main` holds (or an older head), no pull request targets `staging`, and no
-stage between Develop and Production runs an unreleased change with its
-feature off. A manual run of `front-api PRD` or `front-api DEV` publishes its
+`main` and tests a change on Staging before Production. Here Git & PRs lets
+only `staging-from-main.yml` move `staging`, so `staging` takes a commit only
+after it is on `main` and the `:stg` image holds what `main` holds (or an
+older head); no workflow enforces that, it is that older rule. No pull request
+targets `staging`, and no stage between Develop and Production runs an
+unreleased change with its feature off. A manual run of `front-api PRD` or `front-api DEV` publishes its
 tag from any branch without a merge, so the production tag is not tied to a
 merge into `main` by a person.
 
