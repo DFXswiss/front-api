@@ -314,19 +314,34 @@ plugin `dfx` in the DFX team rule set). Its binding core:
   refactorings or unrelated configuration. An AI agent prepares such a pull
   request only after an explicit order of a person; it never decides on an
   activation itself.
+- The AI agent develops and tests a feature locally, merges its pull request
+  into `develop` (feature on) and tests it on Develop. After passing tests it
+  merges `develop` into `staging` (feature off), tests on Staging that the
+  feature is really off and has no unintended effect, runs regression tests of
+  the existing functions, and then reports to a person that the change is
+  ready for Production. The steps up to Staging run on its own within its
+  existing permissions.
+- An activation follows the same path: a person orders it explicitly, the AI
+  agent opens the isolated pull request with the configuration change for
+  Staging and Production, merges it into `develop` and then into `staging`,
+  tests the activated function and runs regression tests on Staging, and
+  reports that the activation is ready for Production.
 - After a failed test an AI agent neither moves on to the next release stage
-  nor reports a release as ready.
+  nor reports or recommends a release.
 - Only a person merges into production.
+- Technical enforcement of this rule through GitHub permissions and CI checks,
+  and the test procedure for a deactivation, are still open.
 
 **Feature configuration files of this repository:** none. This process has no
-feature switches today. Its environment variables (README.md, "Run") are
-connection and runtime settings of the deployment environment, not switches
-per feature: for example `/v1/wallet` answers `503` while `WALLET_API_URL`
-is unset, and the Postgres reads run only when `SQL_HOST` is set. Naming &
-code style requires configuration through environment variables, so a
-versioned feature configuration file needs a decision of the owner first.
-Until then a change that needs a feature switch cannot meet the rule here: the
-AI agent stops and reports instead of adding one.
+feature switches today. Its environment variables (README.md) are connection
+and runtime settings of the deployment environment, not switches per feature:
+for example `/v1/wallet` answers `503` while `WALLET_API_URL` is unset, and the
+Postgres reads run only when `SQL_HOST` is set. Naming & code style requires
+configuration through environment variables, so a versioned feature
+configuration file needs a decision of the owner first. Until then a change
+that adds a new feature cannot meet the rule here, because it needs an entry
+the repository cannot hold: the AI agent stops and reports instead of adding
+one.
 
 **Branches and environments today** (from `.github/workflows`):
 
@@ -334,7 +349,13 @@ AI agent stops and reports instead of adding one.
 |---|---|---|
 | Develop | `develop` | push to `develop`: `front-api DEV` publishes `:beta` |
 | Staging | `staging` | push to `main`: `staging-from-main.yml` fast-forwards `staging` to the new `main` head, then `front-api STG` publishes `:stg` |
-| Production | `main` | push to `main`: `front-api PRD` publishes `:latest`; `main` takes only the automatic release pull request from `develop` |
+| Production | `main` | push to `main`: `front-api PRD` publishes `:latest` |
+
+Each of the three image workflows can also be started by hand
+(`workflow_dispatch`); only `front-api STG` checks its branch. CI accepts a
+pull request into `main` only from this repository's `develop` (check
+`Main only from develop`); Git & PRs allows only the automatic release pull
+request there.
 
 This flow differs from the rule. The rule releases `develop` → `staging` →
 `main` and tests a change on Staging before Production. Here `staging` takes a
@@ -342,8 +363,9 @@ commit only after it is on `main`, so Staging runs what Production runs (or an
 older head), no pull request targets `staging`, and no stage between Develop
 and Production runs an unreleased change with its feature off.
 
-Where this section and an older rule of this file or [REVIEW.md](REVIEW.md)
-differ (what moves `staging` and from which branch, the release path from
-`develop` to `main`, configuration through environment variables), the older
-rule stays in force until the owner decides; for a merge such a rule reserves
-for a person, the AI agent stops and reports, and a person merges.
+Where this section and an older rule of this file, [REVIEW.md](REVIEW.md) or
+[README.md](README.md) differ (what moves `staging` and from which branch, the
+release path from `develop` to `main`, configuration through environment
+variables), the older rule stays in force until the owner decides; for a merge
+such a rule reserves for a person, the AI agent stops and reports, and a
+person merges.
