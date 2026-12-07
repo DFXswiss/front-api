@@ -296,7 +296,8 @@ the named public repo).
 ## Development and release workflow
 
 This repository applies the rule "DFX – Verbindlicher Entwicklungs- und
-Freigabeworkflow" of the DFX team rule set. Its binding core, which applies
+Freigabeworkflow" (DFX binding development and release workflow) of the DFX
+team rule set. Its binding core, which applies
 here as written below except where the last paragraph of this section keeps
 an older rule in force until the owner decides:
 
@@ -343,17 +344,18 @@ of them switch a function in effect: while `WALLET_API_URL` is unset, the
 wallet paths that README.md describes answer `503`; while `SQL_HOST` is set, a
 cache miss on `/v1/country` and `/v1/language` is read from Postgres (`503`
 when that read fails), while it is unset such a miss answers `503`. These
-switches are not versioned, so this differs from the
-rule. Naming & code style requires configuration through environment
-variables, so a versioned feature configuration file needs a decision of the
-owner first. Until then a change that adds a new feature cannot meet the rule
-here, because it needs an entry the repository cannot hold, and an ordered
-activation or deactivation cannot be a configuration pull request: in both
-cases the AI agent stops and reports.
+switches are not versioned, so this differs from the rule. Naming & code style
+requires configuration through environment variables, so a versioned feature
+configuration file needs a decision of the owner first. The older rule keeps the file out; it does not lift the rule's
+requirement for an entry. Until the owner decides, a change that adds a new
+feature cannot meet the rule here, because it needs an entry the repository
+cannot hold: the AI agent does not merge such a change into `develop` and
+reports to a person. An ordered activation or deactivation cannot be a
+configuration pull request either: the AI agent stops and reports.
 
 **Branches and environments as configured in `.github/workflows`:**
 
-| Environment | Branch | What publishes it |
+| Environment | Branch | What publishes its image |
 |---|---|---|
 | Develop | `develop` | push to `develop`: `front-api DEV` publishes `:beta` |
 | Staging | `staging` | push to `main`: `staging-from-main.yml` fast-forwards `staging` to the new `main` head, then `front-api STG` publishes `:stg`; `front-api STG` also runs on any other push to `staging` |
@@ -366,8 +368,8 @@ on to no further stage. Each image workflow notifies the deployment
 environment only while `DISPATCH_TOKEN` and `DISPATCH_REPO` are set; otherwise
 it ends green with a warning, so a published tag does not show that an
 environment runs it. Each of the three image workflows can also be started by
-hand (`workflow_dispatch`); only `front-api STG` checks its branch. CI accepts a
-pull request into `main` only from this repository's `develop` (check
+hand (`workflow_dispatch`); only `front-api STG` checks its branch. CI accepts
+a pull request into `main` only from this repository's `develop` (check
 `Main only from develop`); Git & PRs allows only the automatic release pull
 request there.
 
@@ -375,17 +377,23 @@ This flow differs from the rule. The rule releases `develop` → `staging` →
 `main` and tests a change on Staging before Production. Here Git & PRs lets
 only `staging-from-main.yml` move `staging`, so `staging` takes a commit only
 after it is on `main` and the `:stg` image holds what `main` holds (or an
-older head). Only Git & PRs enforces that older rule: no workflow prevents a
+older head). Only the written rules (Git & PRs, README.md "Images", REVIEW.md
+item 8) state that older rule; no workflow enforces it: no workflow prevents a
 direct push to `staging` or a pull request into it, `front-api STG` publishes
 such a push or merge as `:stg`, and `staging-from-main.yml` fails on the next
 push to `main` only when `staging` has diverged from or moved past that `main`
 head; a pushed commit that later becomes part of `main` is fast-forwarded
-without an error. Git & PRs lets no pull request target `staging`, and no stage between Develop and Production runs an
-unreleased change with its feature off. The AI agent therefore cannot run the
+without an error. Git & PRs lets no pull request target `staging`, and no
+stage between Develop and Production runs an unreleased change with its
+feature off. The AI agent therefore cannot run the
 Staging step of the rule here: it reports that and does not report a change
 as ready for Production on the rule's terms. A manual run of `front-api PRD`
 or `front-api DEV` publishes its tag from any branch without a merge, so the
-production tag is not tied to a merge into `main` by a person.
+production tag is not tied to a merge into `main` by a person. No workflow
+prevents a direct push to `main`, which publishes `:latest` too, and
+`Main only from develop` checks only the head branch, not who merges; whether
+only a person can merge into `main` depends on GitHub settings of the
+repository, which are not in its files.
 
 Where this section and an older rule of this file, [REVIEW.md](REVIEW.md) or
 [README.md](README.md) differ (what moves `staging` and from which branch, the
