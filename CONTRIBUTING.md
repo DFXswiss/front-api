@@ -292,3 +292,58 @@ enforces the catalog, not the foreign suite. A mocked API intercept that
 never reaches this process is not E2E of this layer. Reviewers must not
 merge a change to an offered function until that E2E exists (any branch of
 the named public repo).
+
+## Development and release workflow
+
+This repository applies the DFX team rule "DFX – Verbindlicher Entwicklungs-
+und Freigabeworkflow" (skill `entwicklungs-und-freigabeworkflow` of the team
+plugin `dfx` in the DFX team rule set). Its binding core:
+
+- Development, deployment and feature activation are separate steps.
+- Every new feature is defined explicitly in the versioned feature
+  configuration of the repository, for every environment: on in Develop, off
+  in Staging and Production. A missing entry is not allowed. Staging and
+  Production carry the same feature configuration, except for a temporary
+  difference during an explicitly ordered release, to test the coming change
+  on Staging.
+- A feature is safe to merge and deploy while it is off, in frontend, backend,
+  API and background processes. Existing behaviour does not change
+  unintentionally.
+- Activating or deactivating an existing feature is a pull request of its own
+  that changes only the feature configuration it needs: no code, bug fixes,
+  refactorings or unrelated configuration. An AI agent prepares such a pull
+  request only after an explicit order of a person; it never decides on an
+  activation itself.
+- After a failed test an AI agent neither moves on to the next release stage
+  nor reports a release as ready.
+- Only a person merges into production.
+
+**Feature configuration files of this repository:** none. This process has no
+feature switches today. Its environment variables (README.md, "Run") are
+connection and runtime settings of the deployment environment, not switches
+per feature: for example `/v1/wallet` answers `503` while `WALLET_API_URL`
+is unset, and the Postgres reads run only when `SQL_HOST` is set. Naming &
+code style requires configuration through environment variables, so a
+versioned feature configuration file needs a decision of the owner first.
+Until then a change that needs a feature switch cannot meet the rule here: the
+AI agent stops and reports instead of adding one.
+
+**Branches and environments today** (from `.github/workflows`):
+
+| Environment | Branch | What publishes it today |
+|---|---|---|
+| Develop | `develop` | push to `develop`: `front-api DEV` publishes `:beta` |
+| Staging | `staging` | push to `main`: `staging-from-main.yml` fast-forwards `staging` to the new `main` head, then `front-api STG` publishes `:stg` |
+| Production | `main` | push to `main`: `front-api PRD` publishes `:latest`; `main` takes only the automatic release pull request from `develop` |
+
+This flow differs from the rule. The rule releases `develop` → `staging` →
+`main` and tests a change on Staging before Production. Here `staging` takes a
+commit only after it is on `main`, so Staging runs what Production runs (or an
+older head), no pull request targets `staging`, and no stage between Develop
+and Production runs an unreleased change with its feature off.
+
+Where this section and an older rule of this file or [REVIEW.md](REVIEW.md)
+differ (what moves `staging` and from which branch, the release path from
+`develop` to `main`, configuration through environment variables), the older
+rule stays in force until the owner decides; for a merge such a rule reserves
+for a person, the AI agent stops and reports, and a person merges.
