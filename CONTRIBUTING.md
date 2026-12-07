@@ -337,8 +337,9 @@ an older rule in force until the owner decides:
 **Feature configuration files of this repository:** none. This process has no
 versioned feature configuration. Its settings are environment variables of the
 deployment environment (README.md), and their values per environment are not
-in this repository. Most are connection and runtime settings, but two of them
-switch a function in effect: while `WALLET_API_URL` is unset, the wallet paths
+in this repository. Most are connection and runtime settings, and
+`FRONT_API_EXIT_AFTER_BOOT` is for the coverage run only (README.md), but two
+of them switch a function in effect: while `WALLET_API_URL` is unset, the wallet paths
 that README.md describes answer `503`; while `SQL_HOST` is set, a cache miss on
 `/v1/country` and `/v1/language` is answered from Postgres, otherwise it
 answers `503`. These switches are not versioned, so this differs from the
@@ -358,7 +359,9 @@ cases the AI agent stops and reports.
 | Production | `main` | push to `main`: `front-api PRD` publishes `:latest` |
 
 These workflows run only while GitHub Actions are enabled for this
-repository. Each of the three image workflows can also be started by hand
+repository. While they are disabled, no image tag is published and no check
+runs, so the AI agent cannot test on Develop either; it reports that and moves
+on to no further stage. Each of the three image workflows can also be started by hand
 (`workflow_dispatch`); only `front-api STG` checks its branch. CI accepts a
 pull request into `main` only from this repository's `develop` (check
 `Main only from develop`); Git & PRs allows only the automatic release pull
@@ -370,7 +373,9 @@ only `staging-from-main.yml` move `staging`, so `staging` takes a commit only
 after it is on `main` and the `:stg` image holds what `main` holds (or an
 older head). That is the older rule: no workflow prevents a direct push to
 `staging`, `front-api STG` publishes such a push as `:stg`, and
-`staging-from-main.yml` fails only on the next push to `main`. No pull request
+`staging-from-main.yml` fails on the next push to `main` only when `staging`
+has diverged from or moved past that `main` head; a pushed commit that later
+becomes part of `main` is fast-forwarded without an error. No pull request
 targets `staging`, and no stage between Develop and Production runs an
 unreleased change with its feature off. The AI agent therefore cannot run the
 Staging step of the rule here: it reports that and does not report a change
