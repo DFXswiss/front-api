@@ -342,9 +342,10 @@ deployment environment (README.md), and their values per environment are not
 in this repository. Most are connection and runtime settings, and
 `FRONT_API_EXIT_AFTER_BOOT` is for the coverage run only (README.md), but two
 of them switch a function in effect: while `WALLET_API_URL` is unset or not a
-valid URL, the wallet paths that README.md describes answer `503`; while `SQL_HOST` is set, a
-cache miss on `/v1/country` and `/v1/language` is read from Postgres (`503`
-when that read fails), while it is unset such a miss answers `503`. These
+valid URL, the wallet paths that README.md describes answer `503`; while
+`SQL_HOST` is set, a cache miss on `/v1/country` and `/v1/language` is read
+from Postgres (`503` when that read fails), while it is unset such a miss
+answers `503`. These
 switches are not versioned, so this differs from the rule; whether Staging and
 Production have the same values for them cannot be checked from this
 repository. Naming & code style requires configuration through environment
@@ -391,13 +392,13 @@ pushed commit that later becomes part of `main` is fast-forwarded without an
 error. Git & PRs lets no pull request target `staging`, and no stage between
 Develop and Production runs an unreleased change with its feature off. The AI
 agent therefore cannot run the Staging step of the rule here: it reports that
-and does not report a change as ready for Production on the rule's terms. A manual run of `front-api PRD`
-or `front-api DEV` publishes its tag from any branch without a merge, so the
-production tag is not tied to a merge into `main` by a person. No workflow
-prevents a direct push to `main`, which publishes `:latest` too, and
-`Main only from develop` checks only the head branch, not who merges; whether
-only a person can merge into `main` depends on GitHub settings of the
-repository, which are not in its files.
+and does not report a change as ready for Production on the rule's terms. A
+manual run of `front-api PRD` or `front-api DEV` publishes its tag from any
+branch without a merge, so the production tag is not tied to a merge into
+`main` by a person. No workflow prevents a direct push to `main`, which
+publishes `:latest` too, and `Main only from develop` checks only the head
+branch, not who merges; whether only a person can merge into `main` depends on
+GitHub settings of the repository, which are not in its files.
 
 Where this section and an older rule of this file, [REVIEW.md](REVIEW.md) or
 [README.md](README.md) differ (what moves `staging` and from which branch, the
