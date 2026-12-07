@@ -297,7 +297,8 @@ the named public repo).
 
 This repository applies the rule "DFX – Verbindlicher Entwicklungs- und
 Freigabeworkflow" of the DFX team rule set. Its binding core, which applies
-here as written below:
+here as written below except where the last paragraph of this section keeps
+an older rule in force until the owner decides:
 
 - Development, deployment and feature activation are separate steps.
 - Every new feature is defined explicitly in the versioned feature
@@ -336,16 +337,17 @@ here as written below:
 **Feature configuration files of this repository:** none. This process has no
 versioned feature configuration. Its settings are environment variables of the
 deployment environment (README.md), and their values per environment are not
-in this repository. Most are connection and runtime settings: without
-`SQL_HOST`, for example, `/v1/country` and `/v1/language` still answer from
-the cache. One of them switches a function in effect: while `WALLET_API_URL`
-is unset, the wallet paths that README.md describes answer `503`. That switch is
-not versioned, so this differs from the rule. Naming & code style requires
-configuration through environment variables, so a versioned feature
-configuration file needs a decision of the owner first. Until then a change
-that adds a new feature cannot meet the rule here, because it needs an entry
-the repository cannot hold: the AI agent stops and reports instead of adding
-one.
+in this repository. Most are connection and runtime settings, but two of them
+switch a function in effect: while `WALLET_API_URL` is unset, the wallet paths
+that README.md describes answer `503`; while `SQL_HOST` is set, a cache miss on
+`/v1/country` and `/v1/language` is answered from Postgres, otherwise it
+answers `503`. These switches are not versioned, so this differs from the
+rule. Naming & code style requires configuration through environment
+variables, so a versioned feature configuration file needs a decision of the
+owner first. Until then a change that adds a new feature cannot meet the rule
+here, because it needs an entry the repository cannot hold, and an ordered
+activation or deactivation cannot be a configuration pull request: in both
+cases the AI agent stops and reports.
 
 **Branches and environments as configured in `.github/workflows`:**
 
@@ -366,11 +368,15 @@ This flow differs from the rule. The rule releases `develop` → `staging` →
 `main` and tests a change on Staging before Production. Here Git & PRs lets
 only `staging-from-main.yml` move `staging`, so `staging` takes a commit only
 after it is on `main` and the `:stg` image holds what `main` holds (or an
-older head); no workflow enforces that, it is that older rule. No pull request
+older head). That is the older rule: no workflow prevents a direct push to
+`staging`, `front-api STG` publishes such a push as `:stg`, and
+`staging-from-main.yml` fails only on the next push to `main`. No pull request
 targets `staging`, and no stage between Develop and Production runs an
-unreleased change with its feature off. A manual run of `front-api PRD` or `front-api DEV` publishes its
-tag from any branch without a merge, so the production tag is not tied to a
-merge into `main` by a person.
+unreleased change with its feature off. The AI agent therefore cannot run the
+Staging step of the rule here: it reports that and does not report a change
+as ready for Production on the rule's terms. A manual run of `front-api PRD`
+or `front-api DEV` publishes its tag from any branch without a merge, so the
+production tag is not tied to a merge into `main` by a person.
 
 Where this section and an older rule of this file, [REVIEW.md](REVIEW.md) or
 [README.md](README.md) differ (what moves `staging` and from which branch, the
