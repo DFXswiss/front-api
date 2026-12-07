@@ -343,15 +343,19 @@ in this repository. Most are connection and runtime settings, and
 `FRONT_API_EXIT_AFTER_BOOT` is for the coverage run only (README.md), but two
 of them switch a function in effect: while `WALLET_API_URL` is unset or not a
 valid URL, the wallet paths that README.md describes answer `503`; while
-`SQL_HOST` is set, a cache miss on `/v1/country` and `/v1/language` is read
-from Postgres (`503` when that read fails), while it is unset such a miss
-answers `503`. These
-switches are not versioned, so this differs from the rule; whether Staging and
+`SQL_HOST` is set (with `SQL_PORT`, `SQL_DB`, `SQL_USERNAME` and
+`SQL_PASSWORD`; without them the process does not start), a cache miss on
+`/v1/country` and `/v1/language` is read from Postgres (`503` when that read
+fails), while it is unset such a miss answers `503`. A third switch lies
+outside this repository: which nested GET paths under a listed prefix this
+process answers itself follows the upstream's swagger snapshot. These switches
+are not versioned, so this differs from the rule; whether Staging and
 Production have the same values for them cannot be checked from this
-repository. Naming & code style requires configuration through environment
-variables, so a versioned feature configuration file needs a decision of the
-owner first. The older rule keeps the file out; it does not lift the rule's
-requirement for an entry. Until the owner decides, a change that adds a new
+repository. Naming & code style asks for configuration through environment
+variables, not hardcoded values. Whether a versioned feature configuration
+file fits that rule is for the owner to decide; that open question does not
+lift the rule's requirement for an entry. Until the owner decides, a change
+that adds a new
 feature cannot meet the rule here, because it needs an entry the repository
 cannot hold: the AI agent does not merge such a change into `develop` and
 reports to a person. An ordered activation or deactivation cannot be a
@@ -371,7 +375,10 @@ runs, so the AI agent cannot test on Develop either; it reports that and moves
 on to no further stage. Each image workflow notifies the deployment
 environment only while `DISPATCH_TOKEN` and `DISPATCH_REPO` are set; otherwise
 it ends green with a warning, so a published tag does not show that an
-environment runs it. Each of the three image workflows can also be started by
+environment runs it, and `/version` reports a fixed `commit` value, not the
+build. A test on Develop therefore does not show by itself that it ran against
+the merged commit; the AI agent does not count it as passed for that commit
+without that proof and reports that. Each of the three image workflows can also be started by
 hand (`workflow_dispatch`); only `front-api STG` checks its branch. The check
 `Main only from develop` fails a pull request into `main` whose head is not
 this repository's `develop`; it blocks a merge only where GitHub settings
