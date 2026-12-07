@@ -297,9 +297,9 @@ the named public repo).
 
 This repository applies the rule "DFX – Verbindlicher Entwicklungs- und
 Freigabeworkflow" (DFX binding development and release workflow) of the DFX
-team rule set. Its binding core, which applies
-here as written below except where the paragraphs after this list keep an
-older rule in force or stop the AI agent until the owner decides:
+team rule set. Its binding core, which applies here as written below except
+where the paragraphs after this list keep an older rule in force or stop the
+AI agent until the owner decides:
 
 - Development, deployment and feature activation are separate steps.
 - Every new feature is defined explicitly in the versioned feature
@@ -355,11 +355,11 @@ repository. Naming & code style asks for configuration through environment
 variables, not hardcoded values. Whether a versioned feature configuration
 file fits that rule is for the owner to decide; that open question does not
 lift the rule's requirement for an entry. Until the owner decides, a change
-that adds a new
-feature cannot meet the rule here, because it needs an entry the repository
-cannot hold: the AI agent does not merge such a change into `develop` and
-reports to a person. An ordered activation or deactivation cannot be a
-configuration pull request either: the AI agent stops and reports.
+that adds a new feature cannot meet the rule here, because it needs an entry
+the repository cannot hold: the AI agent does not merge such a change into
+`develop` and reports to a person. An ordered activation or deactivation
+cannot be a configuration pull request either: the AI agent stops and
+reports.
 
 **Branches and environments as configured in `.github/workflows`:**
 
@@ -380,11 +380,10 @@ build. A test on Develop therefore does not show by itself that it ran against
 the merged commit; the AI agent does not count it as passed for that commit
 without that proof and reports that. Each of the three image workflows can
 also be started by hand (`workflow_dispatch`); only `front-api STG` checks its
-branch. The check
-`Main only from develop` fails a pull request into `main` whose head is not
-this repository's `develop`; it blocks a merge only where GitHub settings
-require it, which are not in the repository's files. Git & PRs allows only
-the automatic release pull request into `main`.
+branch. The check `Main only from develop` fails a pull request into `main`
+whose head is not this repository's `develop`; it blocks a merge only where
+GitHub settings require it, which are not in the repository's files.
+Git & PRs allows only the automatic release pull request into `main`.
 
 This flow differs from the rule. The rule merges `develop` into `staging` and
 tests a change on Staging before a person merges it into production. Here
@@ -394,13 +393,14 @@ holds (or an older head). Only the written rules (Git & PRs, README.md
 "Images", REVIEW.md item 8) state that older rule; no workflow enforces it: no
 workflow prevents a direct push to `staging` or a pull request into it,
 `front-api STG` publishes such a push or merge as `:stg`, and
-`staging-from-main.yml` fails on the next push to `main` only when `staging`
-has diverged from that `main` head or holds commits that are not on `main`; a
-pushed commit that later becomes part of `main` is fast-forwarded without an
-error. Git & PRs lets no pull request target `staging`, and no stage between
-Develop and Production runs an unreleased change with its feature off. The AI
-agent therefore cannot run the Staging step of the rule here: it reports that
-and does not report a change as ready for Production on the rule's terms. A
+`staging-from-main.yml` rejects such a `staging` on the next push to `main`
+only when it has diverged from that `main` head or holds commits that are not
+on `main`; a pushed commit that later becomes part of `main` is fast-forwarded
+without an error. Git & PRs lets no pull request target `staging`, and no
+stage between Develop and Production runs an unreleased change with its
+feature off. The AI agent therefore cannot run the Staging step of the rule
+here: it reports that and does not report a change as ready for Production
+on the rule's terms. A
 manual run of `front-api PRD` or `front-api DEV` publishes its tag from any
 branch without a merge, so the production tag is not tied to a merge into
 `main` by a person. No workflow prevents a direct push to `main`, which
