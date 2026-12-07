@@ -402,10 +402,11 @@ feature off. The AI agent therefore cannot run the Staging step of the rule
 here: it reports that and does not report a change as ready for Production
 on the rule's terms. A manual run of `front-api PRD` or `front-api DEV`
 publishes its tag from any branch without a merge, so the production tag is
-not tied to a merge into `main` by a person. No workflow prevents a direct push to `main`, which
-publishes `:latest` too, and `Main only from develop` checks only the head
-branch, not who merges; whether only a person can merge into `main` depends on
-GitHub settings of the repository, which are not in its files.
+not tied to a merge into `main` by a person. No workflow prevents a direct
+push to `main`, which publishes `:latest` too, and `Main only from develop`
+checks only the head branch, not who merges; whether only a person can merge
+into `main` depends on GitHub settings of the repository, which are not in
+its files.
 
 Where this section and an older rule of this file, [REVIEW.md](REVIEW.md) or
 [README.md](README.md) differ (what moves `staging` and from which branch, the
