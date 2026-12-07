@@ -330,7 +330,7 @@ an older rule in force until the owner decides:
   tests the activated function and runs regression tests on Staging, and
   reports that the activation is ready for Production.
 - After a failed test an AI agent neither moves on to the next release stage
-  nor reports or recommends a release.
+  nor reports a release as successful; on errors it recommends no release.
 - Only a person merges into production.
 - Technical enforcement of this rule through GitHub permissions and CI checks,
   and the test procedure for a deactivation, are still open.
@@ -344,9 +344,11 @@ of them switch a function in effect: while `WALLET_API_URL` is unset, the
 wallet paths that README.md describes answer `503`; while `SQL_HOST` is set, a
 cache miss on `/v1/country` and `/v1/language` is read from Postgres (`503`
 when that read fails), while it is unset such a miss answers `503`. These
-switches are not versioned, so this differs from the rule. Naming & code style
-requires configuration through environment variables, so a versioned feature
-configuration file needs a decision of the owner first. The older rule keeps the file out; it does not lift the rule's
+switches are not versioned, so this differs from the rule; whether Staging and
+Production have the same values for them cannot be checked from this
+repository. Naming & code style requires configuration through environment
+variables, so a versioned feature configuration file needs a decision of the
+owner first. The older rule keeps the file out; it does not lift the rule's
 requirement for an entry. Until the owner decides, a change that adds a new
 feature cannot meet the rule here, because it needs an entry the repository
 cannot hold: the AI agent does not merge such a change into `develop` and
@@ -373,8 +375,9 @@ a pull request into `main` only from this repository's `develop` (check
 `Main only from develop`); Git & PRs allows only the automatic release pull
 request there.
 
-This flow differs from the rule. The rule releases `develop` → `staging` →
-`main` and tests a change on Staging before Production. Here Git & PRs lets
+This flow differs from the rule. The rule merges `develop` into `staging` and
+tests a change on Staging before a person merges it into production. Here
+Git & PRs lets
 only `staging-from-main.yml` move `staging`, so `staging` takes a commit only
 after it is on `main` and the `:stg` image holds what `main` holds (or an
 older head). Only the written rules (Git & PRs, README.md "Images", REVIEW.md
