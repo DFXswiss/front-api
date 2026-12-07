@@ -75,7 +75,7 @@ grep -Fq 'bash test/test-offered-routes.sh' "$manifest" || fail "manifest: test-
 grep -Fq 'bash test/test-release-source.sh' "$manifest" || fail "manifest: test-release-source.sh missing from the command"
 grep -Fq 'bash test/test-auto-release-pr.sh' "$manifest" || fail "manifest: test-auto-release-pr.sh missing from the command"
 grep -Fq 'bash test/test-a38-guard.sh' "$manifest" || fail "manifest: test-a38-guard.sh missing from the command"
-grep -Fq 'bash test/test-stg-from-develop.sh' "$manifest" || fail "manifest: test-stg-from-develop.sh missing from the command"
+grep -Fq 'bash test/test-stg-from-staging.sh' "$manifest" || fail "manifest: test-stg-from-staging.sh missing from the command"
 grep -Fq '"workflow": ".github/workflows/a38-guard.yml"' "$manifest" || fail "manifest: guard exclusion missing"
 grep -Fq '"job": "guard"' "$manifest" || fail "manifest: guard job exclusion missing"
 grep -Fq '"workflow": ".github/workflows/auto-release-pr.yaml"' "$manifest" || fail "manifest: auto-release exclusion missing"
@@ -117,8 +117,8 @@ grep -Fq 'bash test/test-a38-guard.sh' "$contrib" || fail "contributing: suite m
 grep -Fq 'the six bash commands documented below.' "$contrib" || fail "contributing: six bash commands missing"
 grep -Fq 'test/test-a38-guard.sh' "$test_wf" || fail "contributing: test.yml must run this script"
 grep -Fq 'test/test-a38-guard.sh' "$pkg" || fail "contributing: package.json test must run this script"
-grep -Fq 'test/test-stg-from-develop.sh' "$test_wf" || fail "contributing: test.yml must run the STG script"
-grep -Fq 'test/test-stg-from-develop.sh' "$pkg" || fail "contributing: package.json test must run the STG script"
+grep -Fq 'test/test-stg-from-staging.sh' "$test_wf" || fail "contributing: test.yml must run the STG script"
+grep -Fq 'test/test-stg-from-staging.sh' "$pkg" || fail "contributing: package.json test must run the STG script"
 grep -Fq 'A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.' "$review" || fail "contributing: REVIEW.md pin sentence missing"
 
 if [ -e "$repo_root/docs/a38.md" ] || [ -e "$repo_root/docs/a38-guard.md" ]; then

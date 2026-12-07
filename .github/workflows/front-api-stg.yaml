@@ -1,11 +1,12 @@
 name: front-api STG
 
-# The test environment deploys from develop; staging only collects release
-# candidates for main and publishes no image.
+# STG deploys the branch staging, the release candidate for main; DEV deploys
+# develop (front-api DEV). Every merge of the release PR develop -> staging
+# publishes :stg and notifies the infrastructure, with no manual step.
 
 on:
   push:
-    branches: [develop]
+    branches: [staging]
   workflow_dispatch:
 
 permissions:
@@ -29,8 +30,8 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          if [ "${REF}" != "refs/heads/develop" ]; then
-            echo "::error::The stg tag publishes only from refs/heads/develop"
+          if [ "${REF}" != "refs/heads/staging" ]; then
+            echo "::error::The stg tag publishes only from refs/heads/staging"
             exit 1
           fi
 

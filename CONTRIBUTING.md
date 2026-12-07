@@ -34,7 +34,7 @@ The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
 allowlist), `bash test/test-release-source.sh`,
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
-`bash test/test-stg-from-develop.sh`.
+`bash test/test-stg-from-staging.sh`.
 Employees are not required to run it locally; those six commands are the
 local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
@@ -46,7 +46,7 @@ bash test/test-offered-routes.sh
 bash test/test-release-source.sh
 bash test/test-auto-release-pr.sh
 bash test/test-a38-guard.sh
-bash test/test-stg-from-develop.sh
+bash test/test-stg-from-staging.sh
 ```
 
 Every production JavaScript file must stay at **100% statement, branch,
@@ -62,10 +62,13 @@ documented exception exclude.
 
 Branches (README.md, Branches and releases):
 
-- `develop` is the integration branch and the test environment: every push
-  publishes the `beta` and `stg` image tags.
-- `staging` holds the release candidate for production. It publishes no image.
+- `develop` is the integration branch and deploys DEV only: every push
+  publishes the `beta` image tag.
+- `staging` holds the release candidate for production and deploys STG only:
+  every push publishes the `stg` image tag.
 - `main` is production: every push publishes the `latest` image tag.
+- Every deployment runs by itself after the merge: no manual step and no
+  approval between the merge and the rollout.
 
 Rules:
 
@@ -79,21 +82,32 @@ Rules:
 - Every pull request you open targets `develop`; open it as a draft.
 - Squash-and-merge when merging to `develop` — the squash keeps only the PR
   title.
-- An AI agent may merge its own pull request into `develop` without a human
-  review once the reviews this repository requires have passed on its current
-  head (the A38 review comments, see Local CI report (A38)) and every required
-  check on that head is green. It never approves its own pull request.
-- Releases go `develop` → `staging` → `main`, each step as a release PR that a
-  person merges. The `Auto Release PR` workflow opens them as drafts: a push
-  to `develop` opens `develop` → `staging`, a push to `staging` opens
-  `staging` → `main`. Never open them manually and never point another branch
-  at `staging` or `main`.
+- An AI agent may merge a pull request into `develop`, and the release PR
+  from `develop` into `staging`, once every condition is met on the current
+  head of that pull request: the reviews this repository requires (the Review
+  1 and Review 2 comments of A38, see Local CI report (A38)) name exactly that
+  head and report no blocking finding, the local CI report is there where the
+  A38 process requires one (release PRs into `staging` and `main` are
+  excluded from A38), every required check is green (red, error, cancelled,
+  skipped or absent is not green), the pull request is out of draft and
+  GitHub reports it mergeable without a conflict, every commit is signed and
+  GitHub-verified, and no review comment is left unanswered. It merges with
+  one explicit merge at exactly that head, never through auto-merge, and
+  never approves its own pull request. If a condition cannot be met, it does
+  not merge and reports what is missing. A person may merge into `develop`
+  and `staging` under the same conditions.
+- Releases go `develop` → `staging` → `main`. Only the `Auto Release PR`
+  workflow opens the release PRs, as drafts: a push to `develop` opens
+  `develop` → `staging`, a push to `staging` opens `staging` → `main`. No
+  person and no AI agent opens a release PR, by hand or through the API, and
+  nobody points another branch at `staging` or `main`.
 - CI rejects a pull request into `staging` unless its head is this
   repository's `develop` branch, and a pull request into `main` unless its head
   is this repository's `staging` branch (check name `Release source branch`).
   The check also rejects forks even if the branch has the expected name.
-- Merging into `main` publishes the production image tag; that merge is a human
-  decision.
+- Merging into `main` publishes the production image tag. Only the owner
+  merges the release PR from `staging` into `main`; no AI agent merges into
+  `main`.
 
 ## Local CI report (A38)
 
@@ -149,7 +163,7 @@ When applicable, every pull request must include:
 2. **A pin** in `test/test-server.sh` (`server.js` behaviour),
    `test/test-release-source.sh` (the release-source gate for `staging` and
    `main`), `test/test-auto-release-pr.sh` (the automatic release PRs, their
-   directions and body), `test/test-stg-from-develop.sh` (the STG image
+   directions and body), `test/test-stg-from-staging.sh` (the STG image
    workflow on `develop`), and/or `test/test-a38-guard.sh` (the A38 guard
    workflow and its manifest) for every behaviour the pull request changes.
 3. **Swagger allowlist** update when the set of paths this process answers

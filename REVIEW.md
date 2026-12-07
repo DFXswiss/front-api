@@ -27,10 +27,11 @@ helper round-trip over 100ms is a red job, not a review note.
   as expected. Today: `test` is not skipped on drafts.
 - `cancelled` is not a test failure and also not evidence.
 - Image jobs (`front-api DEV` / `front-api STG` / `front-api PRD`) run on push
-  to a branch (DEV and STG on `develop`, PRD on `main`), not on feature pull
-  requests. They are not a gate for PRs into `develop`.
-- For a release PR into `staging` or `main`: `test` is green, and the test
-  environment tags (`beta`, `stg`) were already published from `develop`.
+  to a branch (DEV on `develop`, STG on `staging`, PRD on `main`), not on
+  feature pull requests. They are not a gate for PRs into `develop`.
+- For a release PR into `staging`: `test` is green, and `:beta` was already
+  published from its `develop` head. For a release PR into `main`: `test` is
+  green, and `:stg` was already published from its `staging` head.
 - Job `Release source branch` must be `success` on PRs into `staging` and
   `main`.
 
@@ -61,7 +62,7 @@ timeout, 100ms deadline on known routes, unknown forwarding, poller gate) have a
 gate changes have a pin in `test/test-release-source.sh`. Automatic release-PR
 direction and body-form changes have a pin in `test/test-auto-release-pr.sh`.
 A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.
-STG image workflow changes have a pin in `test/test-stg-from-develop.sh`.
+STG image workflow changes have a pin in `test/test-stg-from-staging.sh`.
 A change to which requests are answered here versus forwarded updates the
 expected rule in `test/routing-matrix.test.js`.
 Green CI without a pin for a behaviour change is fail. Every production `*.js` file
@@ -77,7 +78,7 @@ is a blocker — name no environment.
 ## 8. Image and workflow changes
 
 Dockerfile, workflows, and tags `:beta` / `:stg` / `:latest` / SHA stay on the
-existing pattern (`develop` → `:beta` and `:stg`, `staging` → no image,
+existing pattern (`develop` → `:beta`, `staging` → `:stg`,
 `main` → `:latest`, notify via
 `DISPATCH_TOKEN` / `DISPATCH_REPO` when set). No silent change of `runs-on`,
 secret names, or dispatch payload.

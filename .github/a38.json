@@ -10,7 +10,7 @@
       "timeout_s": 1200,
       "workflow": ".github/workflows/test.yml",
       "job": "test",
-      "command": "npm ci && bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-release-source.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-stg-from-develop.sh"
+      "command": "npm ci && bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-release-source.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-stg-from-staging.sh"
     }
   ],
   "exclusions": [
@@ -42,7 +42,7 @@
     {
       "workflow": ".github/workflows/front-api-stg.yaml",
       "job": "build-and-push",
-      "reason": "Publishes the stg image of the test environment after a push to develop. It is not an author test."
+      "reason": "Publishes the stg image of STG after a push to staging. It is not an author test."
     }
   ]
 }

@@ -2,6 +2,9 @@ name: Auto Release PR
 
 # A push to develop opens the release PR develop -> staging.
 # A push to staging opens the release PR staging -> main.
+# Only this workflow opens release PRs; no person and no AI agent opens one.
+# It never merges: an AI agent or a person merges develop -> staging when
+# every merge condition is met, only the owner merges staging -> main.
 
 on:
   push:
@@ -94,13 +97,15 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${BASE_BRANCH}" = "main" ]; then
-            SUMMARY_EN="Automatic release PR from staging onto main. Merging publishes the production image tag and is a human decision."
-            SUMMARY_DE="Automatischer Release-PR von staging nach main. Der Merge veröffentlicht das Produktions-Image und ist eine menschliche Entscheidung."
-            CHECK_LINE="Do not merge until the \`develop\` state merged into \`staging\` was checked in the test environment before it was merged."
+            SUMMARY_EN="Automatic release PR from staging onto main. Merging publishes the production image tag; only the owner merges it."
+            SUMMARY_DE="Automatischer Release-PR von staging nach main. Der Merge veröffentlicht das Produktions-Image; nur der Owner merged ihn."
+            CHECK_LINE="Do not merge until the \`staging\` head was checked on STG, which deploys from staging."
+            MERGE_LINE="Only the owner merges this PR; no AI agent merges into main."
           else
-            SUMMARY_EN="Automatic release PR from develop onto staging. Merging makes this state the release candidate for main and is a human decision."
-            SUMMARY_DE="Automatischer Release-PR von develop nach staging. Der Merge macht diesen Stand zum Release-Kandidaten für main und ist eine menschliche Entscheidung."
-            CHECK_LINE="Do not merge until the \`develop\` head was checked in the test environment, which deploys from develop."
+            SUMMARY_EN="Automatic release PR from develop onto staging. Merging deploys this state to STG as the release candidate for main."
+            SUMMARY_DE="Automatischer Release-PR von develop nach staging. Der Merge deployt diesen Stand als Release-Kandidaten für main auf STG."
+            CHECK_LINE="Do not merge until the \`develop\` head was checked on DEV, which deploys from develop."
+            MERGE_LINE="An AI agent or a person merges this PR once every merge condition of CONTRIBUTING.md (Git & PRs) is met on its head."
           fi
           printf '%s\n' \
             "EN:" \
@@ -113,7 +118,8 @@ jobs:
             "<summary>Details</summary>" \
             "" \
             "This PR was automatically created after changes were pushed to ${HEAD_BRANCH}." \
-            "The release path of this repository is develop -> staging -> main; each step is a release PR that a person merges." \
+            "The release path of this repository is develop -> staging -> main; only this workflow opens its release PRs." \
+            "${MERGE_LINE}" \
             "${CHECK_LINE}" \
             "" \
             "**Commits:** ${COMMIT_COUNT} new commit(s)" \
@@ -121,7 +127,7 @@ jobs:
             "### Checklist" \
             "- [ ] Review all changes" \
             "- [ ] Verify CI passes" \
-            "- [ ] Approve and merge when ready for ${BASE_BRANCH}" \
+            "- [ ] Merge when every merge condition for ${BASE_BRANCH} is met" \
             "" \
             "</details>" \
             > /tmp/pr-body.md

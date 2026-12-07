@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Pin test for .github/workflows/front-api-stg.yaml: the test environment
-# (stg tag) publishes from develop, and no workflow moves staging.
+# Pin test for .github/workflows/front-api-stg.yaml: STG (stg tag) publishes
+# from staging only, DEV from develop only, and no workflow moves staging.
 #
 # Arms:
 #   STG workflow name                                stg_name
-#   develop push and manual triggers                 stg_trigger
+#   staging push and manual triggers                 stg_trigger
 #   STG image and tag                                stg_tag
 #   STG concurrency lock                             stg_concurrency
 #   STG job and runner                               stg_job
-#   STG publish-branch guard on develop              stg_ref_guard
+#   STG publish-branch guard on staging              stg_ref_guard
 #   STG image tags and platform                      stg_tags
 #   STG secrets                                      stg_secrets
 #   STG infrastructure notification                  stg_notify
+#   DEV publishes from develop only, not :stg        dev_branch
 #   staging-from-main workflow is removed            no_staging_sync
 #   no workflow pushes to staging or dispatches STG  no_staging_push
 set -euo pipefail
@@ -19,6 +20,7 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 wf_dir="$repo_root/.github/workflows"
 stg_wf="$wf_dir/front-api-stg.yaml"
+dev_wf="$wf_dir/front-api-dev.yaml"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -26,11 +28,12 @@ fail() {
 }
 
 [ -f "$stg_wf" ] || fail "stg_name: missing: $stg_wf"
+[ -f "$dev_wf" ] || fail "dev_branch: missing: $dev_wf"
 
 grep -Fq 'name: front-api STG' "$stg_wf" || fail "stg_name: front-api STG missing"
-grep -Fq 'branches: [develop]' "$stg_wf" || fail "stg_trigger: develop branch missing"
-if grep -Fq 'branches: [staging]' "$stg_wf"; then
-  fail "stg_trigger: staging must not trigger the STG build"
+grep -Fq 'branches: [staging]' "$stg_wf" || fail "stg_trigger: staging branch missing"
+if grep -Fq 'branches: [develop]' "$stg_wf"; then
+  fail "stg_trigger: develop must not trigger the STG build"
 fi
 grep -Fq 'workflow_dispatch:' "$stg_wf" || fail "stg_trigger: workflow_dispatch missing"
 if grep -E '^  pull_request' "$stg_wf"; then
@@ -44,10 +47,10 @@ grep -Fq '  build-and-push:' "$stg_wf" || fail "stg_job: build-and-push job miss
 grep -Fq 'name: Build and push Docker image (STG)' "$stg_wf" || fail "stg_job: STG job name missing"
 grep -Fq 'runs-on: ubuntu-24.04-arm' "$stg_wf" || fail "stg_job: ubuntu-24.04-arm missing"
 grep -Fq 'REF: ${{ github.ref }}' "$stg_wf" || fail "stg_ref_guard: REF env missing"
-grep -Fq '"${REF}" != "refs/heads/develop"' "$stg_wf" || fail "stg_ref_guard: develop ref comparison missing"
-grep -Fq 'The stg tag publishes only from refs/heads/develop' "$stg_wf" || fail "stg_ref_guard: refusal message missing"
-if grep -Fq 'refs/heads/staging' "$stg_wf"; then
-  fail "stg_ref_guard: the STG build must not accept refs/heads/staging"
+grep -Fq '"${REF}" != "refs/heads/staging"' "$stg_wf" || fail "stg_ref_guard: staging ref comparison missing"
+grep -Fq 'The stg tag publishes only from refs/heads/staging' "$stg_wf" || fail "stg_ref_guard: refusal message missing"
+if grep -Fq 'refs/heads/develop' "$stg_wf"; then
+  fail "stg_ref_guard: the STG build must not accept refs/heads/develop"
 fi
 grep -Fq '${{ env.IMAGE }}:${{ env.TAG }}' "$stg_wf" || fail "stg_tags: channel tag missing"
 grep -Fq '${{ env.IMAGE }}:${{ github.sha }}' "$stg_wf" || fail "stg_tags: SHA tag missing"
@@ -60,6 +63,11 @@ grep -Fq 'event_type=image-published' "$stg_wf" || fail "stg_notify: image-publi
 grep -Fq 'client_payload[image]=${IMAGE}' "$stg_wf" || fail "stg_notify: image payload missing"
 grep -Fq 'client_payload[tag]=${TAG}' "$stg_wf" || fail "stg_notify: tag payload missing"
 grep -Fq 'client_payload[sha]=${GITHUB_SHA}' "$stg_wf" || fail "stg_notify: SHA payload missing"
+
+grep -Fq 'branches: [develop]' "$dev_wf" || fail "dev_branch: DEV must publish from develop"
+if grep -Fq 'TAG: stg' "$dev_wf"; then
+  fail "dev_branch: develop must not publish the stg tag"
+fi
 
 if [ -e "$wf_dir/staging-from-main.yml" ]; then
   fail "no_staging_sync: staging-from-main.yml must be removed; staging is moved by release PRs from develop"
@@ -74,4 +82,4 @@ for f in "$wf_dir"/*.yml "$wf_dir"/*.yaml; do
   fi
 done
 
-echo "ok front-api stg-from-develop"
+echo "ok front-api stg-from-staging"

@@ -8,6 +8,7 @@
 #   any other ref refuses                             other_ref
 #   tree comparison decides whether to open a PR      tree_diff
 #   EN/DE block and details form of the body          body_form
+#   who merges each release PR, no approval step      merge_rule
 #   fork PRs never count as the release PR            same_repo
 #   draft PR with the selected base and head          create
 set -euo pipefail
@@ -60,13 +61,24 @@ grep -q '<details>' "$wf" || fail "body_form: details missing"
 grep -q '<summary>Details</summary>' "$wf" || fail "body_form: summary missing"
 grep -q '</details>' "$wf" || fail "body_form: closing details missing"
 grep -A1 '<summary>Details</summary>' "$wf" | grep -q '^            "" \\$' || fail "body_form: blank line after </summary> missing"
-grep -Fq 'Automatic release PR from develop onto staging.' "$wf" || fail "body_form: develop -> staging summary missing"
-grep -Fq 'Automatic release PR from staging onto main. Merging publishes the production image tag and is a human decision.' "$wf" || fail "body_form: staging -> main summary missing"
-grep -Fq 'CHECK_LINE="Do not merge until the \`develop\` state merged into \`staging\` was checked in the test environment before it was merged."' "$wf" || fail "body_form: staging -> main check line missing"
-grep -Fq 'CHECK_LINE="Do not merge until the \`develop\` head was checked in the test environment, which deploys from develop."' "$wf" || fail "body_form: develop -> staging check line missing"
+grep -Fq 'Automatic release PR from develop onto staging. Merging deploys this state to STG as the release candidate for main.' "$wf" || fail "body_form: develop -> staging summary missing"
+grep -Fq 'Automatic release PR from staging onto main. Merging publishes the production image tag; only the owner merges it.' "$wf" || fail "body_form: staging -> main summary missing"
+grep -Fq 'CHECK_LINE="Do not merge until the \`staging\` head was checked on STG, which deploys from staging."' "$wf" || fail "body_form: staging -> main check line missing"
+grep -Fq 'CHECK_LINE="Do not merge until the \`develop\` head was checked on DEV, which deploys from develop."' "$wf" || fail "body_form: develop -> staging check line missing"
 grep -Fq '            "${CHECK_LINE}" \' "$wf" || fail "body_form: the body must use the check line of its direction"
 if grep -Fq 'Do not merge until ${HEAD_BRANCH}' "$wf"; then
-  fail "body_form: a shared check line would send staging to the test environment"
+  fail "body_form: a shared check line would name the wrong environment"
+fi
+
+# merge_rule: an AI agent or a person merges develop -> staging when every
+# merge condition is met; only the owner merges staging -> main. Nothing in
+# the body leaves the staging step to a person alone or asks for an approval.
+grep -Fq 'MERGE_LINE="Only the owner merges this PR; no AI agent merges into main."' "$wf" || fail "merge_rule: staging -> main merge line missing"
+grep -Fq 'MERGE_LINE="An AI agent or a person merges this PR once every merge condition of CONTRIBUTING.md (Git & PRs) is met on its head."' "$wf" || fail "merge_rule: develop -> staging merge line missing"
+grep -Fq '            "${MERGE_LINE}" \' "$wf" || fail "merge_rule: the body must use the merge line of its direction"
+grep -Fq 'only this workflow opens its release PRs.' "$wf" || fail "merge_rule: release PRs come only from this workflow"
+if grep -Eq 'human decision|a person merges\.|Approve and merge' "$wf"; then
+  fail "merge_rule: the body must not reserve the staging merge for a person or ask for an approval"
 fi
 
 grep -q 'isCrossRepository' "$wf" || fail "same_repo: same-repo filter missing on existing-PR search"
