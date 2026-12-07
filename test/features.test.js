@@ -60,8 +60,15 @@ for (const env of FEATURE_ENVIRONMENTS) {
 if (!Array.isArray(FEATURES)) fail('FEATURES must be a list');
 if (new Set(FEATURES).size !== FEATURES.length) fail('FEATURES must not repeat a name');
 
-// stg equals prd in the feature configuration (loc is excluded).
-if (!sameJson(real.stg, real.prd)) fail('stg.json must equal prd.json');
+// stg equals prd in the feature configuration (loc is excluded). The key
+// sets already match FEATURES, so the values are compared one by one and the
+// order of the keys in a file does not matter.
+function sameValues(a, b, names) {
+  return names.every((name) => a[name] === b[name]);
+}
+if (!sameValues(real.stg, real.prd, FEATURES)) fail('stg.json must equal prd.json');
+if (!sameValues({ alpha: false, beta: true }, { beta: true, alpha: false }, ['alpha', 'beta'])) fail('key order must not matter');
+if (sameValues({ alpha: false, beta: true }, { alpha: false, beta: false }, ['alpha', 'beta'])) fail('a different value must count');
 
 // The file check: missing key, extra key, non-boolean, not an object.
 const list = ['alpha', 'beta'];
