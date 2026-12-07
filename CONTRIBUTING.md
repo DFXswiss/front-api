@@ -298,8 +298,8 @@ the named public repo).
 This repository applies the rule "DFX – Verbindlicher Entwicklungs- und
 Freigabeworkflow" (DFX binding development and release workflow) of the DFX
 team rule set. Its binding core, which applies
-here as written below except where the last paragraph of this section keeps
-an older rule in force until the owner decides:
+here as written below except where the paragraphs after this list keep an
+older rule in force or stop the AI agent until the owner decides:
 
 - Development, deployment and feature activation are separate steps.
 - Every new feature is defined explicitly in the versioned feature
@@ -330,7 +330,8 @@ an older rule in force until the owner decides:
   tests the activated function and runs regression tests on Staging, and
   reports that the activation is ready for Production.
 - After a failed test an AI agent neither moves on to the next release stage
-  nor reports a release as successful; on errors it recommends no release.
+  nor reports the change or the activation as ready for Production; on errors
+  it gives no release recommendation.
 - Only a person merges into production.
 - Technical enforcement of this rule through GitHub permissions and CI checks,
   and the test procedure for a deactivation, are still open.
@@ -340,8 +341,8 @@ versioned feature configuration. Its settings are environment variables of the
 deployment environment (README.md), and their values per environment are not
 in this repository. Most are connection and runtime settings, and
 `FRONT_API_EXIT_AFTER_BOOT` is for the coverage run only (README.md), but two
-of them switch a function in effect: while `WALLET_API_URL` is unset, the
-wallet paths that README.md describes answer `503`; while `SQL_HOST` is set, a
+of them switch a function in effect: while `WALLET_API_URL` is unset or not a
+valid URL, the wallet paths that README.md describes answer `503`; while `SQL_HOST` is set, a
 cache miss on `/v1/country` and `/v1/language` is read from Postgres (`503`
 when that read fails), while it is unset such a miss answers `503`. These
 switches are not versioned, so this differs from the rule; whether Staging and
@@ -370,27 +371,27 @@ on to no further stage. Each image workflow notifies the deployment
 environment only while `DISPATCH_TOKEN` and `DISPATCH_REPO` are set; otherwise
 it ends green with a warning, so a published tag does not show that an
 environment runs it. Each of the three image workflows can also be started by
-hand (`workflow_dispatch`); only `front-api STG` checks its branch. CI accepts
-a pull request into `main` only from this repository's `develop` (check
-`Main only from develop`); Git & PRs allows only the automatic release pull
-request there.
+hand (`workflow_dispatch`); only `front-api STG` checks its branch. The check
+`Main only from develop` fails a pull request into `main` whose head is not
+this repository's `develop`; it blocks a merge only where GitHub settings
+require it, which are not in the repository's files. Git & PRs allows only
+the automatic release pull request into `main`.
 
 This flow differs from the rule. The rule merges `develop` into `staging` and
 tests a change on Staging before a person merges it into production. Here
-Git & PRs lets
-only `staging-from-main.yml` move `staging`, so `staging` takes a commit only
-after it is on `main` and the `:stg` image holds what `main` holds (or an
-older head). Only the written rules (Git & PRs, README.md "Images", REVIEW.md
-item 8) state that older rule; no workflow enforces it: no workflow prevents a
-direct push to `staging` or a pull request into it, `front-api STG` publishes
-such a push or merge as `:stg`, and `staging-from-main.yml` fails on the next
-push to `main` only when `staging` has diverged from or moved past that `main`
-head; a pushed commit that later becomes part of `main` is fast-forwarded
-without an error. Git & PRs lets no pull request target `staging`, and no
-stage between Develop and Production runs an unreleased change with its
-feature off. The AI agent therefore cannot run the
-Staging step of the rule here: it reports that and does not report a change
-as ready for Production on the rule's terms. A manual run of `front-api PRD`
+Git & PRs lets only `staging-from-main.yml` move `staging`, so `staging` takes
+a commit only after it is on `main` and the `:stg` image holds what `main`
+holds (or an older head). Only the written rules (Git & PRs, README.md
+"Images", REVIEW.md item 8) state that older rule; no workflow enforces it: no
+workflow prevents a direct push to `staging` or a pull request into it,
+`front-api STG` publishes such a push or merge as `:stg`, and
+`staging-from-main.yml` fails on the next push to `main` only when `staging`
+has diverged from that `main` head or holds commits that are not on `main`; a
+pushed commit that later becomes part of `main` is fast-forwarded without an
+error. Git & PRs lets no pull request target `staging`, and no stage between
+Develop and Production runs an unreleased change with its feature off. The AI
+agent therefore cannot run the Staging step of the rule here: it reports that
+and does not report a change as ready for Production on the rule's terms. A manual run of `front-api PRD`
 or `front-api DEV` publishes its tag from any branch without a merge, so the
 production tag is not tied to a merge into `main` by a person. No workflow
 prevents a direct push to `main`, which publishes `:latest` too, and
