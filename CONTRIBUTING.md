@@ -313,9 +313,9 @@ AI agent until the owner decides:
   unintentionally.
 - Activating or deactivating an existing feature is a pull request of its own
   that changes only the feature configuration it needs: no code, bug fixes,
-  refactorings or unrelated configuration. An AI agent prepares such a pull
-  request only after an explicit order of a person; it never decides on an
-  activation itself.
+  refactorings or unrelated configuration. Configuration changes go through
+  GitHub and need a merge. An AI agent prepares such a pull request only after
+  an explicit order of a person; it never decides on an activation itself.
 - The AI agent develops and tests a feature locally, merges its pull request
   into `develop` (feature on) and tests it on Develop. After passing tests it
   merges `develop` into `staging` (feature off), tests on Staging that the
@@ -332,7 +332,8 @@ AI agent until the owner decides:
 - After a failed test an AI agent neither moves on to the next release stage
   nor reports the change or the activation as ready for Production; on errors
   it gives no release recommendation.
-- Only a person merges into production.
+- Only a person merges into production; only that merge activates a feature in
+  Production.
 - Technical enforcement of this rule through GitHub permissions and CI checks,
   and the test procedure for a deactivation, are still open.
 
@@ -349,9 +350,10 @@ valid URL, the wallet paths that README.md describes answer `503`; while
 fails), while it is unset such a miss answers `503`. A third switch lies
 outside this repository: which nested GET paths under a listed prefix this
 process answers itself follows the upstream's swagger snapshot. These switches
-are not versioned, so this differs from the rule; whether Staging and
-Production have the same values for them cannot be checked from this
-repository. Naming & code style asks for configuration through environment
+are not versioned and can change in any environment, Production included,
+without a pull request or a merge, so this differs from the rule; whether
+Staging and Production have the same values for them cannot be checked from
+this repository. Naming & code style asks for configuration through environment
 variables, not hardcoded values. Whether a versioned feature configuration
 file fits that rule is for the owner to decide; that open question does not
 lift the rule's requirement for an entry. Until the owner decides, a change
