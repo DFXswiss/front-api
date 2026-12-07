@@ -400,10 +400,9 @@ without an error. Git & PRs lets no pull request target `staging`, and no
 stage between Develop and Production runs an unreleased change with its
 feature off. The AI agent therefore cannot run the Staging step of the rule
 here: it reports that and does not report a change as ready for Production
-on the rule's terms. A
-manual run of `front-api PRD` or `front-api DEV` publishes its tag from any
-branch without a merge, so the production tag is not tied to a merge into
-`main` by a person. No workflow prevents a direct push to `main`, which
+on the rule's terms. A manual run of `front-api PRD` or `front-api DEV`
+publishes its tag from any branch without a merge, so the production tag is
+not tied to a merge into `main` by a person. No workflow prevents a direct push to `main`, which
 publishes `:latest` too, and `Main only from develop` checks only the head
 branch, not who merges; whether only a person can merge into `main` depends on
 GitHub settings of the repository, which are not in its files.
