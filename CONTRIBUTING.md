@@ -339,7 +339,7 @@ deployment environment (README.md), and their values per environment are not
 in this repository. Most are connection and runtime settings: without
 `SQL_HOST`, for example, `/v1/country` and `/v1/language` still answer from
 the cache. One of them switches a function in effect: while `WALLET_API_URL`
-is unset, `/v1/wallet` and the paths under it answer `503`. That switch is
+is unset, the wallet paths that README.md describes answer `503`. That switch is
 not versioned, so this differs from the rule. Naming & code style requires
 configuration through environment variables, so a versioned feature
 configuration file needs a decision of the owner first. Until then a change
