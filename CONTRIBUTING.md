@@ -334,10 +334,13 @@ plugin `dfx` in the DFX team rule set). Its binding core:
   and the test procedure for a deactivation, are still open.
 
 **Feature configuration files of this repository:** none. This process has no
-feature switches today. Its environment variables (README.md) are connection
-and runtime settings of the deployment environment, not switches per feature:
-for example `/v1/wallet` answers `503` while `WALLET_API_URL` is unset, and the
-Postgres reads run only when `SQL_HOST` is set. Naming & code style requires
+versioned feature configuration. Its settings are environment variables of the
+deployment environment (README.md), and their values per environment are not
+in this repository. Most are connection and runtime settings: without
+`SQL_HOST`, for example, `/v1/country` and `/v1/language` still answer from
+the cache. One of them switches a function in effect: while `WALLET_API_URL`
+is unset, `/v1/wallet` and the paths under it answer `503`. That switch is
+not versioned, so this differs from the rule. Naming & code style requires
 configuration through environment variables, so a versioned feature
 configuration file needs a decision of the owner first. Until then a change
 that adds a new feature cannot meet the rule here, because it needs an entry
@@ -360,9 +363,12 @@ request there.
 
 This flow differs from the rule. The rule releases `develop` → `staging` →
 `main` and tests a change on Staging before Production. Here `staging` takes a
-commit only after it is on `main`, so on push Staging runs what `main` holds
-(or an older head), no pull request targets `staging`, and no stage between Develop
-and Production runs an unreleased change with its feature off.
+commit only after it is on `main`, so on push the `:stg` image holds what
+`main` holds (or an older head), no pull request targets `staging`, and no
+stage between Develop and Production runs an unreleased change with its
+feature off. A manual run of `front-api PRD` or `front-api DEV` publishes its
+tag from any branch without a merge, so the production tag is not tied to a
+merge into `main` by a person.
 
 Where this section and an older rule of this file, [REVIEW.md](REVIEW.md) or
 [README.md](README.md) differ (what moves `staging` and from which branch, the
