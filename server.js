@@ -3,6 +3,7 @@
 const http = require('http');
 const net = require('net');
 const { URL } = require('url');
+const { selectFeatureConfig, createFeatureAccessor } = require('./features');
 
 function orFallback(value, fallback) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -17,6 +18,19 @@ if (!process.env.BACKEND_URL) {
   console.error('BACKEND_URL required');
   process.exit(1);
 }
+// Feature switches are selected once here, at boot. FEATURE_ENV unset keeps
+// every feature off; an unknown value stops the boot.
+let featureSelection;
+try {
+  featureSelection = selectFeatureConfig(process.env.FEATURE_ENV);
+} catch (err) {
+  console.error('feature config:', err.message);
+  process.exit(1);
+}
+const FEATURE_ENV = featureSelection.env;
+console.log(FEATURE_ENV === null ? 'feature config: FEATURE_ENV unset, every feature off' : 'feature config: ' + FEATURE_ENV);
+const isFeatureEnabled = createFeatureAccessor(featureSelection.config);
+
 const PORT = +(orFallback(process.env.PORT, 3000));
 const BIND = orFallback(process.env.BIND, '0.0.0.0');
 const BACKEND = process.env.BACKEND_URL;
@@ -763,5 +777,7 @@ module.exports = {
   boot,
   maybeExitAfterBoot,
   REQUEST_TIMEOUT_MS,
+  FEATURE_ENV,
+  isFeatureEnabled,
   server,
 };

@@ -18,6 +18,7 @@
 #   method x Authorization x query x path x swagger table  routing_matrix
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production .js file  coverage_all
+#   versioned feature configuration selected at boot  feature_config
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -196,6 +197,28 @@ if grep -Eq 'createLocalBackend|shouldStartLocalBackend|applyLocalDefaults' "$re
 fi
 test -f "$repo_root/test/local-start.test.js" || fail "local_start: test/local-start.test.js missing"
 
+features_js="$repo_root/features.js"
+features_test="$repo_root/test/features.test.js"
+test -f "$features_js" || fail "feature_config: features.js missing"
+test -f "$features_test" || fail "feature_config: test/features.test.js missing"
+for env in loc dev stg prd; do
+  test -f "$repo_root/config/features/${env}.json" || fail "feature_config: config/features/${env}.json missing"
+done
+grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];" "$features_js" || fail "feature_config: environment list changed"
+grep -Fq 'selectFeatureConfig(process.env.FEATURE_ENV)' "$server_js" || fail "feature_config: server.js must select the configuration once from FEATURE_ENV"
+[ "$(grep -c 'selectFeatureConfig(' "$server_js")" -eq 1 ] || fail "feature_config: server.js must select the configuration exactly once"
+[ "$(grep -c 'createFeatureAccessor(' "$server_js")" -eq 1 ] || fail "feature_config: server.js must create exactly one accessor"
+if grep -Eq 'config/features|readFeatureConfig|readFileSync' "$server_js"; then
+  fail "feature_config: server.js must read switches only through the accessor, never the files"
+fi
+grep -Fq 'COPY package.json package-lock.json server.js features.js ./' "$repo_root/Dockerfile" || fail "feature_config: image must contain features.js"
+grep -Fxq 'COPY config/features ./config/features' "$repo_root/Dockerfile" || fail "feature_config: image must contain config/features"
+if grep -Eq '^config|^features' "$repo_root/.dockerignore"; then
+  fail "feature_config: .dockerignore must not drop the feature configuration"
+fi
+grep -Fq '`FEATURE_ENV`' "$repo_root/README.md" || fail "feature_config: README must name FEATURE_ENV"
+grep -Fq 'the DFX feature configuration model' "$repo_root/CONTRIBUTING.md" || fail "feature_config: CONTRIBUTING must describe the feature configuration"
+
 cd "$repo_root"
 if [ ! -d node_modules/c8 ]; then
   npm ci
@@ -204,6 +227,8 @@ fi
 npx c8 --reporter=text --reporter=text-summary node test/server.test.js || fail "server tests failed"
 
 bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run failed"
+
+npx c8 --clean=false --reporter=none node test/features.test.js || fail "feature_config: node test/features.test.js failed"
 
 npm run coverage:report || fail "coverage 100% gate failed"
 
