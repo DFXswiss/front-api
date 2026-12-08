@@ -1,5 +1,9 @@
 name: front-api DEV
 
+# DEV follows develop. Every push to develop builds the image from the pushed
+# commit and pushes it as :beta (and its SHA); nothing deploys from here. The
+# DEV hosts fetch :beta themselves. STG builds its own image from staging.
+
 on:
   push:
     branches: [develop]
@@ -38,19 +42,3 @@ jobs:
             ${{ env.IMAGE }}:${{ env.TAG }}
             ${{ env.IMAGE }}:${{ github.sha }}
           platforms: linux/arm64
-
-      - name: Notify infrastructure to pull :beta
-        env:
-          GH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
-        run: |
-          set -euo pipefail
-          repo="${{ secrets.DISPATCH_REPO }}"
-          if [ -z "${GH_TOKEN}" ] || [ -z "${repo}" ]; then
-            echo "::warning::DISPATCH_TOKEN or DISPATCH_REPO unset — set them like the other product image repos"
-            exit 0
-          fi
-          gh api "repos/${repo}/dispatches" \
-            -f event_type=image-published \
-            -f "client_payload[image]=${IMAGE}" \
-            -f "client_payload[tag]=${TAG}" \
-            -f "client_payload[sha]=${GITHUB_SHA}"

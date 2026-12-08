@@ -9,6 +9,8 @@
 #   tree comparison decides whether to open a PR      tree_diff
 #   EN/DE block and details form of the body          body_form
 #   who merges each release PR, no approval step      merge_rule
+#   whoever merges marks staging release PR ready     ready_rule
+#   agent merges only the bot's PR from develop       release_author
 #   fork PRs never count as the release PR            same_repo
 #   draft PR with the selected base and head          create
 set -euo pipefail
@@ -74,12 +76,28 @@ fi
 # merge condition is met; only the owner merges staging -> main. Nothing in
 # the body leaves the staging step to a person alone or asks for an approval.
 grep -Fq 'MERGE_LINE="Only the owner merges this PR; no AI agent merges into main."' "$wf" || fail "merge_rule: staging -> main merge line missing"
-grep -Fq 'MERGE_LINE="An AI agent or a person merges this PR once every merge condition of CONTRIBUTING.md (Git & PRs) is met on its head."' "$wf" || fail "merge_rule: develop -> staging merge line missing"
+grep -Fq 'MERGE_LINE="An AI agent or a person merges this PR once every merge condition of CONTRIBUTING.md (Git & PRs) is met on its head; whoever merges it marks it ready once every other condition is met, which runs the check Release source branch."' "$wf" || fail "merge_rule: develop -> staging merge line missing"
 grep -Fq '            "${MERGE_LINE}" \' "$wf" || fail "merge_rule: the body must use the merge line of its direction"
 grep -Fq 'only this workflow opens its release PRs.' "$wf" || fail "merge_rule: release PRs come only from this workflow"
 if grep -Eq 'human decision|a person merges\.|Approve and merge' "$wf"; then
   fail "merge_rule: the body must not reserve the staging merge for a person or ask for an approval"
 fi
+
+# ready_rule: the release PR into staging opens as a draft and nothing leaves
+# draft by itself; whoever merges it marks it ready (CONTRIBUTING, README,
+# body), which runs Release source branch.
+contrib="$repo_root/CONTRIBUTING.md"
+readme="$repo_root/README.md"
+contrib_flat=$(tr -s ' \n' ' ' < "$contrib")
+readme_flat=$(tr -s ' \n' ' ' < "$readme")
+echo "$contrib_flat" | grep -Fq 'Whoever merges it, AI agent or person, marks it ready once every other condition is met; that runs the check `Release source branch`' || fail "ready_rule: CONTRIBUTING must say whoever merges marks the staging release PR ready"
+echo "$readme_flat" | grep -Fq 'whoever merges it marks it ready once every other condition is met, which runs the check `Release source branch`' || fail "ready_rule: README must say whoever merges marks the staging release PR ready"
+grep -Fq 'whoever merges it marks it ready once every other condition is met' "$wf" || fail "ready_rule: the develop -> staging body must say whoever merges marks it ready"
+
+# release_author: the agent merges into staging only the bot's release PR
+# whose head is this repository's develop.
+echo "$contrib_flat" | grep -Fq 'its author is `github-actions[bot]` (the `Auto Release PR` workflow) and its head is this repository'"'"'s `develop`; otherwise the agent does not merge it.' || fail "release_author: CONTRIBUTING merge condition on author and head missing"
+echo "$readme_flat" | grep -Fq 'its author is `github-actions[bot]` (the `Auto Release PR` workflow) and its head is this repository'"'"'s `develop`, otherwise the agent does not merge it.' || fail "release_author: README merge condition on author and head missing"
 
 grep -q 'isCrossRepository' "$wf" || fail "same_repo: same-repo filter missing on existing-PR search"
 grep -Fq 'select(.isCrossRepository == false)' "$wf" || fail "same_repo: fork PRs must not count as the release PR"

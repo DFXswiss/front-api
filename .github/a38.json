@@ -27,7 +27,7 @@
     {
       "workflow": ".github/workflows/front-api-dev.yaml",
       "job": "build-and-push",
-      "reason": "Publishes the development image after a push to develop. It is not an author test."
+      "reason": "Builds and pushes the beta image after a push to develop; it deploys nothing, the DEV hosts fetch the tag themselves. It is not an author test."
     },
     {
       "workflow": ".github/workflows/front-api-prd.yaml",
@@ -42,7 +42,7 @@
     {
       "workflow": ".github/workflows/front-api-stg.yaml",
       "job": "build-and-push",
-      "reason": "Publishes the stg image of STG after a push to staging. It is not an author test."
+      "reason": "Builds and pushes the stg image after a push to staging; it deploys nothing, the STG hosts fetch the tag themselves. It is not an author test."
     }
   ]
 }

@@ -1,8 +1,10 @@
 name: front-api STG
 
-# STG deploys the branch staging, the release candidate for main; DEV deploys
-# develop (front-api DEV). Every merge of the release PR develop -> staging
-# publishes :stg and notifies the infrastructure, with no manual step.
+# STG follows staging, the release candidate for main; DEV follows develop
+# (front-api DEV). Every push to staging (the merge of the release PR
+# develop -> staging) builds the image from the pushed commit and pushes it as
+# :stg (and its SHA); nothing deploys from here. The STG hosts fetch :stg
+# themselves.
 
 on:
   push:
@@ -56,19 +58,3 @@ jobs:
             ${{ env.IMAGE }}:${{ env.TAG }}
             ${{ env.IMAGE }}:${{ github.sha }}
           platforms: linux/arm64
-
-      - name: Notify infrastructure to pull :stg
-        env:
-          GH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
-        run: |
-          set -euo pipefail
-          repo="${{ secrets.DISPATCH_REPO }}"
-          if [ -z "${GH_TOKEN}" ] || [ -z "${repo}" ]; then
-            echo "::warning::DISPATCH_TOKEN or DISPATCH_REPO unset — set them like the other product image repos"
-            exit 0
-          fi
-          gh api "repos/${repo}/dispatches" \
-            -f event_type=image-published \
-            -f "client_payload[image]=${IMAGE}" \
-            -f "client_payload[tag]=${TAG}" \
-            -f "client_payload[sha]=${GITHUB_SHA}"

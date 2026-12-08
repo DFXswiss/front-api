@@ -5,6 +5,8 @@ name: Auto Release PR
 # Only this workflow opens release PRs; no person and no AI agent opens one.
 # It never merges: an AI agent or a person merges develop -> staging when
 # every merge condition is met, only the owner merges staging -> main.
+# Release PRs open as drafts; nothing takes develop -> staging out of draft by
+# itself: whoever merges it marks it ready once every other condition is met.
 
 on:
   push:
@@ -105,7 +107,7 @@ jobs:
             SUMMARY_EN="Automatic release PR from develop onto staging. Merging deploys this state to STG as the release candidate for main."
             SUMMARY_DE="Automatischer Release-PR von develop nach staging. Der Merge deployt diesen Stand als Release-Kandidaten für main auf STG."
             CHECK_LINE="Do not merge until the \`develop\` head was checked on DEV, which deploys from develop."
-            MERGE_LINE="An AI agent or a person merges this PR once every merge condition of CONTRIBUTING.md (Git & PRs) is met on its head."
+            MERGE_LINE="An AI agent or a person merges this PR once every merge condition of CONTRIBUTING.md (Git & PRs) is met on its head; whoever merges it marks it ready once every other condition is met, which runs the check Release source branch."
           fi
           printf '%s\n' \
             "EN:" \

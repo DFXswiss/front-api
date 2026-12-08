@@ -62,7 +62,7 @@ timeout, 100ms deadline on known routes, unknown forwarding, poller gate) have a
 gate changes have a pin in `test/test-release-source.sh`. Automatic release-PR
 direction and body-form changes have a pin in `test/test-auto-release-pr.sh`.
 A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.
-STG image workflow changes have a pin in `test/test-stg-from-staging.sh`.
+DEV and STG image workflow changes have a pin in `test/test-stg-from-staging.sh`.
 A change to which requests are answered here versus forwarded updates the
 expected rule in `test/routing-matrix.test.js`.
 Green CI without a pin for a behaviour change is fail. Every production `*.js` file
@@ -78,10 +78,12 @@ is a blocker — name no environment.
 ## 8. Image and workflow changes
 
 Dockerfile, workflows, and tags `:beta` / `:stg` / `:latest` / SHA stay on the
-existing pattern (`develop` → `:beta`, `staging` → `:stg`,
-`main` → `:latest`, notify via
-`DISPATCH_TOKEN` / `DISPATCH_REPO` when set). No silent change of `runs-on`,
-secret names, or dispatch payload.
+existing pattern: one image build per branch (`develop` → `:beta`,
+`staging` → `:stg`, `main` → `:latest`). The DEV and STG workflows only build
+and push their tag; a deploy, host connection or notification step in them is
+fail, because the DEV and STG hosts fetch their tag themselves. Only the PRD
+workflow notifies via `DISPATCH_TOKEN` / `DISPATCH_REPO` when set. No silent
+change of `runs-on`, secret names, or dispatch payload.
 
 ## 9. Scope
 

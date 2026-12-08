@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Pin test for .github/workflows/front-api-stg.yaml: STG (stg tag) publishes
-# from staging only, DEV from develop only, and no workflow moves staging.
+# Pin test for .github/workflows/front-api-stg.yaml and front-api-dev.yaml:
+# STG (stg tag) publishes from staging only, DEV (beta tag) from develop only,
+# both only build and push (the hosts fetch their tag), and no workflow moves
+# staging.
 #
 # Arms:
 #   STG workflow name                                stg_name
@@ -11,8 +13,9 @@
 #   STG publish-branch guard on staging              stg_ref_guard
 #   STG image tags and platform                      stg_tags
 #   STG secrets                                      stg_secrets
-#   STG infrastructure notification                  stg_notify
+#   STG only builds and pushes, no deploy or notify  stg_build_only
 #   DEV publishes from develop only, not :stg        dev_branch
+#   DEV only builds and pushes, no deploy or notify  dev_build_only
 #   staging-from-main workflow is removed            no_staging_sync
 #   no workflow pushes to staging or dispatches STG  no_staging_push
 set -euo pipefail
@@ -57,17 +60,36 @@ grep -Fq '${{ env.IMAGE }}:${{ github.sha }}' "$stg_wf" || fail "stg_tags: SHA t
 grep -Fq 'platforms: linux/arm64' "$stg_wf" || fail "stg_tags: linux/arm64 missing"
 grep -Fq 'secrets.DOCKER_USERNAME' "$stg_wf" || fail "stg_secrets: Docker username secret missing"
 grep -Fq 'secrets.DOCKER_PASSWORD' "$stg_wf" || fail "stg_secrets: Docker password secret missing"
-grep -Fq 'secrets.DISPATCH_TOKEN' "$stg_wf" || fail "stg_secrets: dispatch token secret missing"
-grep -Fq 'secrets.DISPATCH_REPO' "$stg_wf" || fail "stg_secrets: dispatch repo secret missing"
-grep -Fq 'event_type=image-published' "$stg_wf" || fail "stg_notify: image-published event missing"
-grep -Fq 'client_payload[image]=${IMAGE}' "$stg_wf" || fail "stg_notify: image payload missing"
-grep -Fq 'client_payload[tag]=${TAG}' "$stg_wf" || fail "stg_notify: tag payload missing"
-grep -Fq 'client_payload[sha]=${GITHUB_SHA}' "$stg_wf" || fail "stg_notify: SHA payload missing"
+# build_only: one image build per branch; the DEV and STG workflows only build
+# and push their tag. The DEV and STG hosts fetch it themselves, so neither
+# workflow deploys, connects to a host or notifies anything.
+build_only() {
+  local wf="$1" arm="$2"
+  local pattern
+  for pattern in 'DISPATCH_TOKEN' 'DISPATCH_REPO' '/dispatches' 'image-published' 'gh workflow run' 'ssh ' 'scp ' 'cloudflared' 'DEPLOY_' 'deploy hook' 'curl '; do
+    if grep -Fq -- "$pattern" "$wf"; then
+      fail "$arm: $(basename "$wf") must only build and push its tag; found '$pattern'"
+    fi
+  done
+  if grep -E '^\s*environment:' "$wf" >/dev/null; then
+    fail "$arm: $(basename "$wf") must not deploy to an environment"
+  fi
+  local last_step
+  last_step=$(grep -E '^      - name: ' "$wf" | tail -n 1 || true)
+  if [ "$last_step" != '      - name: Build and push Docker image' ]; then
+    fail "$arm: build and push must be the last step of $(basename "$wf") (got '${last_step# *}')"
+  fi
+}
+build_only "$stg_wf" stg_build_only
+grep -Fq 'The STG hosts fetch :stg' "$stg_wf" || fail "stg_build_only: comment that the STG hosts fetch :stg missing"
 
 grep -Fq 'branches: [develop]' "$dev_wf" || fail "dev_branch: DEV must publish from develop"
 if grep -Fq 'TAG: stg' "$dev_wf"; then
   fail "dev_branch: develop must not publish the stg tag"
 fi
+grep -Fq 'TAG: beta' "$dev_wf" || fail "dev_branch: DEV must publish the beta tag"
+build_only "$dev_wf" dev_build_only
+grep -Fq 'DEV hosts fetch :beta' "$dev_wf" || fail "dev_build_only: comment that the DEV hosts fetch :beta missing"
 
 if [ -e "$wf_dir/staging-from-main.yml" ]; then
   fail "no_staging_sync: staging-from-main.yml must be removed; staging is moved by release PRs from develop"

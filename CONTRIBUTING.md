@@ -69,6 +69,9 @@ Branches (README.md, Branches and releases):
 - `main` is production: every push publishes the `latest` image tag.
 - Every deployment runs by itself after the merge: no manual step and no
   approval between the merge and the rollout.
+- One image build per branch. The DEV and STG workflows only build and push
+  their tag; they deploy nothing and notify nothing. The DEV and STG hosts
+  fetch their tag themselves.
 
 Rules:
 
@@ -91,11 +94,18 @@ Rules:
   excluded from A38), every required check is green (red, error, cancelled,
   skipped or absent is not green), the pull request is out of draft and
   GitHub reports it mergeable without a conflict, every commit is signed and
-  GitHub-verified, and no review comment is left unanswered. It merges with
+  GitHub-verified, and no review comment is left unanswered. For the release
+  PR into `staging` also: its author is `github-actions[bot]` (the `Auto
+  Release PR` workflow) and its head is this repository's `develop`;
+  otherwise the agent does not merge it. It merges with
   one explicit merge at exactly that head, never through auto-merge, and
   never approves its own pull request. If a condition cannot be met, it does
   not merge and reports what is missing. A person may merge into `develop`
   and `staging` under the same conditions.
+- The release PR into `staging` opens as a draft, and nothing takes it out
+  of draft by itself (A38 and its guard exclude it). Whoever merges it, AI
+  agent or person, marks it ready once every other condition is met; that
+  runs the check `Release source branch`, which must then be green.
 - Releases go `develop` → `staging` → `main`. Only the `Auto Release PR`
   workflow opens the release PRs, as drafts: a push to `develop` opens
   `develop` → `staging`, a push to `staging` opens `staging` → `main`. No
@@ -118,6 +128,7 @@ The guard guide is [docs/a38-guard.md](https://github.com/DFXswiss/agent/blob/35
 The configuration is `.github/a38.json` and `.github/pr-guard.json`.
 This page is a pointer to that process, not a copy of it.
 The guard workflow leaves draft after the review record is valid and the required checks are green.
+It does not do that for the release PRs into `staging` and `main`: A38 excludes them, and whoever merges the release PR into `staging` marks it ready (Git & PRs).
 A draft that a person sets stays draft until a person marks the pull request Ready or a first-run review comment posted after that draft names the current head.
 
 - A pull request lands complete or it does not land. Findings raised in review
@@ -164,7 +175,7 @@ When applicable, every pull request must include:
    `test/test-release-source.sh` (the release-source gate for `staging` and
    `main`), `test/test-auto-release-pr.sh` (the automatic release PRs, their
    directions and body), `test/test-stg-from-staging.sh` (the STG image
-   workflow on `develop`), and/or `test/test-a38-guard.sh` (the A38 guard
+   workflow on `staging` and the build-only DEV and STG workflows), and/or `test/test-a38-guard.sh` (the A38 guard
    workflow and its manifest) for every behaviour the pull request changes.
 3. **Swagger allowlist** update when the set of paths this process answers
    itself changes (`isServedPath`, `isLocallyFilledPath`, `CACHE_PREFIXES`).
