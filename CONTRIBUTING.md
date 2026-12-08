@@ -69,9 +69,6 @@ documented exception exclude.
 - Open feature pull requests as drafts against `develop`.
 - Squash-and-merge when merging to `develop` — the squash keeps only the PR
   title.
-- A person or an AI agent may merge a pull request into `develop`. An AI agent
-  merges only when every condition of Development and release workflow is met
-  on the final head, and never into `main`.
 - Release PRs (`develop` → `main`) are created automatically — never open them
   manually.
 - `staging` is moved only by the `staging-from-main.yml` workflow: it creates `staging` when absent, fast-forwards it to every new `main` head, and then starts the `front-api STG` build, which publishes the `stg` image tag. Pull requests never target `staging`.
@@ -131,9 +128,8 @@ When applicable, every pull request must include:
 1. **Environment / image / workflow updates** when boot or the image is
    affected (`BACKEND_URL`, `SQL_*`, `CACHE_*`, `UPSTREAM_*`,
    `REQUEST_TIMEOUT_MS`, `FRONT_API_EXIT_AFTER_BOOT`, `PORT`, `BIND`,
-   `FEATURE_ENV`, `config/features/`, Dockerfile, `.github/workflows`).
-2. **A pin** in `test/test-server.sh` (`server.js` behaviour, and through
-   `test/features.test.js` the feature configuration),
+   Dockerfile, `.github/workflows`).
+2. **A pin** in `test/test-server.sh` (`server.js` behaviour),
    `test/test-main-from-develop.sh` (the main-source gate),
    `test/test-auto-release-pr.sh` (the automatic release-PR body),
    `test/test-staging-from-main.sh` (the staging line and the STG image
@@ -154,6 +150,10 @@ When applicable, every pull request must include:
    (cache, 503 bodies, `x-front-api`, which paths are answered here versus
    forwarded). Do not name private repositories. Do not name unknown routes.
    Public consumer paths belong in `offered-routes.json`.
+6. **Feature configuration** updates when a feature switch or its selection
+   changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
+   lines that copy them), with a pin in `test/features.test.js` (arm
+   `feature_config` of `test/test-server.sh`).
 
 Missing any applicable item = changes requested.
 
@@ -311,10 +311,17 @@ state that value in the same pull request.
 This repository applies the rule "DFX – Verbindlicher Entwicklungs- und
 Freigabeworkflow" (DFX binding development and release workflow) of the DFX
 team rule set. Its binding core applies here as written below; where this
-repository cannot meet a point today, the paragraphs after the list name that
-deviation.
+repository cannot meet a point today, the deviations after the list name it.
 
 - Development, deployment and feature activation are separate steps.
+- Branch flow: feature branch → `develop` → `staging` → `main`. `develop`
+  deploys Develop (DEV) only, `staging` deploys Staging (STG) only, and `main`
+  is Production.
+- Deployments are fully automatic: no manual step and no approval between a
+  merge and the rollout to the environment of that branch.
+- The release pull requests `develop` → `staging` and `staging` → `main` are
+  opened only by the repository's release automation, never by hand and never
+  by an AI agent, also not through the API.
 - Every new feature is defined explicitly in the versioned feature
   configuration of the repository (Feature configuration, below), for every
   environment: on in Develop, off in Staging and Production. A missing entry is
@@ -334,8 +341,9 @@ deviation.
   need a merge. An AI agent prepares such a pull request only after an
   explicit order of a person; it never decides on an activation or a
   deactivation itself.
-- An AI agent may merge a pull request into `develop`, and from `develop` into
-  `staging`, once every condition of this repository is met on the final head
+- A person or an AI agent may merge a pull request into `develop`, and the
+  release pull request from `develop` into `staging`. An AI agent merges once
+  every condition of this repository is met on the final head
   of that pull request: every required check is green (red, error, cancelled,
   skipped or absent is not green), the Review 1 and Review 2 comments of the
   A38 process name exactly that head and report no finding, the local CI
@@ -345,10 +353,12 @@ deviation.
   never through auto-merge. If a condition cannot be met, it does not merge
   and reports what is missing.
 - An AI agent never merges into `main`, the production branch of this
-  repository. Merging into `main` stays a decision of a person.
+  repository. Merging into `main` publishes the production image tag; that
+  merge is a human decision.
 - The AI agent develops and tests a feature locally, merges its pull request
   into `develop` (feature on) and tests it on Develop. After passing tests it
-  merges `develop` into `staging` (feature off), tests on Staging that the
+  merges the release pull request from `develop` into `staging` (feature off),
+  tests on Staging that the
   feature is really off and has no unintended effect, runs regression tests of
   the existing functions, and then reports to a person that the change is
   ready for Production. The steps up to Staging run on its own within its
@@ -356,8 +366,8 @@ deviation.
 - An activation follows the same path: a person orders it explicitly, the AI
   agent opens the isolated pull request with the configuration change for
   Staging and Production, merges it into `develop` (no new function test
-  there, the feature is already on and tested) and then into `staging`,
-  tests the activated function and runs regression tests on Staging, and
+  there, the feature is already on and tested) and then the release pull
+  request into `staging`, tests the activated function and runs regression tests on Staging, and
   reports that the activation is ready for Production.
 - After a failed test an AI agent neither moves on to the next release stage
   nor reports the change or the activation as ready for Production; on errors
@@ -395,9 +405,14 @@ rule set:
 - **Selection.** The process selects its environment once, at boot, from
   `FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`). A set value that is not one of
   them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
-  unset or empty, every feature is off and the boot logs one line
-  (`feature config: FEATURE_ENV unset, every feature off`); this does not read
-  `prd.json` and stays all off after an activation in Production.
+  unset or empty, the process selects the all-off configuration, which equals
+  `prd.json` as long as no feature is on in Production, and the boot logs one
+  line (`feature config: FEATURE_ENV unset, every feature off`). No feature
+  exists yet, so an unset `FEATURE_ENV` and each of the four values select
+  the same empty configuration: a deployment that sets none of them runs
+  exactly as before this configuration existed. The
+  all-off selection does not read `prd.json`; it stays all off after an
+  activation in Production.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
   from `server.js`, never a file directly. An unknown name throws.
 - **New features.** A new feature is `true` in `dev.json` and `false` in
