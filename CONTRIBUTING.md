@@ -142,7 +142,9 @@ When applicable, every pull request must include:
    `unidentified: true` with a note) and an `e2e` pointer
    (frontend-inclusive E2E in a public repo + file, or `unidentified: true`
    with a note). CI checks the catalog is complete and the fields are
-   present. CI does **not** run foreign E2E suites — reviewers do, per
+   present. The job `Full-stack E2E` of `test.yml` runs the shared full-stack
+   suite of the public app repository against this pull request's head (see
+   Testing); reviewers check that the named E2E covers the path, per
    [REVIEW.md](REVIEW.md). The E2E need not live on that other repository's
    default branch. An `unidentified` row is catalog-complete for CI and is
    **not** a grant to change that path. Private repositories are not named.
@@ -294,7 +296,15 @@ Every path this process answers itself also needs **frontend E2E** coverage:
 a real UI flow that hits that function, listed in `offered-routes.json`.
 Those tests usually live in the consumer repository (for example
 `DFXswiss/app` `e2e-stack/specs/buy.spec.ts`). This repository's CI
-enforces the catalog, not the foreign suite. A mocked API intercept that
+enforces the catalog (`test`) and runs that suite (`Full-stack E2E`): the job
+calls `.github/workflows/full-stack-e2e.yml` of the app repository at its
+`develop` branch, which runs this pull request's head as the public entry
+between the app, the DFX API and wallet-api, each at the current head of the
+pull request's base branch, and drives it in Chromium. Its job summary lists
+the commit each repository ran. It reads the private API repository with the
+read-only deploy key `E2E_API_CHECKOUT_KEY`, a repository secret; a pull
+request from a fork does not get it, and the check then fails and says so. A
+mocked API intercept that
 never reaches this process is not E2E of this layer. Nobody, neither a
 reviewer nor an AI agent, merges a change to an offered function until that
 E2E exists (any branch of the named public repo).
