@@ -343,15 +343,18 @@ repository cannot meet a point today, the deviations after the list name it.
   deactivation itself.
 - A person or an AI agent may merge a pull request into `develop`, and the
   release pull request from `develop` into `staging`. An AI agent merges once
-  every condition of this repository is met on the final head
-  of that pull request: every required check is green (red, error, cancelled,
-  skipped or absent is not green), the Review 1 and Review 2 comments of the
-  A38 process name exactly that head and report no finding, the local CI
-  report is there where the A38 process requires one, the guard has taken the
-  pull request out of draft, and GitHub reports no conflict. It merges with
-  one explicit merge at exactly that head, with the merge method of Git & PRs,
-  never through auto-merge. If a condition cannot be met, it does not merge
-  and reports what is missing.
+  every condition is met on the current head of that pull request: the
+  reviews the A38 process requires for that pull request (the Review 1 and
+  Review 2 comments) name exactly that head and report no blocking finding,
+  the local CI report is there where the A38 process requires one, every
+  required check is green (red, error, cancelled, skipped or absent is not
+  green), the pull request is out of draft and GitHub reports it mergeable
+  without a conflict, every commit is signed and GitHub-verified, and no
+  review comment is left unanswered. It merges with one explicit merge at
+  exactly that head, never through auto-merge, and never approves its own
+  pull request. If a condition cannot be met, it does not merge and reports
+  what is missing. A person may merge into `develop` and `staging` under the
+  same conditions.
 - An AI agent never merges into `main`, the production branch of this
   repository. Merging into `main` publishes the production image tag; that
   merge is a human decision.
@@ -451,61 +454,43 @@ Deviations of today's state from the model and the rule:
 
 ### Branches and environments
 
-Target state: the Develop environment deploys `develop` with `FEATURE_ENV=dev`;
-the Staging environment deploys the `staging` branch with Production's feature
-configuration (`FEATURE_ENV=stg`, and `stg.json` equals `prd.json`); a change
-reaches `staging` through the AI agent's merge from `develop`, before a person
-merges it into `main`, and Production deploys `main` with `FEATURE_ENV=prd`.
-
-Today, as configured in `.github/workflows`:
-
-| Environment | Branch | What publishes its image |
+| Environment | Branch | Feature configuration |
 |---|---|---|
-| Develop | `develop` | push to `develop`: `front-api DEV` publishes `:beta` |
-| Staging | `staging` | push to `main`: `staging-from-main.yml` fast-forwards `staging` to the new `main` head, then `front-api STG` publishes `:stg`; `front-api STG` also runs on any other push to `staging` |
-| Production | `main` | push to `main`: `front-api PRD` publishes `:latest` |
+| Develop (DEV) | `develop`, after a merge of a feature pull request | `FEATURE_ENV=dev` |
+| Staging (STG) | `staging`, after a merge of the release pull request from `develop` | `FEATURE_ENV=stg` (equal to `prd.json`) |
+| Production | `main`, after a person merges the release pull request from `staging` | `FEATURE_ENV=prd` |
 
-These workflows run only while GitHub Actions are enabled for this
-repository. While they are disabled, no check runs, so no pull request meets
-the merge conditions above, and no image tag is published, so no test on
-Develop is possible. Each image workflow notifies the deployment
-environment only while `DISPATCH_TOKEN` and `DISPATCH_REPO` are set; otherwise
-it ends green with a warning, so a published tag does not show that an
-environment runs it, and `/version` reports a fixed `commit` value, not the
-build. A test on Develop therefore counts as passed for a commit only with
-proof that Develop ran that commit. Each of the three image workflows can
-also be started by hand (`workflow_dispatch`); only `front-api STG` checks its
-branch. The check `Main only from develop` fails a pull request into `main`
-whose head is not this repository's `develop`; it blocks a merge only where
-GitHub settings require it, which are not in the repository's files.
-Git & PRs allows only the automatic release pull request into `main`.
+Each push to one of these branches publishes the image of its environment
+only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
+with the git SHA) and notifies the deployment environment, with no manual
+step in between. The release automation (`Auto Release PR`) opens the
+release pull request `develop` → `staging` after a push to `develop` and
+`staging` → `main` after a push to `staging`; the check
+`Release source branch` fails a pull request into `staging` whose head is not
+this repository's `develop`, and one into `main` whose head is not its
+`staging`. Host names of the environments follow
+`<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
+names no host.
 
-This flow deviates from the target state. Today `staging` is fed from `main`,
-after Production: Git & PRs lets only `staging-from-main.yml` move `staging`,
-so `staging` takes a commit only after it is on `main` and the `:stg` image
-holds what `main` holds (or an older head). Only the written rules (Git & PRs,
-README.md "Images", REVIEW.md item 8) state that flow; no workflow enforces it: no
-workflow prevents a direct push to `staging` or a pull request into it,
-`front-api STG` publishes such a push or merge as `:stg`, and
-`staging-from-main.yml` rejects such a `staging` on the next push to `main`
-only when it has diverged from that `main` head or holds commits that are not
-on `main`; a pushed commit that later becomes part of `main` is fast-forwarded
-without an error. Git & PRs lets no pull request target `staging`, so there
-is no merge from `develop` into `staging` here, and no stage between Develop
-and Production runs an unreleased change with its feature off. The Staging
-step of the rule therefore cannot run here, and no change or activation is
-ready for Production on the rule's terms. A manual run of `front-api PRD` or
-`front-api DEV` publishes its tag from any branch without a merge, so the production tag is
-not tied to a merge into `main` by a person. No workflow prevents a direct
-push to `main`, which publishes `:latest` too, and `Main only from develop`
-checks only the head branch, not who merges; whether only a person can merge
-into `main` depends on GitHub settings of the repository, which are not in
-its files.
+Deviations of today's state from this flow, outside this repository's files:
 
-Follow-up work outside this pull request: change the flow of `staging` to the
-target state (the workflows that feed `staging` and the STG image, with Git &
-PRs, README.md "Images" and REVIEW.md item 8); set `FEATURE_ENV` in every
-deployment; and enable GitHub Actions for this repository while they are
-disabled. Until the flow changes, the texts that describe today's flow of
-`staging` stay in force as written; none of them reserves a merge into
-`develop` for a person.
+- The workflows run only while GitHub Actions are enabled for this repository.
+  While they are disabled, no check runs, so no pull request meets the merge
+  conditions above, no release pull request is opened, and no image tag is
+  published, so no test on Develop or Staging is possible.
+- Each image workflow notifies the deployment environment only while
+  `DISPATCH_TOKEN` and `DISPATCH_REPO` are set; otherwise it ends green with a
+  warning. A published tag therefore does not show that an environment runs
+  it, and `/version` reports a fixed `commit` value, not the build. A test on
+  Develop or Staging counts as passed for a commit only with proof that the
+  environment ran that commit.
+- The image workflows can also be started by hand (`workflow_dispatch`); only
+  `front-api STG` checks its branch. A manual run of `front-api DEV` or
+  `front-api PRD` publishes its tag from any branch without a merge, and no
+  workflow prevents a direct push to `staging` or `main`. Who may push, run a
+  workflow by hand or merge into `staging` and `main`, and whether the
+  source-branch check of Git & PRs blocks a merge, depend on GitHub settings
+  of the repository (rulesets and required checks), which are not in its
+  files.
+- The deployment environment sets no `FEATURE_ENV` yet (Feature configuration,
+  above).
