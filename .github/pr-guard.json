@@ -34,7 +34,8 @@
     ],
     "required_checks": {
       ".github/workflows/test.yml": [
-        "test"
+        "test",
+        "Full-stack E2E"
       ]
     }
   }

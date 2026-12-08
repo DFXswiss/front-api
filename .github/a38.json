@@ -15,6 +15,11 @@
   ],
   "exclusions": [
     {
+      "workflow": ".github/workflows/test.yml",
+      "job": "e2e",
+      "reason": "Caller of the shared full-stack E2E workflow of the public app repository: a Docker stack of the four services with Playwright, in shards on GitHub-hosted runners. It needs the API deploy key and is not an author test of this process."
+    },
+    {
       "workflow": ".github/workflows/a38-guard.yml",
       "job": "guard",
       "reason": "The report guard itself. It is a trusted pinned workflow that audits pull requests. It is not an author test of this process."
