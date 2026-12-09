@@ -18,8 +18,8 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # The guard follows this run (workflow_run) and may queue behind the guard
-    # run of the same head: 3 + 3 + 3 minutes stays under ten.
+    # A lean check. The guard does not follow this run (no workflow_run);
+    # 3 + 3 + 3 minutes stays under ten in any order.
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
