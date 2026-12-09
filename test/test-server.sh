@@ -314,6 +314,14 @@ grep -Fq '`FRONT_API_DB_ROUTES`' "$repo_root/README.md" || fail "db_routes: READ
 grep -Fq 'only narrow' "$repo_root/README.md" || fail "db_routes: README must say the list only narrows the feature"
 grep -Fq 'Database routes' "$repo_root/CONTRIBUTING.md" || fail "db_routes: CONTRIBUTING must state the rules of the database routes"
 test -f "$repo_root/test/db-routes.test.js" || fail "db_routes: test/db-routes.test.js missing"
+# The shadow comparison is tooling under test/ (outside the coverage gate and
+# the image, like scripts/) and compares all four master-data prefixes.
+shadow_js="$repo_root/test/shadow/compare-master-data.js"
+test -f "$shadow_js" || fail "db_routes: test/shadow/compare-master-data.js missing"
+grep -Fq "const PREFIXES = ['/v1/asset', '/v1/fiat', '/v1/country', '/v1/language'];" "$shadow_js" || fail "db_routes: the shadow comparison must cover asset, fiat, country and language"
+grep -Fq "'/swagger-json'" "$shadow_js" || fail "db_routes: the shadow comparison must read the nested paths from the upstream swagger snapshot"
+grep -Fq 'test/shadow/' "$repo_root/CONTRIBUTING.md" || fail "db_routes: CONTRIBUTING must document the shadow tooling exclude"
+if grep -q 'test' "$repo_root/Dockerfile"; then fail "db_routes: the image must not contain test/ (shadow tooling)"; fi
 # db_routes_pg: the CI job has a Postgres service and runs the integration test.
 grep -Fq 'image: postgres:17' "$wf" || fail "db_routes_pg: test.yml must start a postgres:17 service"
 grep -Fq 'TEST_SQL_HOST: 127.0.0.1' "$wf" || fail "db_routes_pg: test.yml must point the integration test at the service"

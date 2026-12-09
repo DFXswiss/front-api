@@ -114,6 +114,7 @@ async function main() {
       CREATE ROLE ${READER} LOGIN PASSWORD '${READER_PASSWORD}';
     END IF;
   END $$;`);
+  await db.query(`ALTER ROLE ${READER} PASSWORD '${READER_PASSWORD}'`);
   await db.query(`GRANT SELECT ON country, language TO ${READER}`);
   // The upstream's own query: a find without an order.
   const upstreamCountries = (await db.query('SELECT * FROM country')).rows;
