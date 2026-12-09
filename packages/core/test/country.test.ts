@@ -46,6 +46,43 @@ test('country dto keeps the key order of the API', () => {
   );
 });
 
+const REALUNIT_NULLS =
+  '{"residence":"' +
+  RealUnitResidence.OTHER +
+  '","nationality":"' +
+  RealUnitNationality.OK +
+  '","residenceExisting":null,"nationalityExisting":null,"ipEnable":null,"ipExisting":null,"taxEnable":null,"taxExisting":null}';
+
+test('country dto returns null for every undefined optional realunit field', () => {
+  const dto = CountryDtoMapper.entityToDto(
+    country({
+      realunitResidenceExisting: undefined,
+      realunitNationalityExisting: undefined,
+      realunitIpEnable: undefined,
+      realunitIpExisting: undefined,
+      realunitTaxEnable: undefined,
+      realunitTaxExisting: undefined,
+    }),
+  );
+
+  assert.equal(JSON.stringify(dto.realunit), REALUNIT_NULLS);
+});
+
+test('country dto returns null for every null optional realunit field', () => {
+  const dto = CountryDtoMapper.entityToDto(
+    country({
+      realunitResidenceExisting: null,
+      realunitNationalityExisting: null,
+      realunitIpEnable: null,
+      realunitIpExisting: null,
+      realunitTaxEnable: null,
+      realunitTaxExisting: null,
+    } as unknown as Partial<Country>),
+  );
+
+  assert.equal(JSON.stringify(dto.realunit), REALUNIT_NULLS);
+});
+
 test('country dto combines the switches', () => {
   const [noDfx, noFatf, noBank] = CountryDtoMapper.entitiesToDto([
     country({ dfxEnable: false }),
