@@ -28,7 +28,7 @@ Events from outside, such as an incoming payment, a chain confirmation or an ide
 
 A customer call finishes within 100 ms. The call needs only this process and the database. It does not wait on the upstream for that answer.
 
-A route that stays open while it waits for an event is allowed only as a wait endpoint under the wait-endpoint exception on the front page. It logs its waiting time and answers with the current status when its timeout ends, never with an error because the upstream is slow.
+A route that stays open while it waits for an event is allowed only as a wait endpoint under the wait-endpoint exception on the front page. It logs its waiting time and answers with the current status when its timeout ends, never with an error because the worker has not finished the command.
 
 ## When the backend or the worker is down
 
