@@ -4,6 +4,10 @@ name: core publish
 # Publishing (OIDC): no token secret exists for it. The trusted publisher on
 # npmjs names this repository, this workflow file and the environment
 # npm-publish (packages/core/README.md, One-time setup).
+#
+# The build job installs, builds, tests and checks the package without an
+# OIDC token and packs it; only the publish job, which runs no code of the
+# package's dependencies, may request the token and publishes that tarball.
 on:
   push:
     branches: [main]
@@ -12,15 +16,43 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+        working-directory: packages/core
+      - run: npm run build
+        working-directory: packages/core
+      - run: npm test
+        working-directory: packages/core
+      - run: npm run check:architecture
+        working-directory: packages/core
+      - run: npm pack --pack-destination ../../core-package
+        working-directory: packages/core
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-package
+          path: core-package/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The deployment branch policy of npm-publish admits only main
     # (README.md, Release environments).
     environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Check publish branch
         env:
@@ -32,29 +64,31 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
       # Trusted publishing needs npm 11.5.1 or newer.
       - run: npm install -g npm@^11.5.1
-      - run: npm ci
-        working-directory: packages/core
-      - run: npm run build
-        working-directory: packages/core
-      - run: npm test
-        working-directory: packages/core
-      - run: npm run check:architecture
-        working-directory: packages/core
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-package
+          path: core-package
       - name: Publish when the version is new
-        working-directory: packages/core
         run: |
           set -euo pipefail
-          name=$(node -p "require('./package.json').name")
-          version=$(node -p "require('./package.json').version")
+          shopt -s nullglob
+          tarballs=(core-package/*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one package tarball, found ${#tarballs[@]}"
+            exit 1
+          fi
+          tarball=${tarballs[0]}
+          manifest=$(tar -xzOf "${tarball}" package/package.json)
+          name=$(printf '%s' "${manifest}" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).name")
+          version=$(printf '%s' "${manifest}" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")
           if npm view "${name}@${version}" version >/dev/null 2>&1; then
             echo "${name}@${version} is already published"
             exit 0
           fi
-          npm publish --access public --provenance
+          npm publish "${tarball}" --access public --provenance

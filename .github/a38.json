@@ -51,6 +51,11 @@
     },
     {
       "workflow": ".github/workflows/core-publish.yaml",
+      "job": "build",
+      "reason": "Builds, tests and packs the shared core package for the publish job after a push to main. It is part of publishing, not an author test; the same checks run in the test job through test/test-core.sh."
+    },
+    {
+      "workflow": ".github/workflows/core-publish.yaml",
       "job": "publish",
       "reason": "Publishes the shared core package to npmjs after a push to main, in the npm-publish environment. It is not an author test; the core's tests run in the test job through test/test-core.sh."
     }
