@@ -68,6 +68,21 @@ test('asset dto drops undefined optional fields like JSON of the API', () => {
   assert.equal(dto.feeTier, FeeTier.TIER2);
 });
 
+test('asset dto keeps null optional fields as null like JSON of the API', () => {
+  const dto = AssetDtoMapper.toDto(
+    asset({ description: null, dexName: null, sortOrder: null, decimals: null } as unknown as Partial<Asset>),
+    open,
+  );
+
+  assert.equal(
+    JSON.stringify(dto),
+    '{"id":113,"name":"BTC","chainId":null,"decimals":null,"explorerUrl":"https://explorer.example/btc",' +
+      '"uniqueName":"Bitcoin/BTC","description":null,"type":"Coin","category":"Public","dexName":null,' +
+      '"feeTier":"Tier1","comingSoon":false,"buyable":true,"sellable":true,"instantBuyable":true,' +
+      '"instantSellable":true,"cardBuyable":false,"cardSellable":false,"blockchain":"Bitcoin","sortOrder":null}',
+  );
+});
+
 test('asset dto closes buying and selling when the blockchain is not available', () => {
   const dto = AssetDtoMapper.toDto(asset({}), { ...open, available: false });
 
@@ -146,8 +161,50 @@ test('asset enums keep their values', () => {
   assert.deepEqual(Object.values(AssetType), ['Coin', 'Token', 'Custom', 'Custody', 'Pool', 'Presale']);
   assert.deepEqual(Object.values(AssetCategory), ['Public', 'Private']);
   assert.deepEqual(Object.values(FeeTier), ['Tier0', 'Tier1', 'Tier2', 'Tier3', 'Tier4']);
-  assert.equal(Object.values(Blockchain).length, 44);
-  assert.equal(Blockchain.BINANCE_SMART_CHAIN, 'BinanceSmartChain');
-  assert.equal(Blockchain.DEFICHAIN, 'DeFiChain');
-  assert.equal(Blockchain.PLOAN, 'PLoan');
+  assert.deepEqual(Object.values(Blockchain), [
+    'Bitcoin',
+    'Lightning',
+    'Spark',
+    'Arkade',
+    'Firo',
+    'Monero',
+    'Zano',
+    'Ethereum',
+    'Sepolia',
+    'BinanceSmartChain',
+    'Optimism',
+    'Arbitrum',
+    'Polygon',
+    'Base',
+    'Haqq',
+    'Liquid',
+    'Arweave',
+    'Cardano',
+    'InternetComputer',
+    'DeFiChain',
+    'Railgun',
+    'Solana',
+    'Gnosis',
+    'Plasma',
+    'Tron',
+    'Citrea',
+    'CitreaTestnet',
+    'BitcoinTestnet4',
+    'BitcoinRegtest',
+    'BinancePay',
+    'KucoinPay',
+    'Kraken',
+    'Binance',
+    'XT',
+    'MEXC',
+    'MaerkiBaumann',
+    'Olkypay',
+    'OlkyFrozen',
+    'Checkout',
+    'Sumixx',
+    'Yapeal',
+    'Frick',
+    'PLoan',
+    'BF',
+  ]);
 });

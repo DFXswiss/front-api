@@ -101,6 +101,99 @@ test('country dto combines the switches', () => {
   assert.equal(noBank.cardAllowed, false);
 });
 
+// Each source flag gets its own on/off pattern over the four rows, so every
+// pair of flags differs in at least one row and a swapped flag changes a JSON.
+const FLAG_ROWS: { flags: Partial<Country>; allowed: string }[] = [
+  {
+    flags: {
+      ipEnable: false,
+      lockEnable: true,
+      nationalityStepEnable: false,
+      nationalityEnable: true,
+      dfxEnable: false,
+      bankEnable: true,
+      cryptoEnable: false,
+      fatfEnable: true,
+      checkoutEnable: false,
+      dfxOrganizationEnable: true,
+    },
+    allowed:
+      '"locationAllowed":false,"ibanAllowed":true,"kycAllowed":false,"kycOrganizationAllowed":true,' +
+      '"nationalityAllowed":false,"bankAllowed":false,"cardAllowed":false,"cryptoAllowed":false',
+  },
+  {
+    flags: {
+      ipEnable: false,
+      lockEnable: false,
+      nationalityStepEnable: false,
+      nationalityEnable: true,
+      dfxEnable: true,
+      bankEnable: false,
+      cryptoEnable: false,
+      fatfEnable: true,
+      checkoutEnable: true,
+      dfxOrganizationEnable: false,
+    },
+    allowed:
+      '"locationAllowed":false,"ibanAllowed":true,"kycAllowed":true,"kycOrganizationAllowed":false,' +
+      '"nationalityAllowed":false,"bankAllowed":false,"cardAllowed":true,"cryptoAllowed":false',
+  },
+  {
+    flags: {
+      ipEnable: false,
+      lockEnable: false,
+      nationalityStepEnable: true,
+      nationalityEnable: false,
+      dfxEnable: false,
+      bankEnable: true,
+      cryptoEnable: true,
+      fatfEnable: true,
+      checkoutEnable: true,
+      dfxOrganizationEnable: false,
+    },
+    allowed:
+      '"locationAllowed":false,"ibanAllowed":true,"kycAllowed":false,"kycOrganizationAllowed":false,' +
+      '"nationalityAllowed":true,"bankAllowed":false,"cardAllowed":true,"cryptoAllowed":true',
+  },
+  {
+    flags: {
+      ipEnable: true,
+      lockEnable: false,
+      nationalityStepEnable: false,
+      nationalityEnable: false,
+      dfxEnable: false,
+      bankEnable: false,
+      cryptoEnable: true,
+      fatfEnable: false,
+      checkoutEnable: false,
+      dfxOrganizationEnable: true,
+    },
+    allowed:
+      '"locationAllowed":true,"ibanAllowed":false,"kycAllowed":false,"kycOrganizationAllowed":true,' +
+      '"nationalityAllowed":false,"bankAllowed":false,"cardAllowed":false,"cryptoAllowed":true',
+  },
+];
+
+test('country dto maps each source flag to its own field', () => {
+  for (const { flags, allowed } of FLAG_ROWS) {
+    const dto = CountryDtoMapper.entityToDto(country(flags));
+
+    assert.equal(
+      JSON.stringify(dto),
+      '{"id":7,"symbol":"CH","symbol3":"CHE","name":"Switzerland","foreignName":"Schweiz",' +
+        allowed +
+        ',"realunit":' +
+        REALUNIT_NULLS +
+        '}',
+    );
+  }
+});
+
+test('realunit enums keep their values', () => {
+  assert.deepEqual(Object.values(RealUnitResidence), ['Allowed', 'Sanction', 'Restricted', 'Other']);
+  assert.deepEqual(Object.values(RealUnitNationality), ['Ok', 'Blocked', 'Exception']);
+});
+
 test('country dto columns are the columns the mapper reads', () => {
   assert.deepEqual(COUNTRY_DTO_COLUMNS, [
     'id',

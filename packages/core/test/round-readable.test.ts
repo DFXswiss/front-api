@@ -27,6 +27,15 @@ test('fiat fees round up to cents, below one cent to the nearest cent', () => {
   assert.equal(roundReadable(0.006, AmountType.FIAT_FEE), 0.01);
 });
 
+test('ties round half up', () => {
+  // Half-even would give 1.2344, 0.12, 1.12 and 0.
+  assert.equal(roundReadable(1.23445, AmountType.ASSET), 1.2345);
+  assert.equal(roundReadable(1.23445, AmountType.ASSET_FEE), 1.2345);
+  assert.equal(roundReadable(0.125, AmountType.FIAT), 0.13);
+  assert.equal(roundReadable(1.125, AmountType.FIAT), 1.13);
+  assert.equal(roundReadable(0.005, AmountType.FIAT_FEE), 0.01);
+});
+
 test('amount types keep their values', () => {
   assert.deepEqual(Object.values(AmountType), ['Asset', 'Fiat', 'AssetFee', 'FiatFee']);
 });

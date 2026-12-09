@@ -139,7 +139,8 @@ A merge into `main` that changes `packages/core` runs
 token, installs, builds, tests and checks the package and uploads the packed
 tarball. Its `publish` job, in the environment `npm-publish` and on `main`
 only, gets the OIDC token, runs none of the package's code or dependencies,
-and publishes exactly that tarball with provenance, unless that version is
+checks that the npm of its pinned Node.js 24.24.0 is 11.5.1 or newer (npm
+Trusted Publishing needs it; the job installs no other npm), and publishes exactly that tarball with provenance, unless that version is
 published already. The workflow can also be started by hand
 (`workflow_dispatch`); the publish job refuses every branch except `main`.
 
@@ -182,7 +183,7 @@ token (`id-token: write`).
 
 ## Development
 
-Node.js 24.
+Node.js 24 (CI and the publish workflow pin 24.24.0).
 
 ```bash
 npm ci

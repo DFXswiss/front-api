@@ -70,6 +70,16 @@ test('fiat detail dto counts sell-only and instant-sell-only as tradable', () =>
   assert.deepEqual(dto.limits[FiatPaymentMethod.INSTANT], { minVolume: 1.11, maxVolume: 1111111.11 });
 });
 
+test('fiat detail dto counts buy-only and instant-buy-only as tradable', () => {
+  const dto = FiatDtoMapper.toDetailDto(
+    fiat({ buyable: true, sellable: false, instantBuyable: true, instantSellable: false }),
+    context,
+  );
+
+  assert.deepEqual(dto.limits[FiatPaymentMethod.BANK], { minVolume: 1.11, maxVolume: 1111111.11 });
+  assert.deepEqual(dto.limits[FiatPaymentMethod.INSTANT], { minVolume: 1.11, maxVolume: 1111111.11 });
+});
+
 test('fiat detail dto uses a price of 1 without a CHF price', () => {
   const dto = FiatDtoMapper.toDetailDto(fiat({ name: 'CHF', approxPriceChf: undefined }), context);
 
