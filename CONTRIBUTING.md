@@ -19,7 +19,7 @@ this file was applied fully and correctly.
 
 ## Build & Test
 
-Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the eight bash commands documented below.
+Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the seven bash commands documented below.
 
 The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `bash test/test-core.sh`), and it is not copied into the Docker image either. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
 
@@ -32,9 +32,8 @@ The complete c8 exclude list is:
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
-allowlist), `bash test/test-main-from-develop.sh`,
+allowlist), `bash test/test-release-source-branch.sh`,
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`,
-`bash test/test-staging-from-main.sh`,
 `bash test/test-release-environments.sh`, and `bash test/test-core.sh`
 (the shared core package: build, unit tests with its own 100% coverage gate,
 architecture check and the pins of its publish workflow).
@@ -44,7 +43,7 @@ has a limit of 10 minutes or less, except the all-open sweep of the A38 guard
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
-Employees are not required to run it locally; those eight commands are the
+Employees are not required to run it locally; those seven commands are the
 local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
 `ci:full` label.
@@ -52,10 +51,9 @@ still run `test`. This repository does not skip CI on drafts and has no
 ```bash
 bash test/test-server.sh
 bash test/test-offered-routes.sh
-bash test/test-main-from-develop.sh
+bash test/test-release-source-branch.sh
 bash test/test-auto-release-pr.sh
 bash test/test-a38-guard.sh
-bash test/test-staging-from-main.sh
 bash test/test-release-environments.sh
 bash test/test-core.sh
 ```
@@ -73,7 +71,8 @@ metrics, enforced by `bash test/test-core.sh`).
 
 ## Git & PRs
 
-- Branch from `develop`. Never commit directly to `develop` or `main`.
+- Branch from `develop`. Never commit directly to `develop`, `staging` or
+  `main`.
 - Feature branch names are short and unique. An 8-character work prefix plus a
   topic is fine. `feat/` and `fix/` prefixes are not required.
 - Commit subjects: imperative mood, no trailing period.
@@ -82,14 +81,17 @@ metrics, enforced by `bash test/test-core.sh`).
 - Open feature pull requests as drafts against `develop`.
 - Squash-and-merge when merging to `develop` — the squash keeps only the PR
   title.
-- Release PRs (`develop` → `main`) are created automatically — never open them
-  manually.
-- `staging` is moved only by the `staging-from-main.yml` workflow: it creates `staging` when absent, fast-forwards it to every new `main` head, and then starts the `front-api STG` build, which publishes the `stg` image tag. Pull requests never target `staging`.
-- CI rejects a pull request into `main` unless its head is this repository's
-  `develop` branch (check name `Main only from develop`). The check also rejects
-  forks even if the branch is named `develop`.
-- Merging into `main` publishes the production image tag; that merge is a human
-  decision.
+- Release PRs (`develop` → `staging` and `staging` → `main`) are created
+  automatically by `.github/workflows/auto-release-pr.yaml` — never open them
+  manually. They are merged with a merge commit, never squashed or rebased.
+- CI rejects a pull request into `staging` unless its head is this
+  repository's `develop` branch, and one into `main` unless its head is this
+  repository's `staging` branch (check name `Release source branch`). The
+  check also rejects forks even if the branch has the expected name, and a
+  release into `main` whose `staging` head carries a non-merge commit that is
+  neither on `main` nor on `develop`.
+- Merging into `staging` publishes the `stg` image tag; merging into `main`
+  publishes the production image tag, and that merge is a human decision.
 - A merge into `main` that changes `packages/core` also publishes the shared
   core package `@dfx.swiss/api-core` to npmjs (`core-publish.yaml`), once per
   version: raise its version in the pull request that changes it
@@ -153,13 +155,13 @@ When applicable, every pull request must include:
    `REQUEST_TIMEOUT_MS`, `FRONT_API_EXIT_AFTER_BOOT`, `PORT`, `BIND`,
    Dockerfile, `.github/workflows`).
 2. **A pin** in `test/test-server.sh` (`server.js` behaviour),
-   `test/test-main-from-develop.sh` (the main-source gate),
-   `test/test-auto-release-pr.sh` (the automatic release-PR body),
-   `test/test-staging-from-main.sh` (the staging line and the STG image
-   workflow), `test/test-a38-guard.sh` (the A38 guard workflow and its
-   manifest), `test/test-release-environments.sh` (publishing secrets
-   bound to environments and branches), and/or `test/test-core.sh` (the
-   shared core package, its architecture check and its publish workflow) for
+   `test/test-release-source-branch.sh` (the release source gate),
+   `test/test-auto-release-pr.sh` (the automatic release pull requests),
+   `test/test-a38-guard.sh` (the A38 guard workflow and its
+   manifest), `test/test-release-environments.sh` (the image
+   workflows and publishing secrets bound to environments and branches),
+   and/or `test/test-core.sh` (the shared core package, its architecture
+   check and its publish workflow) for
    every behaviour the pull request changes.
 3. **Swagger allowlist** update when the set of paths this process answers
    itself changes (`isServedPath`, `isLocallyFilledPath`, `CACHE_PREFIXES`).
@@ -480,6 +482,8 @@ Deviations of today's state from the model and the rule:
 
 ### Branches and environments
 
+Every pull request targets `develop`. The release path is `develop` -> `staging` -> `main`: a push to `develop` deploys DEV, a push to `staging` deploys STG and a push to `main` deploys PRD. `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand. The check `Release source branch` fails a pull request into `staging` whose head is not this repository's `develop` and one into `main` whose head is not this repository's `staging`. Release pull requests are merged with a merge commit. An AI agent may merge into `develop` and, under the conditions of this file, the release pull request `develop` -> `staging`; only a person merges `staging` -> `main`.
+
 | Environment | Branch | Feature configuration |
 |---|---|---|
 | Develop (DEV) | `develop`, after a merge of a feature pull request | `FEATURE_ENV=dev` |
@@ -489,12 +493,7 @@ Deviations of today's state from the model and the rule:
 Each push to one of these branches publishes the image of its environment
 only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
 with the git SHA) and notifies the deployment environment, with no manual
-step in between. The release automation (`Auto Release PR`) opens the
-release pull request `develop` → `staging` after a push to `develop` and
-`staging` → `main` after a push to `staging`; the check
-`Release source branch` fails a pull request into `staging` whose head is not
-this repository's `develop`, and one into `main` whose head is not its
-`staging`. Host names of the environments follow
+step in between. Host names of the environments follow
 `<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
 names no host.
 
@@ -517,6 +516,7 @@ Deviations of today's state from this flow, outside this repository's files:
   workflow by hand or merge into `staging` and `main`, and whether the
   source-branch check of Git & PRs blocks a merge, depend on GitHub settings
   of the repository (rulesets and required checks), which are not in its
-  files.
+  files. The check `Release source branch` blocks a merge only while it is a
+  required check of `staging` and `main`.
 - The deployment environment sets no `FEATURE_ENV` yet (Feature configuration,
   above).
