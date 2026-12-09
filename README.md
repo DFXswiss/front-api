@@ -70,6 +70,27 @@ Push to `develop` publishes `dfxswiss/front-api:beta` and the git SHA. Push to `
 
 This repository does not describe a particular deployment environment.
 
+## Release environments
+
+Once an admin has applied the settings below, the image workflows read their publishing secrets only from GitHub environments, one per branch (until then the secrets are repository secrets that any job can read):
+
+- `production`: deployment branch `main` (`front-api-prd.yaml`, tag `latest`)
+- `staging`: deployment branch `staging` (`front-api-stg.yaml`, tag `stg`)
+- `development`: deployment branch `develop` (`front-api-dev.yaml`, tag `beta`)
+
+Each publishing job names its environment and first runs `Check publish branch`, which fails on any other ref. That step is a second line only: `workflow_dispatch` runs the workflow file of the dispatched ref, so a branch could remove it. The protection comes from the GitHub settings below, which a repository admin applies in Settings → Environments and Settings → Secrets and variables → Actions:
+
+1. Create the environments `production`, `staging` and `development`.
+2. In each environment set Deployment branches and tags to "Selected branches and tags" with exactly one branch rule: `main` for `production`, `staging` for `staging`, `develop` for `development`. Add no tag rule.
+3. Add `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `DISPATCH_TOKEN` and `DISPATCH_REPO` as environment secrets to each of the three environments, with separate credentials per environment:
+   - Docker Hub: for each of `production`, `staging` and `development` either a Docker Hub account of its own whose rights cover only the repository that environment publishes to, or an organization access token scoped to that repository. A personal access token is no option: it has one permission level for every repository its account can reach. Docker Hub scopes neither kind to tags: in one repository `dfxswiss/front-api`, credentials that can push `beta` or `stg` can also push `latest`. Separate credentials therefore keep `:latest` safe only once `stg` and `beta` are published to repositories of their own (for example `dfxswiss/front-api-stg` and `dfxswiss/front-api-dev`, with the workflows and the stacks changed to match). Until then the residual stays: whoever can run a job in the `staging` or `development` environment holds credentials that can overwrite `:latest`.
+   - `DISPATCH_TOKEN`: one token per environment, each of a user of its own, and the infrastructure repository (`DISPATCH_REPO`) accepts `image-published` for a tag only from the user of that tag's environment. Otherwise the residual stays: a `staging` or `development` job can send `image-published` with the tag `latest`.
+4. Delete `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `DISPATCH_TOKEN` and `DISPATCH_REPO` from the repository secrets, and make sure no organization secret of the same names is available to this repository. A job without an environment, for example one in a pushed branch that removed `environment:`, then gets none of them.
+5. Branch protection: keep `main` behind its pull-request ruleset, and protect `develop` and `staging` against direct pushes and force pushes. `develop` takes changes only through pull requests with at least one required approval, so a push to it (which publishes `beta`) needs reviewed code. `staging` is updated only by `staging-from-main.yml`, so its rule must let GitHub Actions push; whether the GitHub Actions app can be added as a bypass actor of a ruleset depends on the plan and settings, so the admin must check that it can before relying on it. The limit: a workflow run's `GITHUB_TOKEN` acts as the GitHub Actions app, whichever workflow it is, so a rule that lets `staging-from-main.yml` push lets every workflow run with `contents: write` push to `staging` as well. GitHub offers no rule that allows one workflow file only. A push made with a run's `GITHUB_TOKEN` starts no `push` workflow, so publishing `stg` after such a push needs a dispatch of `front-api-stg.yaml` on `staging` from a run with `actions: write`, as `staging-from-main.yml` does (`gh workflow run front-api-stg.yaml --ref staging`). A workflow file that exists only on a branch other than the default branch cannot be dispatched, so a write collaborator's route is a workflow on their own branch with a `push` trigger for that branch, or a changed copy of a workflow that is already dispatchable (dispatched with `--ref` of their branch, it runs their copy), with `contents: write` and `actions: write`.
+6. Optional for `production`: add required reviewers and turn on "Prevent self-review".
+
+Until steps 1 to 4 are done, a write collaborator can still start the PRD workflow from any branch with the repository secrets. Steps 1 to 5 together close the finding for `:latest` only once `stg` and `beta` are published to repositories of their own, each with Docker Hub credentials that reach only its repository, and each environment has its own `DISPATCH_TOKEN` whose tags the infrastructure repository checks (step 3); until then the `staging` and `development` credentials can still overwrite `:latest` or announce it, and the limit of step 5 stays in any case.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Reviewers follow [REVIEW.md](REVIEW.md).

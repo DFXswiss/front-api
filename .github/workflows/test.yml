@@ -25,3 +25,4 @@ jobs:
       - run: bash test/test-auto-release-pr.sh
       - run: bash test/test-a38-guard.sh
       - run: bash test/test-staging-from-main.sh
+      - run: bash test/test-release-environments.sh

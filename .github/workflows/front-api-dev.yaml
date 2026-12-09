@@ -17,7 +17,23 @@ jobs:
     name: Build and push Docker image (DEV)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
+    # Once an admin has applied README.md, Release environments, the publishing
+    # credentials live only in this environment, and its deployment branch
+    # policy admits only develop; until then they are stored at repository
+    # level. Until beta has a repository of its own, these credentials can also
+    # push :latest (step 3 there).
+    environment: development
     steps:
+      - name: Check publish branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "${REF}" != "refs/heads/develop" ]; then
+            echo "::error::The beta tag publishes only from refs/heads/develop"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
 
