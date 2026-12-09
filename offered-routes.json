@@ -26,14 +26,14 @@
       "usedIn": [
         {
           "repo": "DFXswiss/app",
-          "path": "e2e-stack/compose.yml",
-          "note": "e2e-stack compose healthcheck is GET /version."
+          "path": ".github/workflows/full-stack-e2e.yml",
+          "note": "The on-demand full-stack E2E reads GET /version to record the API commit front-api reaches."
         }
       ],
       "e2e": [
         {
           "unidentified": true,
-          "note": "compose.yml usedIn is a healthcheck, not a frontend UI flow. A frontend E2E that hits GET /version is required before changing this path."
+          "note": "The full-stack E2E reads it in a workflow step, not in a frontend UI flow. A frontend E2E that hits GET /version is required before changing this path."
         }
       ]
     },

@@ -36,6 +36,12 @@ allowlist), `bash test/test-main-from-develop.sh`,
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`,
 `bash test/test-staging-from-main.sh`, and
 `bash test/test-release-environments.sh`.
+The job has `timeout-minutes: 10`, and every other job that starts by itself
+has a limit of 10 minutes or less, except the all-open sweep of the A38 guard
+(45 minutes, set by the pinned guard template; it is no test). This repository has no heavy suite of its own; the full-stack E2E of
+the product runs on demand in the public app repository (its CONTRIBUTING.md,
+"Tests on demand"), with this repository's head of a branch or a pull request
+as override.
 Employees are not required to run it locally; those seven commands are the
 local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
