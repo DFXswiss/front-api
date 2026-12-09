@@ -481,8 +481,11 @@ function proxy(req, res) {
       res.end(body);
     });
   });
+  // Set before p.destroy() cuts the upstream request for a client that went
+  // away, so the "socket hang up" it then reports is not logged as an error.
+  let isClientGone = false;
   p.on('error', (err) => {
-    console.error('proxy error', err.message);
+    if (!isClientGone) console.error('proxy error', err.message);
     if (!canWrite(res)) return;
     res.writeHead(503, {
       'content-type': 'application/json',
@@ -492,8 +495,17 @@ function proxy(req, res) {
     res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
   });
   res.on('finish', () => p.destroy());
-  res.on('close', () => p.destroy());
-  req.on('aborted', () => p.destroy());
+  res.on('close', () => {
+    // A response closed before it ended: the client went away.
+    if (!res.writableEnded) isClientGone = true;
+    p.destroy();
+  });
+  // An aborted request also closes its response; the flag is set here too so
+  // the result does not depend on the order of the two events.
+  req.on('aborted', () => {
+    isClientGone = true;
+    p.destroy();
+  });
   req.pipe(p);
 }
 
