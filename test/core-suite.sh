@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# Pin test, build, unit tests with the 100% coverage gate and the architecture
+# check of the shared core package packages/core (@dfx.swiss/api-core).
+# test/test-server.sh runs this suite as its arm core_package; it is no
+# test/test-*.sh command of its own (CONTRIBUTING.md, Build & Test).
+#
+# Arms:
+#   package manifest: name, version, peer, engines, files     core_manifest
+#   test-server.sh runs it; npm ci and the build emit dist      core_build
+#   unit tests with 100% coverage of packages/core/src         core_coverage
+#   src imports only typeorm and relative paths, no env, names core_architecture
+#   the architecture check reports each kind of violation      architecture_self_check
+#   publish workflow: trusted publishing, main, time limit     core_publish
+#   first publish step refuses every ref except main           publish_branch
+#   root coverage leaves packages/ to the core's own gate      coverage_scope
+#   README documents the package, its limits and the setup     core_docs
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+core="$repo_root/packages/core"
+core_pkg="$core/package.json"
+publish_wf="$repo_root/.github/workflows/core-publish.yaml"
+manifest="$repo_root/.github/a38.json"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+# core_manifest
+[ -f "$core_pkg" ] || fail "core_manifest: missing packages/core/package.json"
+manifest_check=$(node -e '
+  const pkg = require(process.argv[1]);
+  const problems = [];
+  const expect = (ok, text) => { if (!ok) problems.push(text); };
+  expect(pkg.name === "@dfx.swiss/api-core", "name must be @dfx.swiss/api-core");
+  expect(/^\d+\.\d+\.\d+$/.test(pkg.version), "version must be x.y.z");
+  expect(pkg.license === "MIT", "license must be MIT like the repository");
+  expect(pkg.private !== true, "the package must not be private");
+  expect(JSON.stringify(pkg.files) === JSON.stringify(["dist", "README.md"]), "files must be dist and README.md only");
+  expect(pkg.main === "dist/index.js" && pkg.types === "dist/index.d.ts", "main and types must point to dist");
+  expect(pkg.engines && pkg.engines.node === ">=24 <25", "engines.node must be >=24 <25");
+  expect(JSON.stringify(pkg.peerDependencies) === JSON.stringify({ typeorm: "0.3.27" }), "the only peer dependency must be typeorm 0.3.27");
+  expect(JSON.stringify(pkg.dependencies) === JSON.stringify({ "bignumber.js": "^9.3.1" }), "the only runtime dependency must be bignumber.js 9");
+  expect(pkg.devDependencies && pkg.devDependencies.typeorm === "0.3.27", "the dev typeorm must equal the peer");
+  for (const script of ["build", "test", "check:architecture"]) expect(pkg.scripts && pkg.scripts[script], "script " + script + " missing");
+  console.log(problems.join("; "));
+' "$core_pkg")
+[ -z "$manifest_check" ] || fail "core_manifest: ${manifest_check}"
+[ -f "$core/package-lock.json" ] || fail "core_manifest: packages/core/package-lock.json missing"
+grep -Fq '"version": "0.3.27"' "$core/package-lock.json" || fail "core_manifest: the lockfile must hold typeorm 0.3.27"
+
+# core_publish
+[ -f "$publish_wf" ] || fail "core_publish: missing .github/workflows/core-publish.yaml"
+grep -Fxq '    branches: [main]' "$publish_wf" || fail "core_publish: must publish on push to main"
+grep -Fxq "    paths: ['packages/core/**']" "$publish_wf" || fail "core_publish: push must be limited to packages/core"
+grep -Fxq '  workflow_dispatch:' "$publish_wf" || fail "core_publish: workflow_dispatch missing"
+# job_block NAME: the lines of one job, from its key to the next job key.
+job_block() {
+  awk -v key="  $1:" '$0 == key { inside = 1; print; next } inside && /^  [^ ]/ { exit } inside { print }' "$publish_wf"
+}
+jobs=$(awk '/^jobs:$/ { inside = 1; next } inside && /^[^ ]/ { exit } inside && /^  [A-Za-z0-9_-]+:$/ { name = $0; sub(/:$/, "", name); sub(/^  /, "", name); print name }' "$publish_wf" | tr '\n' ' ')
+[ "$jobs" = 'build publish ' ] || fail "core_publish: the workflow must have exactly the jobs build and publish, got: ${jobs}"
+workflow_head=$(awk '/^jobs:$/ { exit } { print }' "$publish_wf")
+printf '%s\n' "$workflow_head" | grep -Fxq '  contents: read' || fail "core_publish: workflow permissions must be contents read"
+if printf '%s\n' "$workflow_head" | grep -Fq 'id-token'; then
+  fail "core_publish: id-token must not be granted at workflow level, only to the publish job"
+fi
+build_job=$(job_block build)
+publish_job=$(job_block publish)
+for job in build publish; do
+  block=$(job_block "$job")
+  printf '%s\n' "$block" | grep -Fxq '    runs-on: ubuntu-latest' || fail "core_publish: job ${job} must run on ubuntu-latest"
+  # build then publish: 4 + 4 minutes stays under ten.
+  printf '%s\n' "$block" | grep -Fxq '    timeout-minutes: 4' || fail "core_publish: job ${job} must end within 4 minutes"
+  printf '%s\n' "$block" | grep -Fxq '          node-version: "24"' || fail "core_publish: job ${job} must use node 24"
+  node -e '
+    const [file, job] = process.argv.slice(1);
+    const excluded = require(file).exclusions.some((e) => e.workflow === ".github/workflows/core-publish.yaml" && e.job === job && e.reason);
+    process.exitCode = excluded ? 0 : 1;
+  ' "$manifest" "$job" || fail "core_publish: .github/a38.json must exclude the job ${job} of core-publish.yaml"
+done
+# build: no OIDC token and no environment; it tests and packs the package.
+if printf '%s\n' "$build_job" | grep -Eq 'id-token|environment:|registry-url|npm publish'; then
+  fail "core_publish: the build job must not get the OIDC token, the environment or publish"
+fi
+printf '%s\n' "$build_job" | grep -Fxq '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1' || fail "core_publish: the build job must check out with the pinned checkout action"
+printf '%s\n' "$build_job" | grep -Fxq '          persist-credentials: false' || fail "core_publish: the build checkout must not persist credentials"
+if grep -E '^[[:space:]-]*uses:' "$publish_wf" | grep -Ev 'uses: [^@[:space:]]+@[0-9a-f]{40} # v[0-9.]+$'; then
+  fail "core_publish: every action must be pinned to a full commit SHA with its tag as comment"
+fi
+for step in 'npm ci --no-audit --no-fund' 'npm run build' 'npm test' 'npm run check:architecture' 'npm pack --pack-destination ../../core-package'; do
+  printf '%s\n' "$build_job" | grep -Fxq "      - run: ${step}" || fail "core_publish: build step ${step} missing"
+  printf '%s\n' "$build_job" | grep -Fx -A1 "      - run: ${step}" | grep -Fxq '        working-directory: packages/core' || fail "core_publish: build step ${step} must run in packages/core"
+done
+printf '%s\n' "$build_job" | grep -Fxq '      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2' || fail "core_publish: the build job must upload the tarball"
+printf '%s\n' "$build_job" | grep -Fxq '          path: core-package/*.tgz' || fail "core_publish: the artifact must be the packed tarball"
+printf '%s\n' "$build_job" | grep -Fxq '          if-no-files-found: error' || fail "core_publish: a missing tarball must fail the build"
+# publish: needs build, environment, id-token, publishes the built tarball.
+printf '%s\n' "$publish_job" | grep -Fxq '    needs: build' || fail "core_publish: publish must need build"
+printf '%s\n' "$publish_job" | grep -Fxq '    environment: npm-publish' || fail "core_publish: environment npm-publish missing"
+printf '%s\n' "$publish_job" | grep -Fxq '      id-token: write' || fail "core_publish: id-token write missing on the publish job (trusted publishing)"
+printf '%s\n' "$publish_job" | grep -Fxq '      contents: read' || fail "core_publish: publish job permissions must be contents read"
+printf '%s\n' "$publish_job" | grep -Fxq '          registry-url: https://registry.npmjs.org' || fail "core_publish: registry-url missing"
+printf '%s\n' "$publish_job" | grep -Fxq '      - run: npm install -g npm@^11.5.1' || fail "core_publish: npm must be raised to 11.5.1 or newer within major 11 for trusted publishing"
+if grep -Fq 'npm@latest' "$publish_wf"; then
+  fail "core_publish: npm must be pinned to a major, not @latest"
+fi
+if printf '%s\n' "$publish_job" | grep -Eq 'actions/checkout|npm ci|npm install [^-]|npm run'; then
+  fail "core_publish: the publish job must not check out or run the package's code and dependencies"
+fi
+printf '%s\n' "$publish_job" | grep -Fxq '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2' || fail "core_publish: the publish job must download the built tarball"
+printf '%s\n' "$publish_job" | grep -Fxq '          name: core-package' || fail "core_publish: the publish job must download the core-package artifact"
+printf '%s\n' "$publish_job" | grep -Fq 'npm view "${name}@${version}" version' || fail "core_publish: must skip a version that is already published"
+printf '%s\n' "$publish_job" | grep -Fxq '          npm publish "${tarball}" --access public --provenance' || fail "core_publish: publish command missing"
+
+# publish_branch: like the image workflows, the first step of the publish job
+# refuses every ref except main, before any publish.
+first_step=$(printf '%s\n' "$publish_job" | awk '/^    steps:$/ { inside = 1; next } inside && /^      - / { print; exit }')
+[ "$first_step" = '      - name: Check publish branch' ] || fail "publish_branch: the first step must be Check publish branch, got: ${first_step}"
+guard_block=$(awk '/^      - name: Check publish branch$/ { inside = 1; print; next } inside && /^      - / { exit } inside { print }' "$publish_wf")
+printf '%s\n' "$guard_block" | grep -Fxq '          REF: ${{ github.ref }}' || fail "publish_branch: the guard must read REF from github.ref"
+printf '%s\n' "$guard_block" | grep -Fq 'if [ "${REF}" != "refs/heads/main" ]; then' || fail "publish_branch: the guard must refuse refs other than main"
+printf '%s\n' "$guard_block" | grep -Fq 'echo "::error::The core package publishes only from refs/heads/main"' || fail "publish_branch: refusal message missing"
+printf '%s\n' "$guard_block" | grep -Fxq '            exit 1' || fail "publish_branch: the guard must exit 1"
+if printf '%s\n' "$guard_block" | grep -E '^ +(if|continue-on-error|working-directory):'; then
+  fail "publish_branch: the guard step must not be skipped, ignored or depend on the checkout"
+fi
+grep -Fq '`npm-publish`: deployment branch `main`' "$repo_root/README.md" || fail "publish_branch: README Release environments must list npm-publish with branch main"
+if grep -Eiq 'secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN' "$publish_wf"; then
+  fail "core_publish: trusted publishing reads no token secret"
+fi
+if grep -E '^[[:space:]]+(if|continue-on-error):' "$publish_wf"; then
+  fail "core_publish: a skipped or ignored step would publish unchecked code"
+fi
+
+# coverage_scope
+grep -Fq '"packages/**"' "$repo_root/.c8rc.json" || fail "coverage_scope: root .c8rc.json must leave packages/ to the core gate"
+grep -Fq -- "--exclude='packages/**'" "$repo_root/CONTRIBUTING.md" || fail "coverage_scope: CONTRIBUTING exclude list must name packages/**"
+grep -Fq 'packages/core has its own 100% gate' "$repo_root/CONTRIBUTING.md" || fail "coverage_scope: CONTRIBUTING must say why packages/ is excluded"
+grep -Fq '"lines": 100' "$core/.c8rc.json" || fail "coverage_scope: core lines 100 missing"
+grep -Fq '"functions": 100' "$core/.c8rc.json" || fail "coverage_scope: core functions 100 missing"
+grep -Fq '"branches": 100' "$core/.c8rc.json" || fail "coverage_scope: core branches 100 missing"
+grep -Fq '"statements": 100' "$core/.c8rc.json" || fail "coverage_scope: core statements 100 missing"
+grep -Fq '"all": true' "$core/.c8rc.json" || fail "coverage_scope: core all missing"
+grep -Fq '"check-coverage": true' "$core/.c8rc.json" || fail "coverage_scope: core check-coverage missing"
+
+# core_docs
+core_readme="$core/README.md"
+[ -f "$core_readme" ] || fail "core_docs: packages/core/README.md missing"
+grep -Fq '"name": "@dfx.swiss/api-core"' "$core/package-lock.json" || fail "core_manifest: the lockfile must name @dfx.swiss/api-core"
+if grep -rFq '@dfx.swiss/core' "$core/README.md" "$repo_root/README.md" "$repo_root/CONTRIBUTING.md" "$publish_wf" "$core_pkg" "$core/package-lock.json"; then
+  fail "core_docs: the npm name @dfx.swiss/core belongs to another package; use @dfx.swiss/api-core"
+fi
+for text in '@dfx.swiss/api-core' 'Blockchain values outside the enum' '## What never goes into this package' '## Versioning' '## One-time setup' 'core-publish.yaml' 'npm-publish' 'DFXswiss/front-api' 'reflect-metadata'; do
+  grep -Fq "$text" "$core_readme" || fail "core_docs: packages/core/README.md must name ${text}"
+done
+grep -Fq '## Shared core package' "$repo_root/README.md" || fail "core_docs: README must describe the core package"
+grep -Fq 'packages/core/README.md' "$repo_root/README.md" || fail "core_docs: README must point to packages/core/README.md"
+
+# core_build: test/test-server.sh runs this suite as its arm core_package, so
+# the test job and npm test run it.
+grep -Fq 'bash "$repo_root/test/core-suite.sh" || fail "core_package:' "$repo_root/test/test-server.sh" || fail "core_build: test/test-server.sh must run test/core-suite.sh as arm core_package"
+grep -Fq '`core_package`' "$repo_root/CONTRIBUTING.md" || fail "core_build: CONTRIBUTING must say that test/test-server.sh runs the core suite"
+
+cd "$core"
+npm ci --no-audit --no-fund || fail "core_build: npm ci failed"
+npm run build || fail "core_build: build failed"
+[ -f dist/index.js ] || fail "core_build: dist/index.js missing"
+[ -f dist/index.d.ts ] || fail "core_build: dist/index.d.ts missing"
+packed=$(npm pack --dry-run --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{console.log(JSON.parse(s)[0].files.map((f)=>f.path).join("\n"))})')
+if printf '%s\n' "$packed" | grep -Ev '^(dist/.*|README\.md|package\.json|LICENSE)$'; then
+  fail "core_build: the package must contain only dist, README.md and package.json"
+fi
+
+# core_coverage
+npm test || fail "core_coverage: unit tests or the 100% coverage gate failed"
+
+# core_architecture
+npm run check:architecture || fail "core_architecture: packages/core/src breaks the architecture rules"
+allowlist_check=$(node -e '
+  const denylist = require(process.argv[1]);
+  const problems = [];
+  if (JSON.stringify(denylist.allowedPackages) !== JSON.stringify(["typeorm", "bignumber.js"])) problems.push("allowedPackages must be typeorm and bignumber.js");
+  const words = denylist.allowedWords.map((entry) => entry.file + ":" + entry.word);
+  if (JSON.stringify(words) !== JSON.stringify(["src/entity/realunit.enum.ts:sanction"])) problems.push("allowedWords must lift only sanction in src/entity/realunit.enum.ts");
+  if (!denylist.allowedWords.every((entry) => entry.reason)) problems.push("every allowedWords entry needs a reason");
+  console.log(problems.join("; "));
+' "$core/architecture/denylist.json")
+[ -z "$allowlist_check" ] || fail "core_architecture: ${allowlist_check}"
+# The file with the lifted word holds enums only, so it can carry no rule.
+if grep -Ev '^(export enum [A-Za-z]+ \{|  [A-Z_0-9]+ = '"'"'[A-Za-z0-9]+'"'"',|\}|)$' src/entity/realunit.enum.ts; then
+  fail "core_architecture: src/entity/realunit.enum.ts must hold enum members only"
+fi
+fixtures=$(mktemp -d)
+trap 'rm -rf "$fixtures"' EXIT
+# The published README describes the forbidden areas and shows imports, so
+# only the internal names apply to it.
+mkdir -p "$fixtures/readme"
+cp README.md "$fixtures/readme/README.md"
+readme_check=$(node scripts/check-architecture.js "$fixtures/readme" 2>&1 || true)
+if printf '%s\n' "$readme_check" | grep -E 'FAIL internal_name:'; then
+  fail "core_architecture: packages/core/README.md names an internal system"
+fi
+
+# architecture_self_check: each fixture must fail with its arm.
+expect_violation() {
+  local name=$1 arm=$2 content=$3 out
+  mkdir -p "$fixtures/$name"
+  printf '%s\n' "$content" >"$fixtures/$name/file.ts"
+  if out=$(node scripts/check-architecture.js "$fixtures/$name" 2>&1); then
+    fail "architecture_self_check: ${name} must fail, got: ${out}"
+  fi
+  printf '%s\n' "$out" | grep -Fq "FAIL ${arm}:" || fail "architecture_self_check: ${name} must be reported as ${arm}, got: ${out}"
+}
+expect_violation nest import "import { Injectable } from '@nestjs/common';"
+expect_violation node-builtin import "import fs from 'node:fs';"
+expect_violation require import "const x = require('axios');"
+expect_violation dynamic import "const name = 'x'; void import(name);"
+expect_violation reexport import "export * from 'class-validator';"
+# The fixtures below hold literal template literals, not shell expansions.
+# shellcheck disable=SC2016
+{
+  expect_violation template-require import 'const fs = require(`node:${'"'"'fs'"'"'}`);'
+  expect_violation template-import import 'export * from `${name}`;'
+  expect_violation require-alias dynamic_code "const r = require; r('node:fs');"
+  expect_violation global-process dynamic_code "export const env = (globalThis as any)['pro' + 'cess'].env;"
+  expect_violation global-node dynamic_code "export const env = (global as any).process;"
+  expect_violation eval dynamic_code "export const value = eval('1 + 1');"
+  expect_violation new-function dynamic_code "export const value = new Function('return 1')();"
+  expect_violation module-require dynamic_code "export const load = module.require;"
+  expect_violation arrow-constructor dynamic_code "export const env = (() => 0).constructor('return glob' + 'alThis.pro' + 'cess.env')();"
+  expect_violation array-constructor dynamic_code "export const one = [].constructor.constructor('return 1')();"
+  expect_violation index-constructor dynamic_code "export const one = ({})['constructor'];"
+}
+expect_violation env environment "export const url = process.env.BACKEND_URL;"
+expect_violation env-index environment "export const url = process['env'];"
+expect_violation private-10 internal_name "export const host = '10.1.2.3';"
+expect_violation private-172 internal_name "export const host = '172.20.0.5';"
+expect_violation private-192 internal_name "export const host = '192.168.1.10';"
+expect_violation internal-domain internal_name "export const host = 'db.internal';"
+expect_violation secret-store internal_name "// read it from the Vault"
+expect_violation env-host internal_name "export const host = 'dev-service.example';"
+expect_violation credential internal_name "const password = 'x';"
+expect_violation aml forbidden_word "export const amlRule = 1;"
+expect_violation sanction forbidden_word "export class SanctionList {}"
+expect_violation scorechain forbidden_word "export const SCORECHAIN_URL = '';"
+expect_violation ikna forbidden_word "export const iknaCheck = true;"
+expect_violation liquidity forbidden_word "export function getLiquidity() {}"
+expect_violation payout forbidden_word "export const payoutOrder = 1;"
+expect_violation risk forbidden_word "export const riskLevel = 1;"
+mkdir -p "$fixtures/clean"
+printf '%s\n' "import { Column } from 'typeorm';" "import { BigNumber } from 'bignumber.js';" "import { x } from './x';" "void BigNumber;" "export const iban = x; export const ibanAllowed = Column;" >"$fixtures/clean/file.ts"
+node scripts/check-architecture.js "$fixtures/clean" >/dev/null || fail "architecture_self_check: a clean file must pass"
+mkdir -p "$fixtures/empty"
+if node scripts/check-architecture.js "$fixtures/empty" >/dev/null 2>&1; then
+  fail "architecture_self_check: an empty directory must fail"
+fi
+
+echo "ok front-api core"
