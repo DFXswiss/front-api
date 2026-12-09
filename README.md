@@ -91,6 +91,10 @@ Each publishing job names its environment and first runs `Check publish branch`,
 
 Until steps 1 to 4 are done, a write collaborator can still start the PRD workflow from any branch with the repository secrets. Steps 1 to 5 together close the finding for `:latest` only once `stg` and `beta` are published to repositories of their own, each with Docker Hub credentials that reach only its repository, and each environment has its own `DISPATCH_TOKEN` whose tags the infrastructure repository checks (step 3); until then the `staging` and `development` credentials can still overwrite `:latest` or announce it, and the limit of step 5 stays in any case.
 
+## Shared core package
+
+`packages/core` is the npm package `@dfx.swiss/core`: TypeORM entity base classes with the public columns of the shared tables (language, country, fiat, asset), the DTOs of their public routes and the mappers that build them, with the same JSON as the upstream HTTP backend. This process and the upstream backend consume the same package, so both answer those routes with the same bytes; this process does not use it yet. The package never holds AML, risk or sanction rules, bank matching, payout or liquidity logic, integrations, secrets or internal names; an architecture check enforces this. A merge into `main` that changes `packages/core` publishes a new version through `core-publish.yaml` (npm Trusted Publishing, no token). See [packages/core/README.md](packages/core/README.md) for its rules, versioning and the one-time setup on npmjs.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Reviewers follow [REVIEW.md](REVIEW.md).

@@ -1,0 +1,46 @@
+name: core publish
+
+# Publishes packages/core as @dfx.swiss/core to npmjs with npm Trusted
+# Publishing (OIDC): no token secret exists for it. The trusted publisher on
+# npmjs names this repository, this workflow file and the environment
+# npm-publish (packages/core/README.md, One-time setup).
+on:
+  push:
+    branches: [main]
+    paths: ['packages/core/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-publish
+    defaults:
+      run:
+        working-directory: packages/core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@latest
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run check:architecture
+      - name: Publish when the version is new
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if npm view "${name}@${version}" version >/dev/null 2>&1; then
+            echo "${name}@${version} is already published"
+            exit 0
+          fi
+          npm publish --access public --provenance
