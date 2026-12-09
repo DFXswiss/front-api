@@ -77,8 +77,8 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   guard run of the same head (3): 9 minutes. The guard has 3 minutes per
   event; only the scheduled or dispatched sweep of all open pull requests
   has 45.
-- A push to `staging` starts `front-api STG` (2, may queue: 2 + 2) and
-  `Auto Release PR`.
+- A push to `staging` starts `test` (3, a group of its own), `front-api STG`
+  (2, may queue: 2 + 2) and `Auto Release PR`.
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4).
 - After a published image, the image jobs notify the deployment environment
@@ -100,8 +100,8 @@ the exact limit of every job.
 The job that runs pull request code (`test`) reads no secret, gets a
 read-only token (`contents: read`) and checks out without persisted
 credentials; `Release source branch` also has a read-only token, reads no
-secret and checks out without persisted credentials. The one deliberate exception with a write token on pull request
-events is the A38 guard (`a38-guard.yml`): it runs on `pull_request_target`
+secret and checks out without persisted credentials. The one deliberate
+exception with a write token on pull request events is the A38 guard (`a38-guard.yml`): it runs on `pull_request_target`
 and `issue_comment` with the write scopes its guide requires, but it is a
 trusted action pinned to a reviewed commit and checks out and runs no pull
 request code.
@@ -109,7 +109,7 @@ request code.
 Every action from outside this repository is pinned to a full commit SHA.
 Third-party actions carry their tag as a comment; the guard is pinned to its
 reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
-`test/test-a38-guard.sh` pins these rules and the two chain sums.
+`test/test-a38-guard.sh` pins these rules, the pull request chain sum and the two queue sums.
 
 ## Git & PRs
 
