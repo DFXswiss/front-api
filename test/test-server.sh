@@ -275,9 +275,9 @@ grep -Fq 'the DFX feature configuration model' "$repo_root/CONTRIBUTING.md" || f
 # unordered query, the feature as upper bound, the env list only narrowing,
 # and a request path that never waits on the database.
 grep -Fq "@Entity('country')" "$entities_ts" || fail "db_routes: CountryEntity must be declared on table country"
-grep -Fq 'class CountryEntity extends CountryBase {}' "$entities_ts" || fail "db_routes: CountryEntity must extend CountryBase of @dfx.swiss/core"
+grep -Fq 'class CountryEntity extends CountryBase {}' "$entities_ts" || fail "db_routes: CountryEntity must extend CountryBase of @dfx.swiss/api-core"
 grep -Fq "@Entity('language')" "$entities_ts" || fail "db_routes: LanguageEntity must be declared on table language"
-grep -Fq 'class LanguageEntity extends LanguageBase {}' "$entities_ts" || fail "db_routes: LanguageEntity must extend LanguageBase of @dfx.swiss/core"
+grep -Fq 'class LanguageEntity extends LanguageBase {}' "$entities_ts" || fail "db_routes: LanguageEntity must extend LanguageBase of @dfx.swiss/api-core"
 grep -Fq 'synchronize: false,' "$data_source_ts" || fail "db_routes: the database must never be synchronized"
 grep -Fq 'migrationsRun: false,' "$data_source_ts" || fail "db_routes: no migration may run"
 grep -Fq 'migrations: [],' "$data_source_ts" || fail "db_routes: no migration may be registered"
@@ -308,7 +308,7 @@ if echo "$answer_listed" | grep -Eq 'await|\.then\('; then
 fi
 grep -Fq 'const buf = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body, null, 2) ' "$src/http/response.ts" || fail "db_routes: a serialized body must be sent byte for byte (compact like the upstream)"
 grep -Fq '"typeorm": "0.3.27"' "$pkg" || fail "db_routes: typeorm must be 0.3.27 like the core peer"
-grep -Fq '"@dfx.swiss/core": "0.1.0"' "$pkg" || fail "db_routes: the process must depend on the core package"
+grep -Fq '"@dfx.swiss/api-core": "0.1.0"' "$pkg" || fail "db_routes: the process must depend on the core package"
 grep -Fq '`FRONT_API_DB_ROUTES`' "$repo_root/README.md" || fail "db_routes: README must document FRONT_API_DB_ROUTES"
 grep -Fq 'only narrow' "$repo_root/README.md" || fail "db_routes: README must say the list only narrows the feature"
 grep -Fq 'Database routes' "$repo_root/CONTRIBUTING.md" || fail "db_routes: CONTRIBUTING must state the rules of the database routes"

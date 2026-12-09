@@ -72,6 +72,7 @@ export class AssetDtoMapper {
       instantSellable: asset.instantSellable && context.available,
       cardBuyable: false,
       cardSellable: false,
+      // Passed through unchanged, also a stored value outside the enum.
       blockchain: asset.blockchain,
       sortOrder: asset.sortOrder,
     };

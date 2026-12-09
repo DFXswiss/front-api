@@ -63,6 +63,9 @@ export abstract class AssetBase extends CoreEntity {
   @Column({ default: false })
   personalIbanEnabled: boolean;
 
+  // The column is a plain varchar(256); the Blockchain enum is not a database
+  // constraint. A stored value outside the enum is read as it is, and
+  // AssetDtoMapper passes it through unchanged.
   @Column({ length: 256, default: Blockchain.BITCOIN })
   blockchain: Blockchain;
 

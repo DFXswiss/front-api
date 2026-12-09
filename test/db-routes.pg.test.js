@@ -10,7 +10,7 @@
 
 const http = require('http');
 const { Client } = require('pg');
-const { CountryDtoMapper, LanguageDtoMapper } = require('@dfx.swiss/core');
+const { CountryDtoMapper, LanguageDtoMapper } = require('@dfx.swiss/api-core');
 const { loadFrontApi, withEnv, dist } = require('./support/front-api');
 
 const { openDataSource } = dist('db-read/data-source.js');

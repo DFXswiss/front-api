@@ -111,7 +111,7 @@ excluded only because packages/core has its own 100% gate
 - Merging into `main` publishes the production image tag; that merge is a human
   decision.
 - A merge into `main` that changes `packages/core` also publishes the shared
-  core package `@dfx.swiss/core` to npmjs (`core-publish.yaml`), once per
+  core package `@dfx.swiss/api-core` to npmjs (`core-publish.yaml`), once per
   version: raise its version in the pull request that changes it
   (packages/core/README.md, Versioning).
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
@@ -287,7 +287,7 @@ Missing any applicable item = changes requested.
   `BACKEND_URL`. Every connection is capped (acquire 90 ms,
   `statement_timeout` 90 ms, at most 4 connections), and the boot never
   waits on the database. The entities are read-only declarations on the base
-  classes of `@dfx.swiss/core`: no `synchronize`, no migrations, no writes;
+  classes of `@dfx.swiss/api-core`: no `synchronize`, no migrations, no writes;
   a read selects exactly the columns its mapper reads and keeps the
   upstream's query shape (no order of its own), and the body is the mapper's
   output serialized compactly like the upstream's. A new database route

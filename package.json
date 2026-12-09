@@ -10,14 +10,14 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "build": "npm run build -w @dfx.swiss/core && rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "npm run build -w @dfx.swiss/api-core && rm -rf dist && tsc -p tsconfig.build.json",
     "prestart": "npm run build",
     "start": "node scripts/start-local.js",
     "test": "bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-main-from-develop.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-staging-from-main.sh && bash test/test-release-environments.sh && bash test/test-core.sh",
     "coverage:report": "c8 --check-coverage report"
   },
   "dependencies": {
-    "@dfx.swiss/core": "0.1.0",
+    "@dfx.swiss/api-core": "0.1.0",
     "@nestjs/common": "^9.4.3",
     "@nestjs/core": "^9.4.3",
     "@nestjs/platform-express": "^9.4.3",

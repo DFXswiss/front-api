@@ -1,4 +1,4 @@
-# @dfx.swiss/core
+# @dfx.swiss/api-core
 
 Shared core of the DFX API: TypeORM entity base classes with the public columns
 of the shared tables, the DTOs of their public routes, and the mappers that
@@ -28,7 +28,7 @@ that subclass:
 ```ts
 import 'reflect-metadata';
 import { Entity } from 'typeorm';
-import { LanguageBase, LanguageDtoMapper } from '@dfx.swiss/core';
+import { LanguageBase, LanguageDtoMapper } from '@dfx.swiss/api-core';
 
 @Entity('language')
 export class Language extends LanguageBase {}
@@ -50,6 +50,14 @@ Values the package cannot know come from the consumer as a context argument:
   `toDetailDto(asset, { ..., minVolume, maxVolume })`: the explorer link, whether
   the product switch of the asset's blockchain is on, whether the blockchain is
   open for selling in the environment, and the volume limits in CHF.
+
+### Blockchain values outside the enum
+
+`Blockchain` equals the backend's enum and gets no other values. It is not a
+database constraint: the `blockchain` column is a plain `varchar(256)`, and
+stored rows may hold a value the enum lacks. The entity reads such a value as
+it is, and `AssetDtoMapper` passes it through unchanged, as the backend does
+(a unit test pins this).
 
 The DTO classes carry no Swagger or validation decorators, so the package stays
 free of any web framework. A consumer that documents its API keeps its own
@@ -101,7 +109,7 @@ already. The workflow can also be started by hand (`workflow_dispatch`).
 
 An owner of the npm organization `dfx.swiss` does this once on npmjs:
 
-1. Create the package `@dfx.swiss/core` (public): npmjs sets a trusted
+1. Create the package `@dfx.swiss/api-core` (public): npmjs sets a trusted
    publisher only on a package that exists, so the owner publishes the first
    version by hand from a clean checkout of `main`
    (`npm ci && npm run build && npm publish --access public` in

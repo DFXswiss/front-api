@@ -10,7 +10,7 @@
 
 const http = require('http');
 const { loadFrontApi, withEnv, dist } = require('./support/front-api');
-const { COUNTRY_DTO_COLUMNS, CountryDtoMapper, LanguageDtoMapper } = require('@dfx.swiss/core');
+const { COUNTRY_DTO_COLUMNS, CountryDtoMapper, LanguageDtoMapper } = require('@dfx.swiss/api-core');
 
 const dbRoutes = dist('db-read/db-routes.js');
 const { CountryEntity, LanguageEntity } = dist('db-read/entities.js');
@@ -229,8 +229,8 @@ async function main() {
   if (!sameJson(Object.keys(languages[0]), ['id', 'name', 'symbol', 'foreignName', 'enable'])) fail('language body keys and order');
   if (!sameJson(countries.map((c) => c.id), [2, 1]) || !sameJson(languages.map((l) => l.id), [3, 1])) fail('row order must be the order the database returns');
   if (countries[1].foreignName !== null) fail('a NULL column stays null');
-  if (!(CountryEntity.prototype instanceof require('@dfx.swiss/core').CountryBase)) fail('CountryEntity must extend CountryBase');
-  if (!(LanguageEntity.prototype instanceof require('@dfx.swiss/core').LanguageBase)) fail('LanguageEntity must extend LanguageBase');
+  if (!(CountryEntity.prototype instanceof require('@dfx.swiss/api-core').CountryBase)) fail('CountryEntity must extend CountryBase');
+  if (!(LanguageEntity.prototype instanceof require('@dfx.swiss/api-core').LanguageBase)) fail('LanguageEntity must extend LanguageBase');
 
   const countryBody = JSON.stringify(CountryDtoMapper.entitiesToDto(countryRows));
   const languageBody = JSON.stringify(LanguageDtoMapper.entitiesToDto(languageRows));

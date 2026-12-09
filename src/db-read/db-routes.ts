@@ -1,4 +1,4 @@
-import { COUNTRY_DTO_COLUMNS, CountryDtoMapper, LanguageDtoMapper } from '@dfx.swiss/core';
+import { COUNTRY_DTO_COLUMNS, CountryDtoMapper, LanguageDtoMapper } from '@dfx.swiss/api-core';
 import { DataSource, FindOptionsSelect } from 'typeorm';
 import { CountryEntity, LanguageEntity } from './entities';
 
@@ -10,7 +10,7 @@ export function selectColumns<T>(columns: readonly string[]): FindOptionsSelect<
 }
 
 // One database route: reads its rows and maps them with the mapper of
-// @dfx.swiss/core to the DTO list the upstream backend returns.
+// @dfx.swiss/api-core to the DTO list the upstream backend returns.
 //
 // The row order follows the upstream: it reads these tables with a repository find without an
 // order, so Postgres returns them in the order of a sequential scan of the
