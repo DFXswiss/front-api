@@ -7,7 +7,7 @@
 // a prefix boundary and a path outside the allowlist are crossed with method,
 // Authorization (absent, empty, set), query string (none, empty, set) and
 // swagger snapshot (none, loaded). The expected outcome comes from the rules in
-// CONTRIBUTING.md, written out here independently of server.js:
+// CONTRIBUTING.md, written out here independently of the code in src/:
 //
 //   local  = GET or HEAD, no Authorization header at all, no `?` in the URL,
 //            and the exact path can be filled here (exact path, prefix itself,
@@ -23,6 +23,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const { loadFrontApi } = require('./support/front-api');
 
 function fail(msg) {
   console.error('FAIL: routing_matrix:', msg);
@@ -81,7 +82,7 @@ async function main() {
   const stubPort = await listen(stub);
   process.env.BACKEND_URL = 'http://127.0.0.1:' + stubPort;
   delete process.env.SQL_HOST;
-  const s = require('../server.js');
+  const s = await loadFrontApi();
   const { CACHE_PREFIXES, EXACT_GET_PATHS, DERIVED_GET_PATHS, isKnownLocalRequest, putCache, cache, setSwaggerSpec, server } = s;
 
   // Inventory: the rows of offered-routes.json, not a second hand-written list.
@@ -205,6 +206,7 @@ async function main() {
     setSwaggerSpec(null);
     cache.clear();
     await close(server);
+    await s.app.close();
     await close(stub);
   }
 

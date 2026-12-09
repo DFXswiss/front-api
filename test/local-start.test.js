@@ -7,9 +7,9 @@ function fail(msg) {
   process.exit(1);
 }
 
-process.env.BACKEND_URL = 'http://127.0.0.1:9';
+const { dist } = require('./support/front-api');
 
-const server = require('../server.js');
+const allowlist = dist('listed-route/allowlist.js');
 const { PREFIXES, createLocalBackend } = require('../scripts/local-backend.js');
 const {
   shouldStartLocalBackend,
@@ -66,8 +66,8 @@ function close(serverToClose) {
 
 async function main() {
   assert(
-    JSON.stringify(PREFIXES) === JSON.stringify(server.CACHE_PREFIXES),
-    'PREFIXES must match server.CACHE_PREFIXES',
+    JSON.stringify(PREFIXES) === JSON.stringify(allowlist.CACHE_PREFIXES),
+    'PREFIXES must match CACHE_PREFIXES of src/listed-route/allowlist.ts',
   );
 
   assert(shouldStartLocalBackend({}) === true, 'missing BACKEND_URL must start stub');

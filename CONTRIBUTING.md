@@ -19,14 +19,19 @@ this file was applied fully and correctly.
 
 ## Build & Test
 
-Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the seven bash commands documented below.
+This process is a NestJS application in TypeScript. Production code lives in
+`src/` (one Nest module per concern) and is compiled to `dist/` with
+`npm run build`; `src/main.ts` is the process entry. The test suite runs
+against the compiled `dist/`.
 
-The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
+Use `npm start` for a one-command local start (after `npm ci`; it builds `dist/` first). It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the eight bash commands documented below.
+
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `bash test/test-core.sh`). Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
 ```text
---exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'
+--exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'
 ```
 
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
@@ -34,16 +39,19 @@ The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
 allowlist), `bash test/test-main-from-develop.sh`,
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`,
-`bash test/test-staging-from-main.sh`, and
-`bash test/test-release-environments.sh`.
+`bash test/test-staging-from-main.sh`,
+`bash test/test-release-environments.sh`, and `bash test/test-core.sh`
+(the shared core package: build, unit tests with its own 100% coverage gate,
+architecture check and the pins of its publish workflow).
 The job has `timeout-minutes: 10`, and every other job that starts by itself
 has a limit of 10 minutes or less, except the all-open sweep of the A38 guard
 (45 minutes, set by the pinned guard template; it is no test). This repository has no heavy suite of its own; the full-stack E2E of
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
-Employees are not required to run it locally; those seven commands are the
-local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
+Employees are not required to run it locally; those eight commands are the
+local equivalent (`npm ci` first if `c8` or `typescript` is missing; the
+scripts that need `dist/` build it). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
 `ci:full` label.
 
@@ -55,16 +63,21 @@ bash test/test-auto-release-pr.sh
 bash test/test-a38-guard.sh
 bash test/test-staging-from-main.sh
 bash test/test-release-environments.sh
+bash test/test-core.sh
 ```
 
-Every production JavaScript file must stay at **100% statement, branch,
+Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
-(see `.c8rc.json`: `--all --include='**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'`,
+(see `.c8rc.json`: `--all --include='dist/**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'`,
 and 100 on all four metrics). A result below 100% on any metric turns the
-`test` job red. `--all` plus that include/exclude pulls every new `*.js` file
-outside `test/` and `scripts/` into the report at 0% until tests exist.
-Production code must not be listed in `--exclude`; `scripts/` remains the
-documented exception exclude.
+`test` job red. `dist/` is the build output of `src/` (`tsconfig.json`:
+`rootDir` `src`, `outDir` `dist`, source maps on), so `--all` plus that
+include/exclude pulls every new `*.ts` file in `src/` into the report at 0%
+until tests exist. Production code must not be listed in `--exclude`;
+`scripts/` remains the documented exception exclude, and `packages/**` is
+excluded only because packages/core has its own 100% gate
+(`packages/core/.c8rc.json`, all four metrics, enforced by
+`bash test/test-core.sh`).
 
 ## Git & PRs
 
@@ -85,6 +98,10 @@ documented exception exclude.
   forks even if the branch is named `develop`.
 - Merging into `main` publishes the production image tag; that merge is a human
   decision.
+- A merge into `main` that changes `packages/core` also publishes the shared
+  core package `@dfx.swiss/core` to npmjs (`core-publish.yaml`), once per
+  version: raise its version in the pull request that changes it
+  (packages/core/README.md, Versioning).
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
   environment (`production`, `staging` or `development`) and starts with a
   `Check publish branch` step that refuses every ref except that environment's
@@ -143,14 +160,15 @@ When applicable, every pull request must include:
    affected (`BACKEND_URL`, `SQL_*`, `CACHE_*`, `UPSTREAM_*`,
    `REQUEST_TIMEOUT_MS`, `FRONT_API_EXIT_AFTER_BOOT`, `PORT`, `BIND`,
    Dockerfile, `.github/workflows`).
-2. **A pin** in `test/test-server.sh` (`server.js` behaviour),
+2. **A pin** in `test/test-server.sh` (behaviour of the process in `src/`),
    `test/test-main-from-develop.sh` (the main-source gate),
    `test/test-auto-release-pr.sh` (the automatic release-PR body),
    `test/test-staging-from-main.sh` (the staging line and the STG image
    workflow), `test/test-a38-guard.sh` (the A38 guard workflow and its
-   manifest), and/or `test/test-release-environments.sh` (publishing secrets
-   bound to environments and branches) for every behaviour the pull request
-   changes.
+   manifest), `test/test-release-environments.sh` (publishing secrets
+   bound to environments and branches), and/or `test/test-core.sh` (the
+   shared core package, its architecture check and its publish workflow) for
+   every behaviour the pull request changes.
 3. **Swagger allowlist** update when the set of paths this process answers
    itself changes (`isServedPath`, `isLocallyFilledPath`, `CACHE_PREFIXES`).
 4. **`offered-routes.json`** update for every path this process answers
@@ -167,7 +185,7 @@ When applicable, every pull request must include:
    forwarded). Do not name private repositories. Do not name unknown routes.
    Public consumer paths belong in `offered-routes.json`.
 6. **Feature configuration** updates when a feature switch or its selection
-   changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
+   changes (`FEATURE_ENV`, `src/feature/features.ts`, `config/features/`, the Dockerfile
    lines that copy them), with a pin in `test/features.test.js` (arm
    `feature_config` of `test/test-server.sh`).
 
@@ -178,7 +196,8 @@ Missing any applicable item = changes requested.
 - Remove merge markers, commented-out code, and stale comments.
 - Resolve TODO comments if possible.
 - No `console.log` on the production path. `console.error` and boot logs are
-  allowed (this process has no separate logger).
+  allowed (this process logs with `console.error`; the Nest logger prints
+  only its own errors and warnings).
 - Code comments in English.
 
 ## General Principles
@@ -274,7 +293,7 @@ can express it (here: the Node helper and/or grep pins, not a production HTTP
 round-trip). A behaviour change without a new or updated pin is incomplete even
 if CI is green.
 
-There is no production JavaScript in this repository that may ship below 100%
+There is no production code in this repository that may ship below 100%
 coverage. The coverage gate is the CI job, not a review courtesy.
 
 `test/routing-matrix.test.js` (arm `routing_matrix` of `test/test-server.sh`)
@@ -413,9 +432,10 @@ rule set:
   `config/features/loc.json` for local runs. They hold only non-secret boolean
   switches. Connection settings and secrets stay environment variables
   (README.md).
-- **Key set.** `FEATURES` in `features.js` is the one list of feature names.
-  Every file has exactly those keys and only boolean values. This is plain
-  JavaScript, so a test and a boot check take the place of a compile check:
+- **Key set.** `FEATURES` in `src/feature/features.ts` is the one list of
+  feature names. Every file has exactly those keys and only boolean values.
+  The files are JSON read at run time, so a test and a boot check take the
+  place of a compile check:
   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) fails
   on a missing or extra key, a non-boolean value, an unknown environment name,
   and a `stg.json` that differs from `prd.json`; `loc.json` is checked for its
@@ -433,7 +453,8 @@ rule set:
   all-off selection does not read `prd.json`; it stays all off after an
   activation in Production.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
-  from `server.js`, never a file directly. An unknown name throws.
+  of `FeatureService` (`src/feature/feature.service.ts`), never a file
+  directly. An unknown name throws.
 - **New features.** A new feature is `true` in `dev.json` and `false` in
   `stg.json` and `prd.json`, with tests for both positions.
 - **Runtime overrides.** This process has none. One may be added only if it

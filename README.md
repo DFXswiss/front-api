@@ -8,13 +8,14 @@ The target for customer endpoints is [docs/target.md](docs/target.md). That page
 
 ## Run
 
-After cloning the repository, start the front API and its loopback-only HTTP stub with one command:
+The process is a NestJS application written in TypeScript (`src/`, compiled to `dist/`; Node.js 24). After cloning the repository, install the dependencies once, then start the front API and its loopback-only HTTP stub with one command:
 
 ```bash
+npm ci
 npm start
 ```
 
-The default path needs no dependency installation: the start helpers use only the Node.js standard library, and `server.js` loads `pg` only when `SQL_HOST` is set. Run `npm ci` when you want to use the test suite.
+`npm start` builds `dist/` first (`npm run build`). The local stub uses only the Node.js standard library, and the process loads `pg` only when `SQL_HOST` is set. The same `npm ci` installs the test suite.
 
 By default, the front API listens on `http://127.0.0.1:3000` and the stub listens on `http://127.0.0.1:3004`. Set `BACKEND_URL` to use an upstream HTTP backend and skip the local stub:
 
@@ -28,13 +29,13 @@ Local start settings:
 - `BIND` sets the front API bind address and defaults to `127.0.0.1` for `npm start`.
 - `LOCAL_BACKEND_PORT` sets the stub port and defaults to `3004`.
 
-Direct production start does not create a stub and remains available with an explicit upstream HTTP backend:
+Direct production start does not create a stub and remains available with an explicit upstream HTTP backend, after `npm run build`:
 
 ```bash
-BACKEND_URL=http://127.0.0.1:4000 node server.js
+BACKEND_URL=http://127.0.0.1:4000 node dist/main.js
 ```
 
-Direct `node server.js` continues to default `BIND` to `0.0.0.0`; the loopback bind default applies only to `npm start`.
+Direct `node dist/main.js` continues to default `BIND` to `0.0.0.0`; the loopback bind default applies only to `npm start`.
 
 Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
 
@@ -90,6 +91,10 @@ Each publishing job names its environment and first runs `Check publish branch`,
 6. Optional for `production`: add required reviewers and turn on "Prevent self-review".
 
 Until steps 1 to 4 are done, a write collaborator can still start the PRD workflow from any branch with the repository secrets. Steps 1 to 5 together close the finding for `:latest` only once `stg` and `beta` are published to repositories of their own, each with Docker Hub credentials that reach only its repository, and each environment has its own `DISPATCH_TOKEN` whose tags the infrastructure repository checks (step 3); until then the `staging` and `development` credentials can still overwrite `:latest` or announce it, and the limit of step 5 stays in any case.
+
+## Shared core package
+
+`packages/core` is the npm package `@dfx.swiss/core`: TypeORM entity base classes with the public columns of the shared tables (language, country, fiat, asset), the DTOs of their public routes and the mappers that build them, with the same JSON as the upstream HTTP backend. This process and the upstream backend consume the same package, so both answer those routes with the same bytes; this process does not use it yet. The package never holds AML, risk or sanction rules, bank matching, payout or liquidity logic, integrations, secrets or internal names; an architecture check enforces this. A merge into `main` that changes `packages/core` publishes a new version through `core-publish.yaml` (npm Trusted Publishing, no token). See [packages/core/README.md](packages/core/README.md) for its rules, versioning and the one-time setup on npmjs.
 
 ## Contributing
 
