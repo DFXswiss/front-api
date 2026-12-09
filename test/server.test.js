@@ -1299,7 +1299,9 @@ async function main() {
     let out = '';
     child.stdout.on('data', (d) => {
       out += d;
-      if (out.indexOf('listening') >= 0) child.kill('SIGTERM');
+      // The boot prints `db routes: ...` and `listening` in either order; stop
+      // the child only once both are out (the SIGKILL below bounds the wait).
+      if (out.indexOf('listening') >= 0 && out.indexOf('db routes:') >= 0) child.kill('SIGTERM');
     });
     child.stderr.on('data', (d) => {
       out += d;
