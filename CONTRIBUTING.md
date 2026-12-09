@@ -21,7 +21,15 @@ this file was applied fully and correctly.
 
 Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the six bash commands documented below.
 
-The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
+This process is a NestJS application in TypeScript. Production code lives in
+`src/` (one Nest module per concern) and is compiled to `dist/` with
+`npm run build`; `src/main.ts` is the process entry. The test suite runs
+against the compiled `dist/`. `npm start` and the test suite need `npm ci`
+first (it installs `c8` and `typescript`); `npm start` and the scripts that
+need `dist/` build it. Where this file says `server.js` behaviour, it means the
+behaviour of the process in `src/`.
+
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
@@ -55,14 +63,15 @@ bash test/test-a38-guard.sh
 bash test/test-release-environments.sh
 ```
 
-Every production JavaScript file must stay at **100% statement, branch,
+Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
-(see `.c8rc.json`: `--all --include='**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'`,
+(see `.c8rc.json`: `--all --include='dist/**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'`,
 and 100 on all four metrics). A result below 100% on any metric turns the
-`test` job red. `--all` plus that include/exclude pulls every new `*.js` file
-outside `test/` and `scripts/` into the report at 0% until tests exist.
-Production code must not be listed in `--exclude`; `scripts/` remains the
-documented exception exclude.
+`test` job red. `dist/` is the build output of `src/` (`tsconfig.json`:
+`rootDir` `src`, `outDir` `dist`, source maps on), so `--all` plus that
+include/exclude pulls every new `*.ts` file in `src/` into the report at 0%
+until tests exist. Production code must not be listed in `--exclude`;
+`scripts/` remains the documented exception exclude.
 
 ### CI runs
 
@@ -220,7 +229,7 @@ When applicable, every pull request must include:
    forwarded). Do not name private repositories. Do not name unknown routes.
    Public consumer paths belong in `offered-routes.json`.
 6. **Feature configuration** updates when a feature switch or its selection
-   changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
+   changes (`FEATURE_ENV`, `src/feature/features.ts`, `config/features/`, the Dockerfile
    lines that copy them), with a pin in `test/features.test.js` (arm
    `feature_config` of `test/test-server.sh`).
 
@@ -231,7 +240,8 @@ Missing any applicable item = changes requested.
 - Remove merge markers, commented-out code, and stale comments.
 - Resolve TODO comments if possible.
 - No `console.log` on the production path. `console.error` and boot logs are
-  allowed (this process has no separate logger).
+  allowed (this process logs with `console.error`; the Nest logger prints
+  only its own errors and warnings).
 - Code comments in English.
 
 ## General Principles
@@ -327,7 +337,7 @@ can express it (here: the Node helper and/or grep pins, not a production HTTP
 round-trip). A behaviour change without a new or updated pin is incomplete even
 if CI is green.
 
-There is no production JavaScript in this repository that may ship below 100%
+There is no production code in this repository that may ship below 100%
 coverage. The coverage gate is the CI job, not a review courtesy.
 
 `test/routing-matrix.test.js` (arm `routing_matrix` of `test/test-server.sh`)
@@ -466,9 +476,10 @@ rule set:
   `config/features/loc.json` for local runs. They hold only non-secret boolean
   switches. Connection settings and secrets stay environment variables
   (README.md).
-- **Key set.** `FEATURES` in `features.js` is the one list of feature names.
-  Every file has exactly those keys and only boolean values. This is plain
-  JavaScript, so a test and a boot check take the place of a compile check:
+- **Key set.** `FEATURES` in `src/feature/features.ts` is the one list of
+  feature names. Every file has exactly those keys and only boolean values.
+  The files are JSON read at run time, so a test and a boot check take the
+  place of a compile check:
   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) fails
   on a missing or extra key, a non-boolean value, an unknown environment name,
   and a `stg.json` that differs from `prd.json`; `loc.json` is checked for its
@@ -486,7 +497,8 @@ rule set:
   all-off selection does not read `prd.json`; it stays all off after an
   activation in Production.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
-  from `server.js`, never a file directly. An unknown name throws.
+  of `FeatureService` (`src/feature/feature.service.ts`), never a file
+  directly. An unknown name throws.
 - **New features.** A new feature is `true` in `dev.json` and `false` in
   `stg.json` and `prd.json`, with tests for both positions.
 - **Runtime overrides.** This process has none. One may be added only if it

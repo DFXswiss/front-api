@@ -1,0 +1,46 @@
+import { Injectable } from '@nestjs/common';
+import { UpstreamClient } from '../upstream/upstream-client';
+import { CACHE_PREFIXES } from './allowlist';
+import { ListedRouteCacheService } from './listed-route-cache.service';
+import { SwaggerAllowlistService } from './swagger-allowlist.service';
+
+// Background refresh of the swagger snapshot and the listed-route cache. It
+// may ping BACKEND_URL off the request path (outbound wait capped by
+// REQUEST_TIMEOUT_MS, at most 100 ms) and never delays a client response.
+@Injectable()
+export class CacheRefreshService {
+  constructor(
+    private readonly upstream: UpstreamClient,
+    private readonly allowlist: SwaggerAllowlistService,
+    private readonly listedCache: ListedRouteCacheService,
+  ) {}
+
+  cacheRefreshPaths(): string[] {
+    const roots = [...CACHE_PREFIXES];
+    const paths = this.allowlist.swaggerSpec?.paths;
+    if (!paths) return roots;
+    return [...new Set([...roots, ...Object.keys(paths).filter((path) => this.allowlist.isLocallyFilledPath(path) && path !== '/')])];
+  }
+
+  async refreshCache(): Promise<void> {
+    for (const p of this.cacheRefreshPaths()) {
+      try {
+        const got = await this.upstream.getBackendJson(p);
+        if (got.status !== 200) continue;
+        if (got.empty) {
+          this.listedCache.putCache('GET ' + p, 200, { 'access-control-allow-origin': '*' }, Buffer.alloc(0));
+          continue;
+        }
+        this.listedCache.putCache('GET ' + p, 200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, Buffer.from(JSON.stringify(got.json)));
+      } catch (err) {
+        console.error('cache refresh', p, (err as Error).message);
+      }
+    }
+  }
+
+  startBackgroundRefresh(): void {
+    void this.allowlist.refreshSwagger().then(this.refreshCache.bind(this));
+    setInterval(this.allowlist.refreshSwagger.bind(this.allowlist), 10 * 60 * 1000).unref();
+    setInterval(this.refreshCache.bind(this), 60 * 1000).unref();
+  }
+}
