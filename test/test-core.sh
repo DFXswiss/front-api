@@ -97,7 +97,10 @@ grep -Fq 'packages/core/README.md' "$repo_root/README.md" || fail "core_docs: RE
 
 # core_build
 cd "$core"
-npm ci --no-audit --no-fund || fail "core_build: npm ci failed"
+# --prefix: install the package on its own lockfile into packages/core/node_modules;
+# without it npm treats packages/core as a workspace of the root and replaces
+# the root node_modules with the dependencies of this one workspace.
+npm ci --prefix "$core" --no-audit --no-fund || fail "core_build: npm ci failed"
 npm run build || fail "core_build: build failed"
 [ -f dist/index.js ] || fail "core_build: dist/index.js missing"
 [ -f dist/index.d.ts ] || fail "core_build: dist/index.d.ts missing"
