@@ -384,6 +384,23 @@ async function main() {
     if (cfg.dbRefreshMs !== 30000 || cfg.dbRoutes !== '') fail('defaults: refresh 30 s, no route');
   });
 
+  // The shadow comparison (test/shadow/compare-master-data.js) finds every
+  // kind of difference it reports.
+  const shadow = require('./shadow/compare-master-data');
+  if (shadow.jsonDiff([{ a: 1, b: 2 }], [{ a: 1, b: 2 }], 'body', []).length !== 0) fail('shadow: equal bodies');
+  if (!shadow.jsonDiff({ a: 1, b: 2 }, { b: 2, a: 1 }, 'body', [])[0].includes('key order')) fail('shadow: key order');
+  if (!shadow.jsonDiff([1, 2], [2, 1], 'body', []).length) fail('shadow: row order');
+  if (!shadow.jsonDiff({ a: 1 }, { a: 1, symbol3: 'x' }, 'body', [])[0].includes('front lacks symbol3')) fail('shadow: missing key');
+  if (!shadow.jsonDiff({ a: null }, { a: false }, 'body', []).length) fail('shadow: null vs false');
+  if (shadow.mediaType('application/json') !== shadow.mediaType('application/json; charset=utf-8')) fail('shadow: JSON is UTF-8');
+  if (shadow.mediaType('text/html') === shadow.mediaType('application/json')) fail('shadow: media type');
+  const nested = shadow.nestedPaths({ paths: { '/v1/asset': { get: {} }, '/v1/asset/x': { get: {} }, '/v1/asset/{id}': { get: {} }, '/v1/fiat/y': { put: {} }, '/v1/countryfoo': { get: {} }, '/v1/language/z': { get: {} }, '/v1/bank/q': { get: {} } } });
+  if (!sameJson(nested, ['/v1/asset/x', '/v1/language/z'])) fail('shadow: nested paths follow the allowlist rule: ' + nested);
+  const ok = { status: 200, headers: { 'content-type': 'application/json', 'content-length': '2' }, body: '[]' };
+  if (shadow.compareGet(ok, { ...ok, headers: { 'content-type': 'application/json; charset=utf-8' } }).length !== 0) fail('shadow: equal GET');
+  if (!shadow.compareGet({ ...ok, status: 503 }, ok).length) fail('shadow: status');
+  if (!shadow.compareHead({ ...ok, body: '' }, { ...ok, body: '', headers: { ...ok.headers, 'content-length': '3' } }).length) fail('shadow: HEAD content-length');
+
   console.log('ok front-api db routes');
 }
 
