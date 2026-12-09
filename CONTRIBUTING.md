@@ -35,8 +35,9 @@ The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 allowlist), `bash test/test-main-from-develop.sh`,
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
 `bash test/test-staging-from-main.sh`.
-The job has `timeout-minutes: 10`: every automatic run ends within ten
-minutes. This repository has no heavy suite of its own; the full-stack E2E of
+The job has `timeout-minutes: 10`, and every other job that starts by itself
+has a limit of 10 minutes or less, except the all-open sweep of the A38 guard
+(45 minutes, set by the pinned guard template; it is no test). This repository has no heavy suite of its own; the full-stack E2E of
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
