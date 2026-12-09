@@ -59,17 +59,30 @@ changes have a pin in `test/test-main-from-develop.sh`. Automatic release-PR
 body-form changes have a pin in `test/test-auto-release-pr.sh`.
 A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.
 Staging-line and STG image workflow changes have a pin in `test/test-staging-from-main.sh`.
+Changes to which jobs read publishing secrets, their environments or their
+branch checks have a pin in `test/test-release-environments.sh`.
 A change to which requests are answered here versus forwarded updates the
 expected rule in `test/routing-matrix.test.js`.
 Green CI without a pin for a behaviour change is fail. Every production `*.js` file
 must report 100% statements, branches, functions and lines; a new script
 under the coverage include that is untested fails CI.
+Feature configuration changes have a pin in `test/features.test.js`, and a
+new feature has tests for both positions of its switch.
 
 ## 7. Secrets and boot config
 
 No secrets in the repository. A new environment variable read at boot is named
 in README.md. If the live value is missing in the deployment environment, that
-is a blocker — name no environment.
+is a blocker — name no environment. The exception is `FEATURE_ENV`: README.md
+documents that while it is unset every feature is off, so a missing value
+keeps today's behaviour and is not a blocker; a feature that is to be on in an
+environment needs it set there.
+
+Feature switches live only in `config/features/*.json` and are read only
+through `isFeatureEnabled`. Fail if a new feature switch is an environment
+variable, if a
+file holds a secret, a connection setting or a non-boolean value, or if code
+reads a file directly.
 
 ## 8. Image and workflow changes
 
@@ -77,12 +90,17 @@ Dockerfile, workflows, and tags `:beta` / `:stg` / `:latest` / SHA stay on the
 existing pattern (`develop` → `:beta`, `staging` → `:stg` with `staging`
 fast-forwarded from `main` only, `main` → `:latest`, notify via
 `DISPATCH_TOKEN` / `DISPATCH_REPO` when set). No silent change of `runs-on`,
-secret names, or dispatch payload.
+secret names, or dispatch payload. Every job that reads a publishing secret
+keeps its `environment:` (`production` / `staging` / `development`) and its
+`Check publish branch` first step (README.md, Release environments).
 
 ## 9. Scope
 
 Only what the pull request claims. No drive-by cleanup that violates
-CONTRIBUTING.md or lands untested.
+CONTRIBUTING.md or lands untested. A pull request that activates or
+deactivates a feature changes only `config/features/*.json` and the test pins
+and documents that state the value of that switch, and names the explicit
+order of a person.
 
 ## 10. Outward behaviour of this layer
 

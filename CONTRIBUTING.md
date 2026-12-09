@@ -19,7 +19,7 @@ this file was applied fully and correctly.
 
 ## Build & Test
 
-Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the six bash commands documented below.
+Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the seven bash commands documented below.
 
 The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
 
@@ -33,9 +33,16 @@ The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
 allowlist), `bash test/test-main-from-develop.sh`,
-`bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
-`bash test/test-staging-from-main.sh`.
-Employees are not required to run it locally; those six commands are the
+`bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`,
+`bash test/test-staging-from-main.sh`, and
+`bash test/test-release-environments.sh`.
+The job has `timeout-minutes: 3` (see "CI runs" for the chain limits), and
+every other job that starts by itself has a limit under 10 minutes, except the all-open sweep of the A38 guard
+(45 minutes, set by the pinned guard template; it is no test). This repository has no heavy suite of its own; the full-stack E2E of
+the product runs on demand in the public app repository (its CONTRIBUTING.md,
+"Tests on demand"), with this repository's head of a branch or a pull request
+as override.
+Employees are not required to run it locally; those seven commands are the
 local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
 `ci:full` label.
@@ -47,6 +54,7 @@ bash test/test-main-from-develop.sh
 bash test/test-auto-release-pr.sh
 bash test/test-a38-guard.sh
 bash test/test-staging-from-main.sh
+bash test/test-release-environments.sh
 ```
 
 Every production JavaScript file must stay at **100% statement, branch,
@@ -124,6 +132,12 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   forks even if the branch is named `develop`.
 - Merging into `main` publishes the production image tag; that merge is a human
   decision.
+- Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
+  environment (`production`, `staging` or `development`) and starts with a
+  `Check publish branch` step that refuses every ref except that environment's
+  branch. The publishing secrets live only in those environments once an admin
+  has applied the GitHub settings listed in README.md (Release environments);
+  until then they are repository secrets that any job can read.
 
 ## Local CI report (A38)
 
@@ -180,8 +194,10 @@ When applicable, every pull request must include:
    `test/test-main-from-develop.sh` (the main-source gate),
    `test/test-auto-release-pr.sh` (the automatic release-PR body),
    `test/test-staging-from-main.sh` (the staging line and the STG image
-   workflow), and/or `test/test-a38-guard.sh` (the A38 guard workflow and its
-   manifest) for every behaviour the pull request changes.
+   workflow), `test/test-a38-guard.sh` (the A38 guard workflow and its
+   manifest), and/or `test/test-release-environments.sh` (publishing secrets
+   bound to environments and branches) for every behaviour the pull request
+   changes.
 3. **Swagger allowlist** update when the set of paths this process answers
    itself changes (`isServedPath`, `isLocallyFilledPath`, `CACHE_PREFIXES`).
 4. **`offered-routes.json`** update for every path this process answers
@@ -197,6 +213,10 @@ When applicable, every pull request must include:
    (cache, 503 bodies, `x-front-api`, which paths are answered here versus
    forwarded). Do not name private repositories. Do not name unknown routes.
    Public consumer paths belong in `offered-routes.json`.
+6. **Feature configuration** updates when a feature switch or its selection
+   changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
+   lines that copy them), with a pin in `test/features.test.js` (arm
+   `feature_config` of `test/test-server.sh`).
 
 Missing any applicable item = changes requested.
 
@@ -281,8 +301,10 @@ Missing any applicable item = changes requested.
 - Always `===`. Use `??`, not `||`. Guard clauses and early returns. Split
   nested ternaries into named intermediates.
 - Trailing commas in multi-line literals.
-- No magic booleans. Configuration via environment variables, not hardcoded
-  values.
+- No magic booleans. Connection settings, secrets and runtime settings come
+  from environment variables, not hardcoded values. Feature switches live in
+  the versioned files under `config/features/` and are read only through
+  `isFeatureEnabled` (Development and release workflow).
 
 ## Public repository hygiene
 
@@ -336,6 +358,202 @@ a real UI flow that hits that function, listed in `offered-routes.json`.
 Those tests usually live in the consumer repository (for example
 `DFXswiss/app` `e2e-stack/specs/buy.spec.ts`). This repository's CI
 enforces the catalog, not the foreign suite. A mocked API intercept that
-never reaches this process is not E2E of this layer. Reviewers must not
-merge a change to an offered function until that E2E exists (any branch of
-the named public repo).
+never reaches this process is not E2E of this layer. Nobody, neither a
+reviewer nor an AI agent, merges a change to an offered function until that
+E2E exists (any branch of the named public repo).
+
+`test/features.test.js` (arm `feature_config` of `test/test-server.sh`) pins
+the versioned feature configuration: one file per environment, exactly the
+keys of `FEATURES` with boolean values, `stg.json` equal to `prd.json`, the
+refusal of an unknown `FEATURE_ENV`, every feature off while it is unset, and
+the accessor. A change of a switch value updates the pins and documents that
+state that value in the same pull request.
+
+## Development and release workflow
+
+This repository applies the rule "DFX – Verbindlicher Entwicklungs- und
+Freigabeworkflow" (DFX binding development and release workflow) of the DFX
+team rule set. Its binding core applies here as written below; where this
+repository cannot meet a point today, the deviations after the list name it.
+
+- Development, deployment and feature activation are separate steps.
+- Branch flow: feature branch → `develop` → `staging` → `main`. `develop`
+  deploys Develop (DEV) only, `staging` deploys Staging (STG) only, and `main`
+  is Production.
+- Deployments are fully automatic: no manual step and no approval between a
+  merge and the rollout to the environment of that branch.
+- The release pull requests `develop` → `staging` and `staging` → `main` are
+  opened only by the repository's release automation, never by hand and never
+  by an AI agent, also not through the API.
+- Every new feature is defined explicitly in the versioned feature
+  configuration of the repository (Feature configuration, below), for every
+  environment: on in Develop, off in Staging and Production. A missing entry is
+  not allowed. Staging and Production carry the same feature configuration,
+  except for a temporary difference during an explicitly ordered release, to
+  test the coming change on Staging.
+- A feature is safe to merge and deploy while it is off, in frontend, backend,
+  API and background processes. Existing behaviour does not change
+  unintentionally. A feature that is off is off everywhere: its entry points
+  refuse, its jobs, observers, alerts, mails and logs are off, and nothing
+  calls its client. Tests cover both positions of the switch.
+- Activating or deactivating an existing feature is a pull request of its own
+  that changes only the feature configuration it needs: no code, bug fixes,
+  refactorings or unrelated configuration. Test pins and documents that state
+  the value of that switch are part of the feature configuration it needs and
+  change in the same pull request. Configuration changes go through GitHub and
+  need a merge. An AI agent prepares such a pull request only after an
+  explicit order of a person; it never decides on an activation or a
+  deactivation itself.
+- A person or an AI agent may merge a pull request into `develop`, and the
+  release pull request from `develop` into `staging`. An AI agent merges once
+  every condition is met on the current head of that pull request: the
+  reviews the A38 process requires for that pull request (the Review 1 and
+  Review 2 comments) name exactly that head and report no blocking finding,
+  the local CI report is there where the A38 process requires one, every
+  required check is green (red, error, cancelled, skipped or absent is not
+  green), the pull request is out of draft and GitHub reports it mergeable
+  without a conflict, every commit is signed and GitHub-verified, and no
+  review comment is left unanswered. It merges with one explicit merge at
+  exactly that head, never through auto-merge, and never approves its own
+  pull request. If a condition cannot be met, it does not merge and reports
+  what is missing. A person may merge into `develop` and `staging` under the
+  same conditions.
+- An AI agent never merges into `main`, the production branch of this
+  repository. Merging into `main` publishes the production image tag; that
+  merge is a human decision.
+- The AI agent develops and tests a feature locally, merges its pull request
+  into `develop` (feature on) and tests it on Develop. After passing tests it
+  merges the release pull request from `develop` into `staging` (feature off),
+  tests on Staging that the
+  feature is really off and has no unintended effect, runs regression tests of
+  the existing functions, and then reports to a person that the change is
+  ready for Production. The steps up to Staging run on its own within its
+  existing permissions.
+- An activation follows the same path: a person orders it explicitly, the AI
+  agent opens the isolated pull request with the configuration change for
+  Staging and Production, merges it into `develop` (no new function test
+  there, the feature is already on and tested) and then the release pull
+  request into `staging`, tests the activated function and runs regression tests on Staging, and
+  reports that the activation is ready for Production.
+- After a failed test an AI agent neither moves on to the next release stage
+  nor reports the change or the activation as ready for Production; on errors
+  it gives no release recommendation.
+- Only a person merges into production; only that merge activates a feature in
+  Production.
+- Emergency exception: switching a process or a feature off at runtime without
+  a pull request (an operational kill switch that can only switch off), and
+  later back to the value of its file, is an explicit exception to this rule
+  for emergencies. Whoever uses it must follow up with a configuration pull
+  request. Switching a feature on beyond the value of its file is never
+  possible without a pull request; a runtime override may only switch further
+  off.
+- Still open in the rule: technical enforcement through GitHub permissions and
+  CI checks, and the test procedure for a deactivation.
+
+### Feature configuration
+
+This repository follows the DFX feature configuration model of the DFX team
+rule set:
+
+- **Files.** `config/features/dev.json`, `config/features/stg.json` and
+  `config/features/prd.json`, one per environment, plus
+  `config/features/loc.json` for local runs. They hold only non-secret boolean
+  switches. Connection settings and secrets stay environment variables
+  (README.md).
+- **Key set.** `FEATURES` in `features.js` is the one list of feature names.
+  Every file has exactly those keys and only boolean values. This is plain
+  JavaScript, so a test and a boot check take the place of a compile check:
+  `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) fails
+  on a missing or extra key, a non-boolean value, an unknown environment name,
+  and a `stg.json` that differs from `prd.json`; `loc.json` is checked for its
+  keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
+  selected file if it has a missing or extra key or a non-boolean value.
+- **Selection.** The process selects its environment once, at boot, from
+  `FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`). A set value that is not one of
+  them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
+  unset or empty, the process selects the all-off configuration, which equals
+  `prd.json` as long as no feature is on in Production, and the boot logs one
+  line (`feature config: FEATURE_ENV unset, every feature off`). No feature
+  exists yet, so an unset `FEATURE_ENV` and each of the four values select
+  the same empty configuration: a deployment that sets none of them runs
+  exactly as before this configuration existed. The
+  all-off selection does not read `prd.json`; it stays all off after an
+  activation in Production.
+- **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
+  from `server.js`, never a file directly. An unknown name throws.
+- **New features.** A new feature is `true` in `dev.json` and `false` in
+  `stg.json` and `prd.json`, with tests for both positions.
+- **Runtime overrides.** This process has none. One may be added only if it
+  can switch a feature off and never on.
+
+The feature list is empty today: no existing function of this process is a
+feature in this sense, and the mechanism, files and tests are in place for the
+first one. `WALLET_API_URL` and `SQL_HOST` are connection settings: they say
+where the wallet upstream and the Postgres database are, and the `503` of the
+wallet paths without a valid `WALLET_API_URL`, or of a cache miss on
+`/v1/country` and `/v1/language` without `SQL_HOST`, follows from the missing
+connection. They stay environment variables.
+
+Deviations of today's state from the model and the rule:
+
+- No deployment sets `FEATURE_ENV` yet, so every deployment runs with every
+  feature off. Setting `FEATURE_ENV` per deployment (`dev` for Develop, `stg`
+  for Staging, `prd` for Production) is follow-up work in the deployment
+  environment, outside this repository. Until then a feature that is on in
+  `dev.json` is not on in Develop. Recommendation: once every deployment sets
+  it, make an unset `FEATURE_ENV` stop the boot as well.
+- In effect `WALLET_API_URL` and `SQL_HOST` still decide per environment
+  whether the wallet paths and the Postgres reads answer, and they can change
+  without a pull request; their values per environment are not in this
+  repository. They are not turned into feature switches, because that would
+  need those values and could change behaviour in a running deployment.
+  Which nested GET paths under a listed prefix this process answers itself
+  follows the upstream's swagger snapshot, outside this repository.
+- The rule allows Staging and Production to differ for a while during an
+  ordered release. Here `stg.json` and `prd.json` stay equal in every commit,
+  and the test enforces that: the activation pull request changes both files,
+  and the difference arises only while `staging` already holds that commit and
+  `main` does not yet. Recommendation: keep it that way.
+
+### Branches and environments
+
+| Environment | Branch | Feature configuration |
+|---|---|---|
+| Develop (DEV) | `develop`, after a merge of a feature pull request | `FEATURE_ENV=dev` |
+| Staging (STG) | `staging`, after a merge of the release pull request from `develop` | `FEATURE_ENV=stg` (equal to `prd.json`) |
+| Production | `main`, after a person merges the release pull request from `staging` | `FEATURE_ENV=prd` |
+
+Each push to one of these branches publishes the image of its environment
+only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
+with the git SHA) and notifies the deployment environment, with no manual
+step in between. The release automation (`Auto Release PR`) opens the
+release pull request `develop` → `staging` after a push to `develop` and
+`staging` → `main` after a push to `staging`; the check
+`Release source branch` fails a pull request into `staging` whose head is not
+this repository's `develop`, and one into `main` whose head is not its
+`staging`. Host names of the environments follow
+`<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
+names no host.
+
+Deviations of today's state from this flow, outside this repository's files:
+
+- The workflows run only while GitHub Actions are enabled for this repository.
+  While they are disabled, no check runs, so no pull request meets the merge
+  conditions above, no release pull request is opened, and no image tag is
+  published, so no test on Develop or Staging is possible.
+- Each image workflow notifies the deployment environment only while
+  `DISPATCH_TOKEN` and `DISPATCH_REPO` are set; otherwise it ends green with a
+  warning. A published tag therefore does not show that an environment runs
+  it, and `/version` reports a fixed `commit` value, not the build. A test on
+  Develop or Staging counts as passed for a commit only with proof that the
+  environment ran that commit.
+- The image workflows can also be started by hand (`workflow_dispatch`); only
+  `front-api STG` checks its branch. A manual run of `front-api DEV` or
+  `front-api PRD` publishes its tag from any branch without a merge, and no
+  workflow prevents a direct push to `staging` or `main`. Who may push, run a
+  workflow by hand or merge into `staging` and `main`, and whether the
+  source-branch check of Git & PRs blocks a merge, depend on GitHub settings
+  of the repository (rulesets and required checks), which are not in its
+  files.
+- The deployment environment sets no `FEATURE_ENV` yet (Feature configuration,
+  above).
