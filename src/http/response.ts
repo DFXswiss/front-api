@@ -8,18 +8,12 @@ export function canWrite(res: ServerResponse): boolean {
   return !res.headersSent && !res.writableEnded && !res.destroyed;
 }
 
+// A Buffer body is JSON this process serialized already and is sent byte for
+// byte (the database routes send the compact JSON the upstream sends); any
+// other body is the process's own answer and is pretty-printed.
 export function sendJson(res: ServerResponse, status: number, body: unknown, via: string, extraHeaders?: OutgoingHttpHeaders): void {
   if (!canWrite(res)) return;
-  let buf: Buffer;
-  if (Buffer.isBuffer(body)) {
-    try {
-      buf = Buffer.from(JSON.stringify(JSON.parse(body.toString('utf8')), null, 2) + '\n');
-    } catch {
-      buf = body;
-    }
-  } else {
-    buf = Buffer.from(JSON.stringify(body, null, 2) + '\n');
-  }
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body, null, 2) + '\n');
   res.writeHead(status, Object.assign({
     'content-type': 'application/json; charset=utf-8',
     'content-length': buf.length,

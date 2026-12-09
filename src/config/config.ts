@@ -31,6 +31,8 @@ export interface FrontApiConfig {
   startedAt: string;
   upstreamCheckIntervalMs: number;
   upstreamStaleMs: number;
+  dbRoutes: string;
+  dbRefreshMs: number;
 }
 
 export function readConfig(): FrontApiConfig {
@@ -44,5 +46,7 @@ export function readConfig(): FrontApiConfig {
     startedAt: new Date().toISOString(),
     upstreamCheckIntervalMs: +(orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000)),
     upstreamStaleMs: +(orFallback(process.env.UPSTREAM_STALE_MS, 30000)),
+    dbRoutes: orFallback(process.env.FRONT_API_DB_ROUTES, ''),
+    dbRefreshMs: +(orFallback(process.env.FRONT_API_DB_REFRESH_MS, 30000)),
   };
 }

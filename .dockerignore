@@ -4,3 +4,7 @@ node_modules
 coverage
 dist
 test
+packages/core/node_modules
+packages/core/dist
+packages/core/build-test
+packages/core/coverage

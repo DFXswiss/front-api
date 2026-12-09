@@ -1,69 +1,87 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { PG_POOL } from '../config/boot.module';
-import { QueryPool, Row } from './pool';
+import type { DataSource } from 'typeorm';
+import { DB_SOURCE, FRONT_API_CONFIG } from '../config/boot.module';
+import { FrontApiConfig } from '../config/config';
+import { FeatureService } from '../feature/feature.service';
+import { DB_ROUTES, DbRouteSelection, selectDbRoutes } from './db-routes';
 
-export function countryDto(row: Row): Record<string, unknown> {
-  return {
-    id: row.id,
-    symbol: row.symbol,
-    name: row.name,
-    foreignName: row.foreignName,
-    locationAllowed: !!row.ipEnable,
-    ibanAllowed: !!row.fatfEnable,
-    kycAllowed: !!row.dfxEnable,
-    kycOrganizationAllowed: !!row.dfxOrganizationEnable,
-    nationalityAllowed: !!row.nationalityStepEnable,
-    bankAllowed: !!(row.bankEnable && row.dfxEnable),
-    cardAllowed: !!(row.checkoutEnable && row.fatfEnable),
-    cryptoAllowed: !!row.cryptoEnable,
-  };
+export const DB_MASTER_DATA_FEATURE = 'dbMasterData';
+
+export interface DbSnapshot {
+  body: Buffer;
+  readAt: number;
 }
 
-export function languageDto(row: Row): Record<string, unknown> {
-  return {
-    id: row.id,
-    name: row.name,
-    symbol: row.symbol,
-    foreignName: row.foreignName,
-    enable: !!row.enable,
-  };
-}
-
-interface DbRead {
-  sql: string;
-  map: (rows: Row[]) => Record<string, unknown>[];
-}
-
-export const DB_READ: Record<string, DbRead | undefined> = {
-  '/v1/country': {
-    sql:
-      'SELECT id, symbol, name, "foreignName", "ipEnable", "fatfEnable", "dfxEnable", ' +
-      '"dfxOrganizationEnable", "nationalityStepEnable", "bankEnable", "checkoutEnable", "cryptoEnable" ' +
-      'FROM country ORDER BY id',
-    map: (rows) => rows.map(countryDto),
-  },
-  '/v1/language': {
-    sql: 'SELECT id, name, symbol, "foreignName", enable FROM language ORDER BY id',
-    map: (rows) => rows.map(languageDto),
-  },
-};
-
-// The optional Postgres read for a cache miss on /v1/country and
-// /v1/language. Active only while a pool exists (SQL_HOST set at boot).
+// The database routes (/v1/country, /v1/language) behind the feature
+// dbMasterData and the list FRONT_API_DB_ROUTES. Each switched-on route keeps
+// the serialized body of its last successful read in memory; a background
+// timer re-reads it every FRONT_API_DB_REFRESH_MS. A request never waits on
+// the database: it gets that body while it is at most CACHE_TTL_MS old, or
+// 503 `not served` (src/listed-route/listed-route.controller.ts).
 @Injectable()
 export class DbReadService {
-  constructor(@Inject(PG_POOL) public pool: QueryPool | null) {}
+  readonly selection: DbRouteSelection;
+  readonly snapshots = new Map<string, DbSnapshot>();
+  refreshing = false;
 
-  readsPath(path: string): boolean {
-    return this.pool !== null && DB_READ[path] !== undefined;
+  constructor(
+    @Inject(FRONT_API_CONFIG) private readonly config: FrontApiConfig,
+    @Inject(DB_SOURCE) public dataSource: DataSource | null,
+    features: FeatureService,
+  ) {
+    this.selection = selectDbRoutes(features.isFeatureEnabled(DB_MASTER_DATA_FEATURE), dataSource !== null, config.dbRoutes);
   }
 
-  async tryDbRead(path: string): Promise<Buffer | null> {
-    if (!this.pool) return null;
-    const spec = DB_READ[path];
-    if (!spec) return null;
-    const result = await this.pool.query(spec.sql);
-    if (!result || !result.rows) return null;
-    return Buffer.from(JSON.stringify(spec.map(result.rows)));
+  get routes(): string[] {
+    return this.selection.routes;
+  }
+
+  servesPath(path: string): boolean {
+    return this.routes.includes(path);
+  }
+
+  // The body of the last successful read, or null when there is none or it is
+  // older than CACHE_TTL_MS.
+  freshBody(path: string, now = Date.now()): Buffer | null {
+    const snapshot = this.snapshots.get(path);
+    if (!snapshot) return null;
+    if (now - snapshot.readAt > this.config.cacheTtlMs) return null;
+    return snapshot.body;
+  }
+
+  // One background pass: connect when not yet connected, then read every
+  // switched-on route. A failed connect or read keeps the previous body.
+  async refresh(): Promise<void> {
+    const dataSource = this.dataSource;
+    if (this.refreshing || !dataSource || this.routes.length === 0) return;
+    this.refreshing = true;
+    try {
+      if (!dataSource.isInitialized) await dataSource.initialize();
+      for (const path of this.routes) {
+        try {
+          const dtos = await DB_ROUTES[path].read(dataSource);
+          this.snapshots.set(path, { body: Buffer.from(JSON.stringify(dtos)), readAt: Date.now() });
+        } catch (err) {
+          console.error('db read', path, (err as Error).message);
+        }
+      }
+    } catch (err) {
+      console.error('db connect', (err as Error).message);
+    } finally {
+      this.refreshing = false;
+    }
+  }
+
+  describe(): string {
+    const ignored = this.selection.ignored.length > 0 ? '; ignored ' + this.selection.ignored.join(',') : '';
+    if (this.routes.length === 0) return 'db routes: none (' + this.selection.reason + ')' + ignored;
+    return 'db routes: ' + this.routes.join(',') + ignored;
+  }
+
+  startBackgroundRefresh(): void {
+    console.log(this.describe());
+    if (this.routes.length === 0) return;
+    void this.refresh();
+    setInterval(() => void this.refresh(), this.config.dbRefreshMs).unref();
   }
 }

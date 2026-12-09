@@ -14,8 +14,11 @@ export interface FeatureSelection {
 
 // Every feature switch of this process. A new feature adds its name here and
 // one boolean entry to every file in config/features/: true in dev.json,
-// false in stg.json and prd.json. No feature exists yet.
-export const FEATURES: string[] = [];
+// false in stg.json and prd.json.
+//
+// dbMasterData: GET/HEAD /v1/country and /v1/language may be answered from
+// the database (src/db-read/); FRONT_API_DB_ROUTES names which of them are.
+export const FEATURES: string[] = ['dbMasterData'];
 
 export const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];
 // Compiled to dist/feature/, so the repository root is two levels up.

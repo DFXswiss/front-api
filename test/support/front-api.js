@@ -19,8 +19,7 @@ const config = dist('config/config.js');
 const features = dist('feature/features.js');
 const response = dist('http/response.js');
 const allowlist = dist('listed-route/allowlist.js');
-const pool = dist('db-read/pool.js');
-const dbRead = dist('db-read/db-read.service.js');
+const dataSourceModule = dist('db-read/data-source.js');
 const upstreamClient = dist('upstream/upstream-client.js');
 const versionPage = dist('version/version-page.js');
 const wallet = dist('wallet/wallet-forward.service.js');
@@ -38,12 +37,13 @@ const { ListedRouteController } = dist('listed-route/listed-route.controller.js'
 const { VersionController } = dist('version/version.controller.js');
 const bootTokens = dist('config/boot.module.js');
 
-// Creates the application from process.env as it is now. `options.pool`
-// stands in for the pool src/main.ts opens when SQL_HOST is set.
+// Creates the application from process.env as it is now.
+// `options.dataSource` stands in for the database connection src/main.ts
+// creates when SQL_HOST is set.
 async function loadFrontApi(options) {
   const opts = options ?? {};
   const featureSelection = opts.featureSelection ?? features.selectFeatureConfig(process.env.FEATURE_ENV);
-  const app = await createFrontApi({ featureSelection, pool: opts.pool ?? null });
+  const app = await createFrontApi({ featureSelection, dataSource: opts.dataSource ?? null });
   const bootConfig = app.get(bootTokens.FRONT_API_CONFIG);
   const frontServer = app.get(FrontServerService);
   const deadline = app.get(DeadlineService);
@@ -79,9 +79,7 @@ async function loadFrontApi(options) {
     proxy: forward.proxy.bind(forward),
     isWalletPath: wallet.isWalletPath,
     proxyWallet: walletForward.proxyWallet.bind(walletForward),
-    countryDto: dbRead.countryDto,
-    languageDto: dbRead.languageDto,
-    tryDbRead: db.tryDbRead.bind(db),
+    dbRead: db,
     putCache: listedCache.putCache.bind(listedCache),
     getCached: listedCache.getCached.bind(listedCache),
     highlightJson: versionPage.highlightJson,
@@ -97,9 +95,8 @@ async function loadFrontApi(options) {
     sendVersion: versionPage.sendVersion,
     attachRequestTimeout: upstreamClient.attachRequestTimeout,
     attachResponseBudget: deadline.attachResponseBudget.bind(deadline),
-    attachPoolGuards: pool.attachPoolGuards,
-    onPoolConnect: pool.onPoolConnect,
-    openPool: pool.openPool,
+    openDataSource: dataSourceModule.openDataSource,
+    logPoolError: dataSourceModule.logPoolError,
     canWrite: response.canWrite,
     logDeadlineError: deadline.logDeadlineError.bind(deadline),
     MAX_RESPONSE_MS: config.MAX_RESPONSE_MS,
@@ -108,10 +105,7 @@ async function loadFrontApi(options) {
       swagger.swaggerSpec = value;
     },
     getSwaggerSpec: () => swagger.swaggerSpec,
-    setPool: (value) => {
-      db.pool = value;
-    },
-    getPool: () => db.pool,
+    getDataSource: () => db.dataSource,
     boot: frontServer.boot.bind(frontServer),
     maybeExitAfterBoot: frontServer.maybeExitAfterBoot.bind(frontServer),
     REQUEST_TIMEOUT_MS: bootConfig.requestTimeoutMs,

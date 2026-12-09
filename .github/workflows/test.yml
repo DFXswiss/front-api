@@ -13,6 +13,26 @@ jobs:
     runs-on: ubuntu-latest
     # Every automatic test job ends within 10 minutes (CONTRIBUTING.md, Build & Test).
     timeout-minutes: 10
+    # A throw-away Postgres for the integration test of the database routes
+    # (test/db-routes.pg.test.js, arm db_routes_pg of test/test-server.sh).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+    env:
+      TEST_SQL_HOST: 127.0.0.1
+      TEST_SQL_PORT: "5432"
+      TEST_SQL_USERNAME: postgres
+      TEST_SQL_PASSWORD: postgres
+      TEST_SQL_DB: postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

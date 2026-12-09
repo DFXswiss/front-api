@@ -221,7 +221,8 @@ async function main() {
 
   const s = await loadFrontApi();
   const {
-    openPool,
+    openDataSource,
+    logPoolError,
     CACHE_MAX,
     CACHE_PREFIXES,
     cache,
@@ -232,9 +233,7 @@ async function main() {
     isCacheable,
     cacheKey,
     refreshSwagger,
-    countryDto,
-    languageDto,
-    tryDbRead,
+    dbRead,
     putCache,
     getCached,
     highlightJson,
@@ -243,19 +242,16 @@ async function main() {
     sendVersion,
     attachRequestTimeout,
     attachResponseBudget,
-    attachPoolGuards,
     refreshCache,
     cacheRefreshPaths,
     rejectUnserved,
     proxy,
-    onPoolConnect,
     canWrite,
     MAX_RESPONSE_MS,
     outboundTimeoutMs,
     setSwaggerSpec,
     getSwaggerSpec,
-    setPool,
-    getPool,
+    getDataSource,
     boot,
     maybeExitAfterBoot,
     orFallback,
@@ -295,7 +291,10 @@ async function main() {
   if (backendPortFor(new URL('https://example.com')) !== 443) fail('backendPort 443');
   if (!(CACHE_MAX > 0)) fail('constants');
   if (!CACHE_PREFIXES.includes('/v1/asset')) fail('CACHE_PREFIXES');
-  if (getPool() !== null) fail('pool default');
+  if (getDataSource() !== null) fail('database connection default');
+  // Without SQL_HOST and with every feature off no path is a database route:
+  // /v1/country and /v1/language keep the cache behaviour.
+  if (dbRead.routes.length !== 0 || dbRead.servesPath('/v1/country')) fail('db routes default must be none');
 
   if (!isServedPath('/version')) fail('isServedPath version');
   if (isServedPath('/swagger')) fail('isServedPath swagger must be removed');
@@ -417,38 +416,6 @@ async function main() {
   const hi = highlightJson({ a: 'b&<>', k: 'v' });
   if (hi.indexOf('&amp;') < 0 || hi.indexOf('&lt;') < 0 || hi.indexOf('class="k"') < 0) fail('highlightJson');
 
-  const dto = countryDto({
-    id: 1,
-    symbol: 'CH',
-    name: 'Switzerland',
-    foreignName: 'Schweiz',
-    ipEnable: 1,
-    fatfEnable: 1,
-    dfxEnable: 1,
-    dfxOrganizationEnable: 0,
-    nationalityStepEnable: 1,
-    bankEnable: 1,
-    checkoutEnable: 0,
-    cryptoEnable: 1,
-  });
-  if (!dto.bankAllowed || dto.cardAllowed) fail('countryDto');
-  const dtoCard = countryDto({
-    id: 2,
-    symbol: 'DE',
-    name: 'Germany',
-    foreignName: 'x',
-    ipEnable: 0,
-    fatfEnable: 1,
-    dfxEnable: 0,
-    dfxOrganizationEnable: 1,
-    nationalityStepEnable: 0,
-    bankEnable: 1,
-    checkoutEnable: 1,
-    cryptoEnable: 0,
-  });
-  if (!dtoCard.cardAllowed || dtoCard.bankAllowed) fail('countryDto card');
-  if (!languageDto({ id: 1, name: 'English', symbol: 'EN', foreignName: 'x', enable: 1 }).enable) fail('languageDto');
-
   cache.clear();
   putCache('a', 200, { h: '1' }, Buffer.from('one'));
   if (!getCached('a')) fail('getCached');
@@ -505,7 +472,8 @@ async function main() {
   if (resJson.status !== 200) fail('sendJson object');
   const resBuf = fakeRes();
   sendJson(resBuf, 200, Buffer.from('{"x":1}'), 'db');
-  if (String(resBuf.body).indexOf('"x"') < 0) fail('sendJson buffer');
+  if (String(resBuf.body) !== '{"x":1}') fail('sendJson must send a Buffer byte for byte');
+  if (resBuf.headers['content-type'] !== 'application/json; charset=utf-8' || resBuf.headers['content-length'] !== 7) fail('sendJson buffer headers');
   const resRaw = fakeRes();
   sendJson(resRaw, 200, Buffer.from('not-json'), 'db');
   if (String(resRaw.body) !== 'not-json') fail('sendJson raw');
@@ -516,14 +484,6 @@ async function main() {
   const resHtml = fakeRes();
   sendVersion({ headers: { accept: 'text/html' } }, resHtml, { commit: 'x' }, 'local');
   if (String(resHtml.headers['content-type']).indexOf('text/html') < 0) fail('sendVersion html');
-
-  if ((await tryDbRead('/v1/country')) !== null) fail('tryDbRead no pool');
-  setPool({ query: async () => ({ rows: [{ id: 1, name: 'X', symbol: 'X', foreignName: 'X', enable: 1 }] }) });
-  if (!(await tryDbRead('/v1/language'))) fail('tryDbRead language');
-  if ((await tryDbRead('/nope')) !== null) fail('tryDbRead unknown');
-  setPool({ query: async () => null });
-  if ((await tryDbRead('/v1/country')) !== null) fail('tryDbRead null result');
-  setPool(null);
 
   setSwaggerSpec(null);
   const rootOnlyRefreshPaths = cacheRefreshPaths();
@@ -857,47 +817,21 @@ async function main() {
     got = await request(port, 'GET', '/v1/statistic/status');
     if (got.status !== 503 || got.body.indexOf('not served') < 0) fail('ok:1 statistic must not serve status');
 
-    setPool({
-      query: async () => ({
-        rows: [
-          {
-            id: 1,
-            symbol: 'CH',
-            name: 'Switzerland',
-            foreignName: 'X',
-            ipEnable: 1,
-            fatfEnable: 1,
-            dfxEnable: 1,
-            dfxOrganizationEnable: 0,
-            nationalityStepEnable: 1,
-            bankEnable: 1,
-            checkoutEnable: 0,
-            cryptoEnable: 1,
-          },
-        ],
-      }),
-    });
-    got = await request(port, 'GET', '/v1/country');
-    if (got.status !== 200 || got.headers['x-front-api'] !== 'db') fail('db country');
-    cache.delete('GET /v1/country');
-    setPool({ query: async () => null });
-    got = await request(port, 'GET', '/v1/language');
-    if (got.status !== 503 || got.body.indexOf('not served') < 0) fail('db null');
-    putCache('GET /v1/language', 200, { 'content-type': 'application/json' }, Buffer.from('{"s":1}'));
-    cache.get('GET /v1/language').exp = Date.now() - 1;
-    setPool({
-      query: async () => {
-        throw new Error('db down');
-      },
-    });
-    got = await request(port, 'GET', '/v1/language');
-    if (got.headers['x-front-api'] === 'stale') fail('db catch must not serve stale');
-    if (got.body.includes('{"s":1}')) fail('db catch must not replay expired cache');
-    cache.delete('GET /v1/language');
+    // Database routes off (the default): /v1/country and /v1/language keep the
+    // cache behaviour - 503 on a miss, the cached upstream body on a hit, and
+    // an expired entry is never served.
     cache.clear();
-    got = await request(port, 'GET', '/v1/language');
-    if (got.status !== 503 || got.body.indexOf('not served') < 0) fail('db catch must not proxy');
-    setPool(null);
+    for (const dbPath of ['/v1/country', '/v1/language']) {
+      got = await request(port, 'GET', dbPath);
+      if (got.status !== 503 || got.body.indexOf('not served') < 0 || got.headers['x-front-api'] !== 'local') fail('db routes off: miss on ' + dbPath + ' must be 503');
+      putCache('GET ' + dbPath, 200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, Buffer.from('[{"id":1}]'));
+      got = await request(port, 'GET', dbPath);
+      if (got.status !== 200 || got.headers['x-front-api'] !== 'hit' || got.body !== '[{"id":1}]') fail('db routes off: hit on ' + dbPath + ' must serve the cache');
+      cache.get('GET ' + dbPath).exp = Date.now() - 1;
+      got = await request(port, 'GET', dbPath);
+      if (got.status !== 503 || got.body.includes('"id":1')) fail('db routes off: expired ' + dbPath + ' must not be served');
+    }
+    cache.clear();
     putCache('GET /v1/asset', 200, { 'content-type': 'application/json' }, Buffer.from('{"public":true}'));
     const authAssetSeen = seen.filter((row) => row.method === 'GET' && row.path === '/v1/asset').length;
     got = await request(port, 'GET', '/v1/asset', undefined, { authorization: 'Bearer x' }, 0);
@@ -1143,33 +1077,33 @@ async function main() {
   }
 
   await withEnv({ SQL_HOST: undefined }, () => {
-    if (openPool() !== null) fail('no pool without SQL_HOST');
+    if (openDataSource() !== null) fail('no database connection without SQL_HOST');
   });
   const sqlEnv = { SQL_HOST: '127.0.0.1', SQL_PORT: '5432', SQL_DB: 'db', SQL_USERNAME: 'u' };
+  await withEnv({ ...sqlEnv, SQL_PASSWORD: '', SQL_SSL: 'true' }, () => {
+    const sslSource = openDataSource();
+    if (!sslSource) fail('sql ssl data source');
+    if (sslSource.isInitialized) fail('creating the data source must not connect');
+    const o = sslSource.options;
+    if (o.type !== 'postgres' || o.host !== '127.0.0.1' || o.port !== 5432 || o.database !== 'db' || o.username !== 'u' || o.password !== '') fail('sql connection options');
+    if (!o.ssl || o.ssl.rejectUnauthorized !== false) fail('sql ssl option');
+    if (o.synchronize !== false || o.migrationsRun !== false || o.migrations.length !== 0) fail('the database must never be synchronized or migrated');
+    if (o.extra.max !== 4 || o.extra.connectionTimeoutMillis !== 90 || o.extra.statement_timeout !== 90) fail('sql pool limits');
+    if (o.entities.map((e) => e.name).join(',') !== 'CountryEntity,LanguageEntity') fail('sql entities');
+  });
+  await withEnv({ ...sqlEnv, SQL_PASSWORD: 'p', SQL_SSL: undefined }, () => {
+    const plainSource = openDataSource();
+    if (!plainSource) fail('sql plain data source');
+    if (plainSource.options.ssl !== false) fail('sql plain ssl off');
+  });
   const loggedPool = [];
   const origPoolErr = console.error;
   console.error = function error(...args) {
     loggedPool.push(args.join(' '));
   };
-  try {
-    await withEnv({ ...sqlEnv, SQL_PASSWORD: '', SQL_SSL: 'true' }, async () => {
-      const sslPool = openPool();
-      if (!sslPool) fail('sql ssl pool');
-      if (!sslPool.options.ssl || sslPool.options.ssl.rejectUnauthorized !== false) fail('sql ssl option');
-      if (sslPool.options.max !== 4 || sslPool.options.connectionTimeoutMillis !== 90) fail('sql pool limits');
-      sslPool.emit('error', new Error('boom'));
-      await sslPool.end();
-    });
-    await withEnv({ ...sqlEnv, SQL_PASSWORD: 'p', SQL_SSL: undefined }, async () => {
-      const plainPool = openPool();
-      if (!plainPool) fail('sql plain pool');
-      if (plainPool.options.ssl !== false) fail('sql plain ssl off');
-      await plainPool.end();
-    });
-  } finally {
-    console.error = origPoolErr;
-  }
-  if (!loggedPool.some((line) => line === 'pg pool boom')) fail('pg pool error log');
+  logPoolError(new Error('boom'));
+  console.error = origPoolErr;
+  if (!loggedPool.some((line) => line === 'db pool boom')) fail('db pool error log');
 
   const { req: dReq, res: dRes } = mockReqRes();
   attachResponseBudget(dReq, dRes, 15);
@@ -1208,32 +1142,6 @@ async function main() {
   await sleep(40);
   if (zReq.destroyed) fail('deadline must not destroy already-destroyed response');
 
-  const loggedPg = [];
-  const origPgErr = console.error;
-  console.error = function error(...args) {
-    loggedPg.push(args.join(' '));
-  };
-  const fakePool = new EventEmitter();
-  attachPoolGuards(fakePool);
-  fakePool.emit('connect', { query: () => Promise.resolve() });
-  let dropped = false;
-  fakePool.emit('connect', {
-    query: () => Promise.reject(new Error('no timeout')),
-    release(force) {
-      dropped = force === true;
-    },
-  });
-  fakePool.emit('connect', {
-    query: () => Promise.reject(new Error('no timeout')),
-    end() {
-      dropped = true;
-    },
-  });
-  await onPoolConnect({ query: () => Promise.resolve('ok') });
-  await sleep(20);
-  console.error = origPgErr;
-  if (!loggedPg.some((line) => line.indexOf('pg statement_timeout') >= 0)) fail('pool statement_timeout error');
-  if (!dropped) fail('pool SET fail must drop client');
 
   const { req: fReq, res: fRes } = mockReqRes();
   attachResponseBudget(fReq, fRes, 20);
@@ -1295,18 +1203,11 @@ async function main() {
     },
   );
   if (pgThrow.status === 0) fail('pg throw');
-  if (!pgThrow.stderr.includes('pg init failed: pg missing')) fail('pg throw message: ' + pgThrow.stderr);
+  if (!pgThrow.stderr.includes('db init failed: Postgres package has not been found')) fail('pg throw message: ' + pgThrow.stderr);
 
   await new Promise((resolve, reject) => {
     server.once('listening', resolve);
     server.once('error', reject);
-    boot();
-  });
-  await close(server);
-  await new Promise((resolve, reject) => {
-    server.once('listening', resolve);
-    server.once('error', reject);
-    setPool({ query: async () => ({ rows: [] }) });
     boot();
   });
   await close(server);
@@ -1360,7 +1261,8 @@ async function main() {
     child.on('error', reject);
     setTimeout(() => child.kill('SIGKILL'), 4000);
   });
-  if (listenOn.indexOf('db-read on') < 0 && listenOn.indexOf('listening') < 0) fail('listen on: ' + listenOn);
+  if (listenOn.indexOf('listening') < 0) fail('listen on: ' + listenOn);
+  if (listenOn.indexOf('db routes: none (feature dbMasterData off)') < 0) fail('SQL_HOST without the feature must answer no route from the database: ' + listenOn);
 
   // A backend URL without a port: listed paths stay local (503 not served).
   for (const [backendUrl, listedPath] of [['https://127.0.0.1', '/v1/setting'], ['http://127.0.0.1', '/v1/bank']]) {

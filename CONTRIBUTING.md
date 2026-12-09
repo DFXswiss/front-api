@@ -34,6 +34,10 @@ The complete c8 exclude list is:
 --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'
 ```
 
+`test/**` also covers the tooling under `test/shadow/` (the shadow comparison
+of the database routes, `test/shadow/compare-master-data.js`): like
+`scripts/`, it is not copied into the Docker image and is not production code.
+
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
@@ -43,6 +47,14 @@ allowlist), `bash test/test-main-from-develop.sh`,
 `bash test/test-release-environments.sh`, and `bash test/test-core.sh`
 (the shared core package: build, unit tests with its own 100% coverage gate,
 architecture check and the pins of its publish workflow).
+The job starts a `postgres:17` service and sets `TEST_SQL_HOST` and the other
+`TEST_SQL_*` variables, so `bash test/test-server.sh` also runs
+`test/db-routes.pg.test.js` (arm `db_routes_pg`) against a real Postgres. A
+local run without `TEST_SQL_HOST` skips that one test with a notice; with
+`CI=true` and no `TEST_SQL_HOST` it fails. For a local run start a throw-away
+Postgres, for example
+`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
+set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
 The job has `timeout-minutes: 10`, and every other job that starts by itself
 has a limit of 10 minutes or less, except the all-open sweep of the A38 guard
 (45 minutes, set by the pinned guard template; it is no test). This repository has no heavy suite of its own; the full-stack E2E of
@@ -157,7 +169,7 @@ details body. The `DE:` block is the German summary only.
 When applicable, every pull request must include:
 
 1. **Environment / image / workflow updates** when boot or the image is
-   affected (`BACKEND_URL`, `SQL_*`, `CACHE_*`, `UPSTREAM_*`,
+   affected (`BACKEND_URL`, `SQL_*`, `FRONT_API_DB_*`, `CACHE_*`, `UPSTREAM_*`,
    `REQUEST_TIMEOUT_MS`, `FRONT_API_EXIT_AFTER_BOOT`, `PORT`, `BIND`,
    Dockerfile, `.github/workflows`).
 2. **A pin** in `test/test-server.sh` (behaviour of the process in `src/`),
@@ -266,6 +278,22 @@ Missing any applicable item = changes requested.
   above 100ms. Do not attach that budget to forwarded unknown requests.
 - Do not expose internals in responses (SQL credentials, backend hosts, or
   other secrets).
+- Database routes (`src/db-read/`, README.md Database routes) keep the
+  100ms rule by never touching the database on the request path: a request
+  reads only the body of the last background read, which is at most
+  `CACHE_TTL_MS` old, or gets `503` `not served` at once. Reads run only in
+  the background timer, one pass at a time; there is no read on a miss, no
+  await on the request path and no fallback to the upstream cache or to
+  `BACKEND_URL`. Every connection is capped (acquire 90 ms,
+  `statement_timeout` 90 ms, at most 4 connections), and the boot never
+  waits on the database. The entities are read-only declarations on the base
+  classes of `@dfx.swiss/core`: no `synchronize`, no migrations, no writes;
+  a read selects exactly the columns its mapper reads and keeps the
+  upstream's query shape (no order of its own), and the body is the mapper's
+  output serialized compactly like the upstream's. A new database route
+  needs the same: a core mapper, an equal answer in the shadow comparison
+  (`test/shadow/compare-master-data.js`), and a pin in
+  `test/db-routes.test.js`.
 
 ## Naming & code style
 
@@ -340,6 +368,15 @@ keys of `FEATURES` with boolean values, `stg.json` equal to `prd.json`, the
 refusal of an unknown `FEATURE_ENV`, every feature off while it is unset, and
 the accessor. A change of a switch value updates the pins and documents that
 state that value in the same pull request.
+
+`test/db-routes.test.js` (arm `db_routes` of `test/test-server.sh`) pins the
+database routes in both positions of the feature `dbMasterData` and of
+`FRONT_API_DB_ROUTES` (with and without the route, unknown entries, no
+`SQL_HOST`), the answer before the first read, after it, after a failed or
+slow read and after `CACHE_TTL_MS`, a database that is down since boot, and
+that a route outside the list keeps the cache behaviour.
+`test/db-routes.pg.test.js` (arm `db_routes_pg`) runs the reads as a
+read-only role against a real Postgres.
 
 ## Development and release workflow
 
@@ -446,10 +483,9 @@ rule set:
   them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
   unset or empty, the process selects the all-off configuration, which equals
   `prd.json` as long as no feature is on in Production, and the boot logs one
-  line (`feature config: FEATURE_ENV unset, every feature off`). No feature
-  exists yet, so an unset `FEATURE_ENV` and each of the four values select
-  the same empty configuration: a deployment that sets none of them runs
-  exactly as before this configuration existed. The
+  line (`feature config: FEATURE_ENV unset, every feature off`). A
+  deployment that sets no `FEATURE_ENV` keeps every feature off, so it runs
+  as before the features existed. The
   all-off selection does not read `prd.json`; it stays all off after an
   activation in Production.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
@@ -457,16 +493,23 @@ rule set:
   directly. An unknown name throws.
 - **New features.** A new feature is `true` in `dev.json` and `false` in
   `stg.json` and `prd.json`, with tests for both positions.
-- **Runtime overrides.** This process has none. One may be added only if it
-  can switch a feature off and never on.
+- **Runtime overrides.** One may be added only if it can switch a feature
+  off and never on. The one override is `FRONT_API_DB_ROUTES` (README.md,
+  Database routes): it names which database routes of `dbMasterData` are
+  answered from the database. It can only narrow what the feature allows,
+  and it is the operational kill switch of the emergency exception: removing
+  a path from it (recreating the container with the new value, no code
+  deploy) switches that route back to the cache. While `dbMasterData` is off
+  it switches nothing on.
 
-The feature list is empty today: no existing function of this process is a
-feature in this sense, and the mechanism, files and tests are in place for the
-first one. `WALLET_API_URL` and `SQL_HOST` are connection settings: they say
-where the wallet upstream and the Postgres database are, and the `503` of the
-wallet paths without a valid `WALLET_API_URL`, or of a cache miss on
-`/v1/country` and `/v1/language` without `SQL_HOST`, follows from the missing
-connection. They stay environment variables.
+The one feature is `dbMasterData`: `GET`/`HEAD /v1/country` and
+`/v1/language` from the database (README.md, Database routes). It is on in
+`dev.json` and `loc.json` and off in `stg.json` and `prd.json`.
+`WALLET_API_URL` and `SQL_HOST` are connection settings: they say where the
+wallet upstream and the Postgres database are, and the `503` of the wallet
+paths without a valid `WALLET_API_URL` follows from the missing connection.
+Without `SQL_HOST` no route is answered from the database, also while
+`dbMasterData` is on. They stay environment variables.
 
 Deviations of today's state from the model and the rule:
 
@@ -476,8 +519,9 @@ Deviations of today's state from the model and the rule:
   environment, outside this repository. Until then a feature that is on in
   `dev.json` is not on in Develop. Recommendation: once every deployment sets
   it, make an unset `FEATURE_ENV` stop the boot as well.
-- In effect `WALLET_API_URL` and `SQL_HOST` still decide per environment
-  whether the wallet paths and the Postgres reads answer, and they can change
+- In effect `WALLET_API_URL`, `SQL_HOST` and `FRONT_API_DB_ROUTES` still
+  decide per environment whether the wallet paths and the database routes
+  answer (the last two only within `dbMasterData`), and they can change
   without a pull request; their values per environment are not in this
   repository. They are not turned into feature switches, because that would
   need those values and could change behaviour in a running deployment.

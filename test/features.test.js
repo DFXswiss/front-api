@@ -68,6 +68,12 @@ function sameValues(a, b, names) {
   return names.every((name) => a[name] === b[name]);
 }
 if (!sameValues(real.stg, real.prd, FEATURES)) fail('stg.json must equal prd.json');
+
+// The features and their state: dbMasterData (database routes, src/db-read/)
+// is on in Develop and for local runs, off in Staging and Production.
+if (!sameJson(FEATURES, ['dbMasterData'])) fail('FEATURES must be dbMasterData');
+if (real.dev.dbMasterData !== true || real.loc.dbMasterData !== true) fail('dbMasterData must be on in dev.json and loc.json');
+if (real.stg.dbMasterData !== false || real.prd.dbMasterData !== false) fail('dbMasterData must be off in stg.json and prd.json');
 if (!sameValues({ alpha: false, beta: true }, { beta: true, alpha: false }, ['alpha', 'beta'])) fail('key order must not matter');
 if (sameValues({ alpha: false, beta: true }, { alpha: false, beta: false }, ['alpha', 'beta'])) fail('a different value must count');
 
