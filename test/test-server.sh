@@ -263,7 +263,7 @@ if grep -rlE 'config/features|readFeatureConfig|readFileSync' "$src" | grep -vxF
   fail "feature_config: production code must read switches only through the accessor, never the files"
 fi
 grep -Fxq 'COPY src ./src' "$repo_root/Dockerfile" || fail "feature_config: image build must compile src/ (with src/feature/features.ts)"
-grep -Fxq 'COPY --from=build /app/dist ./dist' "$repo_root/Dockerfile" || fail "feature_config: image must contain the compiled dist/"
+grep -Fxq 'COPY --from=0 /app/dist ./dist' "$repo_root/Dockerfile" || fail "feature_config: image must contain the compiled dist/"
 grep -Fxq 'COPY config/features ./config/features' "$repo_root/Dockerfile" || fail "feature_config: image must contain config/features"
 if grep -Eq '^config|^features|^src' "$repo_root/.dockerignore"; then
   fail "feature_config: .dockerignore must not drop the feature configuration or the sources"
@@ -328,7 +328,7 @@ grep -Fq 'TEST_SQL_HOST: 127.0.0.1' "$wf" || fail "db_routes_pg: test.yml must p
 test -f "$repo_root/test/db-routes.pg.test.js" || fail "db_routes_pg: test/db-routes.pg.test.js missing"
 # The image builds and contains the core package the process loads.
 grep -Fxq 'COPY packages/core ./packages/core' "$repo_root/Dockerfile" || fail "db_routes: the image build must build packages/core"
-grep -Fxq 'COPY --from=build /app/packages/core/dist ./packages/core/dist' "$repo_root/Dockerfile" || fail "db_routes: the image must contain the built core package"
+grep -Fxq 'COPY --from=0 /app/packages/core/dist ./packages/core/dist' "$repo_root/Dockerfile" || fail "db_routes: the image must contain the built core package"
 
 cd "$repo_root"
 if [ ! -d node_modules/c8 ] || [ ! -d node_modules/typescript ]; then
