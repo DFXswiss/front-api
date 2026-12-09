@@ -2,14 +2,14 @@ import 'reflect-metadata';
 import { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
+import type { DataSource } from 'typeorm';
 import { AppModule } from './app.module';
 import { readConfig } from './config/config';
-import { QueryPool } from './db-read/pool';
 import { FeatureSelection } from './feature/features';
 
 export interface FrontApiOptions {
   featureSelection: FeatureSelection;
-  pool: QueryPool | null;
+  dataSource: DataSource | null;
 }
 
 // Creates and initialises the application without listening. The HTTP
@@ -22,7 +22,7 @@ export async function createFrontApi(options: FrontApiOptions): Promise<INestApp
   adapter.getInstance().disable('x-powered-by');
   adapter.getInstance().disable('etag');
   const app = await NestFactory.create(
-    AppModule.register({ config: readConfig(), featureSelection: options.featureSelection, pool: options.pool }),
+    AppModule.register({ config: readConfig(), featureSelection: options.featureSelection, dataSource: options.dataSource }),
     adapter,
     { bodyParser: false, logger: ['error', 'warn'], abortOnError: false },
   );

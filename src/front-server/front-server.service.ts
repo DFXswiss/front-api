@@ -62,7 +62,8 @@ export class FrontServerService {
 
   boot(): void {
     this.server.listen(this.config.port, this.config.bind, () => {
-      console.log(`front-api listening on ${this.config.bind}:${this.config.port}` + (this.dbRead.pool ? ' db-read on' : ''));
+      console.log(`front-api listening on ${this.config.bind}:${this.config.port}`);
+      this.dbRead.startBackgroundRefresh();
       this.cacheRefresh.startBackgroundRefresh();
       this.upstreamStatus.startBackgroundChecks();
     });

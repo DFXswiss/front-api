@@ -1,19 +1,20 @@
 import { DynamicModule, Global, Module } from '@nestjs/common';
-import { QueryPool } from '../db-read/pool';
+import type { DataSource } from 'typeorm';
 import { FeatureSelection } from '../feature/features';
 import { FrontApiConfig } from './config';
 
 // Values selected once at boot, before the application is created: the
 // settings from the environment, the feature selection and the optional
-// Postgres pool. Every module reads them through these tokens.
+// database connection (not yet connected). Every module reads them through
+// these tokens.
 export const FRONT_API_CONFIG = 'FRONT_API_CONFIG';
 export const FEATURE_SELECTION = 'FEATURE_SELECTION';
-export const PG_POOL = 'PG_POOL';
+export const DB_SOURCE = 'DB_SOURCE';
 
 export interface BootValues {
   config: FrontApiConfig;
   featureSelection: FeatureSelection;
-  pool: QueryPool | null;
+  dataSource: DataSource | null;
 }
 
 @Global()
@@ -23,7 +24,7 @@ export class BootModule {
     const providers = [
       { provide: FRONT_API_CONFIG, useValue: values.config },
       { provide: FEATURE_SELECTION, useValue: values.featureSelection },
-      { provide: PG_POOL, useValue: values.pool },
+      { provide: DB_SOURCE, useValue: values.dataSource },
     ];
     return {
       module: BootModule,

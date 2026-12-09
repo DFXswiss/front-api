@@ -2,7 +2,7 @@
 
 **Wait-endpoint exception:** API endpoints whose purpose is to wait for an event or status change (including long polling) are exempt from the 100ms response deadline. Their HTTP request may remain open for that wait; it must not be cut off at 100ms or fail review or CI solely because of that duration. This exception applies to the response-deadline rules throughout this document. Every individual wait request must be logged with its actual waiting duration; the response-deadline exception does not remove this documentation duty. All other quality requirements remain applicable. It does not permit forwarding a known endpoint. This is a rule clarification; implementing wait endpoints is separate work.
 
-Public HTTP layer in front of the DFX backend. Listed routes (`GET`/`HEAD /` 302 to swagger, `/version`, GET/HEAD cache, optional Postgres reads for country/language) are completed locally within 100ms, never forwarded, and never wait on `BACKEND_URL` for that client request. Background cache and swagger refresh may ping the upstream HTTP backend. Unlisted traffic is forwarded to the upstream HTTP backend and is **not** an endpoint of this process.
+Public HTTP layer in front of the DFX backend. Listed routes (`GET`/`HEAD /` 302 to swagger, `/version`, GET/HEAD cache, optional database routes for country/language) are completed locally within 100ms, never forwarded, and never wait on `BACKEND_URL` for that client request. Background cache and swagger refresh may ping the upstream HTTP backend. Unlisted traffic is forwarded to the upstream HTTP backend and is **not** an endpoint of this process.
 
 The target for customer endpoints is [docs/target.md](docs/target.md). That page does not change the rules on this page. An endpoint follows these rules until it has moved.
 
@@ -15,7 +15,7 @@ npm ci
 npm start
 ```
 
-`npm start` builds `dist/` first (`npm run build`). The local stub uses only the Node.js standard library, and the process loads `pg` only when `SQL_HOST` is set. The same `npm ci` installs the test suite.
+`npm start` builds `dist/` first (`npm run build`). The local stub uses only the Node.js standard library, and the process creates its database connection only when `SQL_HOST` is set (it connects only while a database route is switched on, see Database routes). The same `npm ci` installs the test suite.
 
 By default, the front API listens on `http://127.0.0.1:3000` and the stub listens on `http://127.0.0.1:3004`. Set `BACKEND_URL` to use an upstream HTTP backend and skip the local stub:
 
@@ -37,9 +37,9 @@ BACKEND_URL=http://127.0.0.1:4000 node dist/main.js
 
 Direct `node dist/main.js` continues to default `BIND` to `0.0.0.0`; the loopback bind default applies only to `npm start`.
 
-Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
+Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`, `FRONT_API_DB_ROUTES` (default none), `FRONT_API_DB_REFRESH_MS` (default 30000); see Database routes. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
 
-`FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`) selects the versioned feature configuration in `config/features/` once at boot; any other set value stops the boot. While it is unset or empty, every feature is off and the boot logs one line saying so. Feature switches live only in those files; connection settings and secrets such as `BACKEND_URL`, `WALLET_API_URL` and `SQL_*` stay environment variables. No feature exists yet. See [CONTRIBUTING.md](CONTRIBUTING.md), Development and release workflow.
+`FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`) selects the versioned feature configuration in `config/features/` once at boot; any other set value stops the boot. While it is unset or empty, every feature is off and the boot logs one line saying so. Feature switches live only in those files; connection settings and secrets such as `BACKEND_URL`, `WALLET_API_URL` and `SQL_*` stay environment variables. The one feature is `dbMasterData` (Database routes): on in `dev.json` and `loc.json`, off in `stg.json` and `prd.json`. See [CONTRIBUTING.md](CONTRIBUTING.md), Development and release workflow.
 
 ## Local answers
 
@@ -47,7 +47,7 @@ Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `C
 - `GET`/`HEAD /version` — answered locally (JSON, or HTML when `Accept` includes `text/html`); HEAD has an empty body. Its `upstreams` object has one entry per upstream (today `backend`, the upstream HTTP backend) with `status`, `commit`, `startedAt` and `seenAt` from a background probe of that upstream's `GET /version` every `UPSTREAM_CHECK_INTERVAL_MS`. `status` is `up` while the last successful probe is at most `UPSTREAM_STALE_MS` old, otherwise `down`; the `/version` response itself stays `200` and never waits on an upstream.
 - GET/HEAD cache (default 5 minutes) for the public prefixes `/v1/asset`, `/v1/fiat`, `/v1/country`, `/v1/language`, `/v1/statistic`, `/v1/coin`, `/v1/setting`, `/v1/bank` (only without `Authorization` and without a query string). A nested path under these prefixes is listed only if it is known from the swagger snapshot (a `get` operation in a successfully loaded `/swagger-json`); otherwise forwarded to `BACKEND_URL`. Without a loaded swagger snapshot every nested path is forwarded. Nested `GET`/`HEAD /v1/statistic/status` is always listed and is answered from the cached list-root `status` object. HEAD follows the same local rules as GET and has an empty body.
 - A `200` with an empty upstream body is cached and served as an empty `200`.
-- Optional Postgres reads for `GET`/`HEAD /v1/country` and `GET`/`HEAD /v1/language` when `SQL_HOST` is set
+- `GET`/`HEAD /v1/country` and `GET`/`HEAD /v1/language` from the database while they are database routes (Database routes, below); otherwise from the cache like every other prefix
 - A GET/HEAD with `Authorization` or a query string is not listed and is forwarded to `BACKEND_URL`.
 
 Only fresh cache hits are served for known GETs. The cache is filled in the
@@ -64,6 +64,60 @@ Every **known** HTTP response must finish within 100ms. Forwarding a known
 route is forbidden because that cannot guarantee 100ms. A slower known
 response is a hard bug: the process answers `503` `response deadline
 exceeded`, emits an `ERROR` log, and CI fails.
+
+## Database routes
+
+`GET`/`HEAD /v1/country` and `/v1/language` can be answered from the
+database instead of the upstream cache. The rows are read with read-only
+TypeORM entities on the base classes of `@dfx.swiss/api-core` (`src/db-read/`)
+and mapped with its mappers, so the body is the JSON the upstream backend
+returns for the same rows: the same keys in the same order (country with
+`symbol3` and `realunit`), the same row order, compact as the upstream sends
+it. A path is a database route only while all three hold:
+
+1. the feature `dbMasterData` is on in the selected feature configuration
+   (`FEATURE_ENV`; on in `dev.json` and `loc.json`, off in `stg.json` and
+   `prd.json`; off while `FEATURE_ENV` is unset);
+2. `SQL_HOST` is set (with `SQL_PORT`, `SQL_DB`, `SQL_USERNAME`,
+   `SQL_PASSWORD`, optional `SQL_SSL=true`; an incomplete set stops the boot);
+3. `FRONT_API_DB_ROUTES` names the path. `FRONT_API_DB_ROUTES` is a comma
+   list of exact paths, for example `/v1/country,/v1/language`. Unset or empty
+   names none. Entries other than `/v1/country` and `/v1/language` are
+   ignored and named in the boot log line `db routes: ...`.
+
+`FRONT_API_DB_ROUTES` can only narrow what the feature allows: it switches a
+route off (back to the cache) without a pull request, but it never switches a
+route on while the feature is off. It is a runtime setting like `SQL_HOST`:
+changing it means recreating the container with the new value, which is no
+code deploy and no image change. A path that is not a database route keeps
+the cache behaviour exactly (filled from the upstream in the background,
+`503` `not served` on a miss).
+
+A database route never waits on the database or the upstream. The process
+reads each database route in the background, at boot and then every
+`FRONT_API_DB_REFRESH_MS` (default 30000), and keeps the serialized body of
+the last successful read. A request gets that body (`x-front-api: db`,
+`content-type: application/json; charset=utf-8`) while it is at most
+`CACHE_TTL_MS` old; otherwise, and while there has been no successful read
+(for example the database is down since boot), it gets `503` `not served`
+at once. A failed read keeps the previous body until it is older than
+`CACHE_TTL_MS`. The boot never waits on the database and does not fail when
+it is down; the connection is opened in the background and retried with every
+read. The connection pool holds at most 4 connections, acquiring one is
+capped at 90 ms and every connection runs with `statement_timeout` 90 ms. The
+database user needs `SELECT` on `country` and `language` only; nothing is
+written, synchronized or migrated.
+
+The row order is the upstream's: it reads both tables without an order, so
+Postgres returns the rows in the order of a sequential scan, and the database
+routes issue the same unordered query. Against the same database (or a
+physical copy of it) both return the same order. `test/shadow/compare-master-data.js`
+compares the answers of this process and the upstream for `/v1/asset`,
+`/v1/fiat`, `/v1/country`, `/v1/language` and their listed nested paths:
+
+```bash
+node test/shadow/compare-master-data.js --front http://127.0.0.1:3000 --upstream http://127.0.0.1:3001
+```
 
 ## Images
 
@@ -95,7 +149,7 @@ Until steps 1 to 4 are done, a write collaborator can still start the PRD workfl
 
 ## Shared core package
 
-`packages/core` is the npm package `@dfx.swiss/api-core`: TypeORM entity base classes with the public columns of the shared tables (language, country, fiat, asset), the DTOs of their public routes and the mappers that build them, with the same JSON as the upstream HTTP backend. This process and the upstream backend consume the same package, so both answer those routes with the same bytes; this process does not use it yet. The package never holds AML, risk or sanction rules, bank matching, payout or liquidity logic, integrations, secrets or internal names; an architecture check enforces this. A merge into `main` that changes `packages/core` publishes a new version through `core-publish.yaml` (npm Trusted Publishing, no token). See [packages/core/README.md](packages/core/README.md) for its rules, versioning and the one-time setup on npmjs.
+`packages/core` is the npm package `@dfx.swiss/api-core`: TypeORM entity base classes with the public columns of the shared tables (language, country, fiat, asset), the DTOs of their public routes and the mappers that build them, with the same JSON as the upstream HTTP backend. This process and the upstream backend consume the same package, so both answer those routes with the same bytes; this process uses its country and language entities and mappers for the database routes. It is an npm workspace of this repository: `npm run build` builds it first, and the image contains its `dist/`. The package never holds AML, risk or sanction rules, bank matching, payout or liquidity logic, integrations, secrets or internal names; an architecture check enforces this. A merge into `main` that changes `packages/core` publishes a new version through `core-publish.yaml` (npm Trusted Publishing, no token). See [packages/core/README.md](packages/core/README.md) for its rules, versioning and the one-time setup on npmjs.
 
 ## Contributing
 

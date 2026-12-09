@@ -21,6 +21,8 @@
 #   c8 --all includes every new production source file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
 #   shared core package suite (test/core-suite.sh)    core_package
+#   master data from the database behind dbMasterData and FRONT_API_DB_ROUTES  db_routes
+#   database routes against a real Postgres (CI service)  db_routes_pg
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,7 +40,10 @@ listed_controller="$src/listed-route/listed-route.controller.ts"
 deadline_ts="$src/deadline/deadline.service.ts"
 forward_ts="$src/forward/backend-forward.service.ts"
 wallet_ts="$src/wallet/wallet-forward.service.ts"
-pool_ts="$src/db-read/pool.ts"
+data_source_ts="$src/db-read/data-source.ts"
+db_routes_ts="$src/db-read/db-routes.ts"
+db_read_ts="$src/db-read/db-read.service.ts"
+entities_ts="$src/db-read/entities.ts"
 test_js="$repo_root/test/server.test.js"
 wf="$repo_root/.github/workflows/test.yml"
 pkg="$repo_root/package.json"
@@ -53,7 +58,7 @@ src_has() {
   grep -rFq -- "$1" "$src"
 }
 
-for f in "$main_ts" "$app_ts" "$config_ts" "$front_server" "$upstream_client" "$upstream_status" "$allowlist_ts" "$swagger_allowlist" "$cache_refresh" "$listed_controller" "$deadline_ts" "$forward_ts" "$wallet_ts" "$pool_ts" "$test_js"; do
+for f in "$main_ts" "$app_ts" "$config_ts" "$front_server" "$upstream_client" "$upstream_status" "$allowlist_ts" "$swagger_allowlist" "$cache_refresh" "$listed_controller" "$deadline_ts" "$forward_ts" "$wallet_ts" "$data_source_ts" "$db_routes_ts" "$db_read_ts" "$entities_ts" "$test_js"; do
   [ -f "$f" ] || fail "missing: $f"
 done
 grep -q 'export function isServedPath' "$allowlist_ts" || fail "isServedPath missing"
@@ -119,7 +124,8 @@ grep -Fq 'MAX_RESPONSE_MS = 100' "$config_ts" || fail "max_response_100: constan
 grep -q 'response deadline exceeded' "$deadline_ts" || fail "max_response_100: deadline 503 missing"
 grep -Fq 'requestTimeoutMs: outboundTimeoutMs(' "$config_ts" || fail "max_response_100: REQUEST_TIMEOUT_MS must cap at MAX_RESPONSE_MS"
 grep -Fq 'if (!Number.isFinite(n) || n <= 0)' "$config_ts" || fail "max_response_100: outbound timeout 0/NaN must not disable the cap"
-grep -q 'connectionTimeoutMillis: 90' "$pool_ts" || fail "max_response_100: pool acquire must not outlive the deadline"
+grep -Fq 'DB_CONNECTION_TIMEOUT_MS = 90;' "$data_source_ts" || fail "max_response_100: pool acquire must not outlive the deadline"
+grep -Fq 'connectionTimeoutMillis: DB_CONNECTION_TIMEOUT_MS,' "$data_source_ts" || fail "max_response_100: pool acquire must use the 90 ms limit"
 grep -Fq 'orFallback(process.env.REQUEST_TIMEOUT_MS, MAX_RESPONSE_MS)' "$config_ts" || fail "REQUEST_TIMEOUT_MS default cap"
 grep -q 'attachResponseBudget(req, res)' "$front_server" || fail "max_response_100: inbound budget missing on known routes"
 grep -Fq 'isKnownLocalRequest(req: RequestLine): boolean {' "$swagger_allowlist" || fail "known_local: must distinguish known GET routes from unknown"
@@ -145,7 +151,8 @@ grep -Fq 'bodyParser: false' "$app_ts" || fail "unknown_forward: Nest must not p
 grep -Fq "disable('x-powered-by')" "$app_ts" || fail "known_local: Express must not add x-powered-by"
 grep -Fq "disable('etag')" "$app_ts" || fail "known_local: Express must not add an ETag"
 grep -Fq 'ERROR response exceeded' "$deadline_ts" || fail "max_response_100: production must ERROR-log a deadline miss"
-grep -q "SET statement_timeout TO 90" "$pool_ts" || fail "max_response_100: pool queries must not outlive the deadline"
+grep -Fq 'DB_STATEMENT_TIMEOUT_MS = 90;' "$data_source_ts" || fail "max_response_100: pool queries must not outlive the deadline"
+grep -Fq 'statement_timeout: DB_STATEMENT_TIMEOUT_MS,' "$data_source_ts" || fail "max_response_100: every connection must start with the 90 ms statement_timeout"
 grep -q 'limit - 10' "$deadline_ts" || fail "max_response_100: fire before 100ms so the 503 still finishes in budget"
 src_has 'if (!canWrite(res)) return;' || fail "max_response_100: writers must refuse after the deadline"
 grep -Fq 'if (!res.destroyed) req.destroy();' "$deadline_ts" || fail "max_response_100: deadline must cut an unfinished drain"
@@ -264,6 +271,57 @@ fi
 grep -Fq '`FEATURE_ENV`' "$repo_root/README.md" || fail "feature_config: README must name FEATURE_ENV"
 grep -Fq 'the DFX feature configuration model' "$repo_root/CONTRIBUTING.md" || fail "feature_config: CONTRIBUTING must describe the feature configuration"
 
+# db_routes: read-only TypeORM entities on the core base classes, no schema
+# changes, the core mappers with an explicit projection and the upstream's
+# unordered query, the feature as upper bound, the env list only narrowing,
+# and a request path that never waits on the database.
+grep -Fq "@Entity('country')" "$entities_ts" || fail "db_routes: CountryEntity must be declared on table country"
+grep -Fq 'class CountryEntity extends CountryBase {}' "$entities_ts" || fail "db_routes: CountryEntity must extend CountryBase of @dfx.swiss/api-core"
+grep -Fq "@Entity('language')" "$entities_ts" || fail "db_routes: LanguageEntity must be declared on table language"
+grep -Fq 'class LanguageEntity extends LanguageBase {}' "$entities_ts" || fail "db_routes: LanguageEntity must extend LanguageBase of @dfx.swiss/api-core"
+grep -Fq 'synchronize: false,' "$data_source_ts" || fail "db_routes: the database must never be synchronized"
+grep -Fq 'migrationsRun: false,' "$data_source_ts" || fail "db_routes: no migration may run"
+grep -Fq 'migrations: [],' "$data_source_ts" || fail "db_routes: no migration may be registered"
+grep -Fq 'max: 4,' "$data_source_ts" || fail "db_routes: the pool holds at most 4 connections"
+grep -Fq 'SQL_HOST set but SQL_PORT/SQL_DB/SQL_USERNAME/SQL_PASSWORD missing' "$data_source_ts" || fail "db_routes: an incomplete SQL_* set must stop the boot"
+grep -Fq 'selectColumns<CountryEntity>(COUNTRY_DTO_COLUMNS)' "$db_routes_ts" || fail "db_routes: the country read must select exactly COUNTRY_DTO_COLUMNS"
+grep -Fq 'CountryDtoMapper.entitiesToDto(' "$db_routes_ts" || fail "db_routes: the country body must come from the core mapper"
+grep -Fq 'LanguageDtoMapper.entitiesToDto(' "$db_routes_ts" || fail "db_routes: the language body must come from the core mapper"
+if grep -Eq 'order:|orderBy\(' "$db_routes_ts"; then
+  fail "db_routes: the reads must keep the upstream's unordered query (no order)"
+fi
+if grep -rEq "from 'pg'|require\('pg'\)|SET statement_timeout" "$src"; then
+  fail "db_routes: the raw pg read is replaced by the TypeORM data source"
+fi
+grep -Fq "export const DB_MASTER_DATA_FEATURE = 'dbMasterData';" "$db_read_ts" || fail "db_routes: the feature dbMasterData must gate the database routes"
+grep -Fq 'selectDbRoutes(features.isFeatureEnabled(DB_MASTER_DATA_FEATURE), dataSource !== null, config.dbRoutes)' "$db_read_ts" || fail "db_routes: feature, database and FRONT_API_DB_ROUTES must select the routes"
+grep -Fq "if (!featureOn) return { routes: [], ignored, reason: 'feature dbMasterData off' };" "$db_routes_ts" || fail "db_routes: the list must never switch on a route while the feature is off"
+grep -Fq "dbRoutes: orFallback(process.env.FRONT_API_DB_ROUTES, '')," "$config_ts" || fail "db_routes: FRONT_API_DB_ROUTES unset must name no route"
+grep -Fq 'dbRefreshMs: +(orFallback(process.env.FRONT_API_DB_REFRESH_MS, 30000)),' "$config_ts" || fail "db_routes: background read every 30 s by default"
+grep -Fq 'if (now - snapshot.readAt > this.config.cacheTtlMs) return null;' "$db_read_ts" || fail "db_routes: a database body older than CACHE_TTL_MS must not be served"
+grep -Fq 'setInterval(() => void this.refresh(), this.config.dbRefreshMs).unref();' "$db_read_ts" || fail "db_routes: the database is read in the background only"
+grep -Fq 'this.dbRead.startBackgroundRefresh();' "$front_server" || fail "db_routes: the background read starts after listen"
+answer_listed=$(awk '/^  answerListed\(/,/^  }$/' "$listed_controller")
+[ "$(echo "$answer_listed" | grep -n 'this.dbRead.servesPath(path)' | cut -d: -f1)" -lt "$(echo "$answer_listed" | grep -n 'this.listedCache.getCached(key)' | cut -d: -f1)" ] || fail "db_routes: a database route must not answer from the upstream cache"
+echo "$answer_listed" | grep -Fq "sendJson(res, 200, body, 'db');" || fail "db_routes: database answers carry x-front-api: db"
+if echo "$answer_listed" | grep -Eq 'await|\.then\('; then
+  fail "db_routes: a request must never wait on the database"
+fi
+grep -Fq 'const buf = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body, null, 2) ' "$src/http/response.ts" || fail "db_routes: a serialized body must be sent byte for byte (compact like the upstream)"
+grep -Fq '"typeorm": "0.3.27"' "$pkg" || fail "db_routes: typeorm must be 0.3.27 like the core peer"
+grep -Fq '"@dfx.swiss/api-core": "0.1.0"' "$pkg" || fail "db_routes: the process must depend on the core package"
+grep -Fq '`FRONT_API_DB_ROUTES`' "$repo_root/README.md" || fail "db_routes: README must document FRONT_API_DB_ROUTES"
+grep -Fq 'only narrow' "$repo_root/README.md" || fail "db_routes: README must say the list only narrows the feature"
+grep -Fq 'Database routes' "$repo_root/CONTRIBUTING.md" || fail "db_routes: CONTRIBUTING must state the rules of the database routes"
+test -f "$repo_root/test/db-routes.test.js" || fail "db_routes: test/db-routes.test.js missing"
+# db_routes_pg: the CI job has a Postgres service and runs the integration test.
+grep -Fq 'image: postgres:17' "$wf" || fail "db_routes_pg: test.yml must start a postgres:17 service"
+grep -Fq 'TEST_SQL_HOST: 127.0.0.1' "$wf" || fail "db_routes_pg: test.yml must point the integration test at the service"
+test -f "$repo_root/test/db-routes.pg.test.js" || fail "db_routes_pg: test/db-routes.pg.test.js missing"
+# The image builds and contains the core package the process loads.
+grep -Fxq 'COPY packages/core ./packages/core' "$repo_root/Dockerfile" || fail "db_routes: the image build must build packages/core"
+grep -Fxq 'COPY --from=build /app/packages/core/dist ./packages/core/dist' "$repo_root/Dockerfile" || fail "db_routes: the image must contain the built core package"
+
 cd "$repo_root"
 if [ ! -d node_modules/c8 ] || [ ! -d node_modules/typescript ]; then
   npm ci
@@ -276,6 +334,16 @@ npx c8 --reporter=text --reporter=text-summary node test/server.test.js || fail 
 bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run failed"
 
 npx c8 --clean=false --reporter=none node test/features.test.js || fail "feature_config: node test/features.test.js failed"
+
+npx c8 --clean=false --reporter=none node test/db-routes.test.js || fail "db_routes: node test/db-routes.test.js failed"
+
+if [ -n "${TEST_SQL_HOST:-}" ]; then
+  npx c8 --clean=false --reporter=none node test/db-routes.pg.test.js || fail "db_routes_pg: node test/db-routes.pg.test.js failed"
+elif [ "${CI:-}" = "true" ]; then
+  fail "db_routes_pg: CI must run the Postgres integration test (TEST_SQL_HOST unset)"
+else
+  echo "skip db_routes_pg: TEST_SQL_HOST unset (CI runs it against its postgres service)"
+fi
 
 npm run coverage:report || fail "coverage 100% gate failed"
 

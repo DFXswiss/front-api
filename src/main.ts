@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
+import type { DataSource } from 'typeorm';
 import { createFrontApi } from './app';
-import { openPool, QueryPool } from './db-read/pool';
+import { openDataSource } from './db-read/data-source';
 import { FeatureSelection, selectFeatureConfig } from './feature/features';
 import { FrontServerService } from './front-server/front-server.service';
 
@@ -21,15 +22,17 @@ export async function bootstrap(): Promise<INestApplication> {
   }
   console.log(featureSelection.env === null ? 'feature config: FEATURE_ENV unset, every feature off' : 'feature config: ' + featureSelection.env);
 
-  let pool: QueryPool | null;
+  // Creating the database connection opens no connection; it connects in the
+  // background only while a database route is switched on (DbReadService).
+  let dataSource: DataSource | null;
   try {
-    pool = openPool();
+    dataSource = openDataSource();
   } catch (err) {
-    console.error('pg init failed:', (err as Error).message);
+    console.error('db init failed:', (err as Error).message);
     process.exit(1);
   }
 
-  const app = await createFrontApi({ featureSelection, pool });
+  const app = await createFrontApi({ featureSelection, dataSource });
   const frontServer = app.get(FrontServerService);
   frontServer.maybeExitAfterBoot();
   frontServer.boot();
