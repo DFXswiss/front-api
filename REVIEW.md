@@ -53,7 +53,7 @@ repository hygiene rule in CONTRIBUTING.md.
 
 ## 6. Tests cover the change
 
-New or changed branches in `server.js` (503 vs 200, cache hit/miss, allowlist,
+New or changed branches in `src/` (503 vs 200, cache hit/miss, allowlist,
 timeout, 100ms deadline on known routes, unknown forwarding, poller gate) have a pin in `test/test-server.sh`. Workflow-gate
 changes have a pin in `test/test-main-from-develop.sh`. Automatic release-PR
 body-form changes have a pin in `test/test-auto-release-pr.sh`.
@@ -61,9 +61,9 @@ A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.
 Staging-line and STG image workflow changes have a pin in `test/test-staging-from-main.sh`.
 A change to which requests are answered here versus forwarded updates the
 expected rule in `test/routing-matrix.test.js`.
-Green CI without a pin for a behaviour change is fail. Every production `*.js` file
-must report 100% statements, branches, functions and lines; a new script
-under the coverage include that is untested fails CI.
+Green CI without a pin for a behaviour change is fail. Every production `*.ts` file
+in `src/` must report 100% statements, branches, functions and lines; a new
+file under the coverage include that is untested fails CI.
 Feature configuration changes have a pin in `test/features.test.js`, and a
 new feature has tests for both positions of its switch.
 

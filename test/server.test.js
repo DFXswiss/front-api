@@ -1388,7 +1388,7 @@ require(${JSON.stringify(supportJs)}).loadFrontApi().then((s)=>{
   );
   if (bootErr.status !== 1) fail('maybeExitAfterBoot error exit: ' + bootErr.status);
 
-  console.log('ok front-api server.js');
+  console.log('ok front-api server');
 }
 
 main().catch((err) => {
