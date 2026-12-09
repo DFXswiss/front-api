@@ -36,7 +36,7 @@ An update of the backend or of the worker is not visible to the customer.
 
 While the worker is down, a new command stays in the database as `pending` and is executed when the worker runs again. The customer sees `pending`, not an error.
 
-Values the worker keeps current, such as prices, fees and limits, are read from the database. What one endpoint does when such a value is too old is decided by that endpoint, for example refusing a quote instead of computing it with an old price. That refusal is the one effect of a longer worker outage that a customer can see. There is no default value as a fallback.
+Values the worker keeps current, such as prices, fees and limits, are read from the database. What one endpoint does when such a value is too old is decided by that endpoint, for example refusing a quote instead of computing it with an old price. There is no default value as a fallback.
 
 A change of the database schema is rolled out in steps that work with the code of every service that runs at that moment: first add, then switch the code, then remove the old form. A restart of the database itself stays visible to customers.
 
