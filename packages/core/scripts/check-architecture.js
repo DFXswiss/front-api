@@ -6,8 +6,9 @@
 // Scans every file below the given directories and fails (exit 1) when a file
 //   - imports anything except relative paths and the allowedPackages of
 //     architecture/denylist.json                                   (import)
-//   - names require, module, eval, Function, globalThis or global, which
-//     load modules, run text as code or reach the global object  (dynamic_code)
+//   - names require, module, eval, Function, globalThis or global, or
+//     accesses a .constructor property, which load modules, run text as
+//     code or reach the global object                             (dynamic_code)
 //   - uses the process object, so it could read the environment  (environment)
 //   - contains an internal name of architecture/denylist.json    (internal_name)
 //   - names a forbidden business area of architecture/denylist.json (forbidden_word)
@@ -81,6 +82,11 @@ function checkDynamicCode(text) {
   const pattern = new RegExp(`(?<![A-Za-z0-9_$])(${DYNAMIC_CODE_NAMES.join('|')})(?![A-Za-z0-9_$])`, 'g');
   for (const match of text.matchAll(pattern)) {
     problems.push({ arm: 'dynamic_code', line: lineOf(text, match.index), text: `uses '${match[1]}'` });
+  }
+  // Every function's constructor is Function: `(() => 0).constructor('code')`
+  // and `[].constructor.constructor('code')` run text as code.
+  for (const match of text.matchAll(/\.\s*constructor\b|\[\s*['"`]constructor['"`]\s*\]/g)) {
+    problems.push({ arm: 'dynamic_code', line: lineOf(text, match.index), text: 'accesses a constructor property' });
   }
   return problems;
 }

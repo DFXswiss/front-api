@@ -19,12 +19,15 @@ this file was applied fully and correctly.
 
 ## Build & Test
 
+Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the six bash commands documented below.
+
 This process is a NestJS application in TypeScript. Production code lives in
 `src/` (one Nest module per concern) and is compiled to `dist/` with
 `npm run build`; `src/main.ts` is the process entry. The test suite runs
-against the compiled `dist/`.
-
-Use `npm start` for a one-command local start (after `npm ci`; it builds `dist/` first). It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the seven bash commands documented below.
+against the compiled `dist/`. `npm start` and the test suite need `npm ci`
+first (it installs `c8` and `typescript`); `npm start` and the scripts that
+need `dist/` build it. Where this file says `server.js` behaviour, it means the
+behaviour of the process in `src/`.
 
 The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `bash test/test-core.sh`). Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
@@ -42,27 +45,16 @@ The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
 allowlist), `bash test/test-release-source-branch.sh`,
-`bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`,
-`bash test/test-release-environments.sh`, and `bash test/test-core.sh`
-(the shared core package: build, unit tests with its own 100% coverage gate,
-architecture check and the pins of its publish workflow).
-The job starts a `postgres:17` service and sets `TEST_SQL_HOST` and the other
-`TEST_SQL_*` variables, so `bash test/test-server.sh` also runs
-`test/db-routes.pg.test.js` (arm `db_routes_pg`) against a real Postgres. A
-local run without `TEST_SQL_HOST` skips that one test with a notice; with
-`CI=true` and no `TEST_SQL_HOST` it fails. For a local run start a throw-away
-Postgres, for example
-`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
-set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
-The job has `timeout-minutes: 10`, and every other job that starts by itself
-has a limit of 10 minutes or less, except the all-open sweep of the A38 guard
+`bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
+`bash test/test-release-environments.sh`.
+The job has `timeout-minutes: 3` (see "CI runs" for the chain limits), and
+every other job that starts by itself has a limit under 10 minutes, except the all-open sweep of the A38 guard
 (45 minutes, set by the pinned guard template; it is no test). This repository has no heavy suite of its own; the full-stack E2E of
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
-Employees are not required to run it locally; those seven commands are the
-local equivalent (`npm ci` first if `c8` or `typescript` is missing; the
-scripts that need `dist/` build it). Draft pull requests
+Employees are not required to run it locally; those six commands are the
+local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
 `ci:full` label.
 
@@ -73,8 +65,31 @@ bash test/test-release-source-branch.sh
 bash test/test-auto-release-pr.sh
 bash test/test-a38-guard.sh
 bash test/test-release-environments.sh
+```
+
+The job `core` of the same workflow runs `bash test/test-core.sh`: the shared
+core package `packages/core` (build, unit tests with its own 100% coverage
+gate, architecture check and the pins of its publish workflow). It has
+`timeout-minutes: 10` as well and is a required check like `test`;
+`npm test` runs it after the six commands (`posttest`). Its local
+equivalent:
+
+```bash
 bash test/test-core.sh
 ```
+
+The job `test` starts a `postgres:17` service and sets `TEST_SQL_HOST` and the other
+`TEST_SQL_*` variables, so `bash test/test-server.sh` also runs
+`test/db-routes.pg.test.js` (arm `db_routes_pg`) against a real Postgres. A
+local run without `TEST_SQL_HOST` skips that one test with a notice; with
+`CI=true` and no `TEST_SQL_HOST` it fails. For a local run start a throw-away
+Postgres, for example
+`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
+set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+
+The exclude `packages/**` exists only because packages/core has its own
+100% gate (`packages/core/.c8rc.json`, all four metrics, enforced by
+`bash test/test-core.sh`).
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
@@ -83,11 +98,56 @@ and 100 on all four metrics). A result below 100% on any metric turns the
 `test` job red. `dist/` is the build output of `src/` (`tsconfig.json`:
 `rootDir` `src`, `outDir` `dist`, source maps on), so `--all` plus that
 include/exclude pulls every new `*.ts` file in `src/` into the report at 0%
-until tests exist. Production code must not be listed in `--exclude`;
-`scripts/` remains the documented exception exclude, and `packages/**` is
-excluded only because packages/core has its own 100% gate
-(`packages/core/.c8rc.json`, all four metrics, enforced by
-`bash test/test-core.sh`).
+until tests exist.
+Production code must not be listed in `--exclude`; `scripts/` remains the
+documented exception exclude.
+
+### CI runs
+
+Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
+`ubuntu-24.04-arm` for the image builds); there is no self-hosted runner.
+Every run that a pull request, a comment or a push starts
+ends within ten minutes, together with the runs it starts and the waiting in
+concurrency groups. Each job has a `timeout-minutes` that keeps it there:
+
+- A pull request starts `test` (3 minutes; a new commit cancels the older
+  run), then the guard on `workflow_run` (3), which may queue behind the
+  guard run of the same head (3): 9 minutes. The guard has 3 minutes per
+  event; only the scheduled or dispatched sweep of all open pull requests
+  has 45.
+- A push to `staging` starts `test` (3, a group of its own), `front-api STG`
+  (2, may queue: 2 + 2) and `Auto Release PR`.
+- `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
+  queue); `Auto Release PR` 4 (may queue: 4 + 4).
+- After a published image, the image jobs notify the deployment environment
+  by `repository_dispatch`. That starts a run in another repository, outside
+  this repository and outside these chains.
+
+Required checks: `test` on `develop`; on `staging` and `main` `test` (from
+the push run on the head branch of the release pull request) and `Release
+source branch`. The release pull requests are opened with `GITHUB_TOKEN`, so
+their `pull_request` runs are created and held for approval: a person clicks
+"Approve workflows to run" on the release pull request before the merge,
+which is a human decision anyway.
+
+A slow job is made faster, not given a higher limit. Each push to a branch
+has a `test` group of its own (branch and commit), so push runs do not queue,
+also when one commit reaches `develop` and `main`. Arm `ci_workflows` pins
+the exact limit of every job.
+
+The job that runs pull request code (`test`) reads no secret, gets a
+read-only token (`contents: read`) and checks out without persisted
+credentials; `Release source branch` also has a read-only token, reads no
+secret and checks out without persisted credentials. The one deliberate
+exception with a write token on pull request events is the A38 guard (`a38-guard.yml`): it runs on `pull_request_target`
+and `issue_comment` with the write scopes its guide requires, but it is a
+trusted action pinned to a reviewed commit and checks out and runs no pull
+request code.
+
+Every action from outside this repository is pinned to a full commit SHA.
+Third-party actions carry their tag as a comment; the guard is pinned to its
+reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
+`test/test-a38-guard.sh` pins these rules, the pull request chain sum and the two queue sums.
 
 ## Git & PRs
 
@@ -112,16 +172,16 @@ excluded only because packages/core has its own 100% gate
   neither on `main` nor on `develop`.
 - Merging into `staging` publishes the `stg` image tag; merging into `main`
   publishes the production image tag, and that merge is a human decision.
-- A merge into `main` that changes `packages/core` also publishes the shared
-  core package `@dfx.swiss/api-core` to npmjs (`core-publish.yaml`), once per
-  version: raise its version in the pull request that changes it
-  (packages/core/README.md, Versioning).
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
   environment (`production`, `staging` or `development`) and starts with a
   `Check publish branch` step that refuses every ref except that environment's
   branch. The publishing secrets live only in those environments once an admin
   has applied the GitHub settings listed in README.md (Release environments);
   until then they are repository secrets that any job can read.
+- A merge into `main` that changes `packages/core` also publishes the shared
+  core package `@dfx.swiss/api-core` to npmjs (`core-publish.yaml`), once per
+  version: raise its version in the pull request that changes it
+  (packages/core/README.md, Versioning).
 
 ## Local CI report (A38)
 
@@ -174,14 +234,12 @@ When applicable, every pull request must include:
    affected (`BACKEND_URL`, `SQL_*`, `FRONT_API_DB_*`, `CACHE_*`, `UPSTREAM_*`,
    `REQUEST_TIMEOUT_MS`, `FRONT_API_EXIT_AFTER_BOOT`, `PORT`, `BIND`,
    Dockerfile, `.github/workflows`).
-2. **A pin** in `test/test-server.sh` (behaviour of the process in `src/`),
+2. **A pin** in `test/test-server.sh` (`server.js` behaviour),
    `test/test-release-source-branch.sh` (the release source gate),
    `test/test-auto-release-pr.sh` (the automatic release pull requests),
    `test/test-a38-guard.sh` (the A38 guard workflow and its
-   manifest), `test/test-release-environments.sh` (the image
-   workflows and publishing secrets bound to environments and branches),
-   and/or `test/test-core.sh` (the shared core package, its architecture
-   check and its publish workflow) for
+   manifest), and/or `test/test-release-environments.sh` (the image
+   workflows and publishing secrets bound to environments and branches) for
    every behaviour the pull request changes.
 3. **Swagger allowlist** update when the set of paths this process answers
    itself changes (`isServedPath`, `isLocallyFilledPath`, `CACHE_PREFIXES`).
@@ -202,6 +260,8 @@ When applicable, every pull request must include:
    changes (`FEATURE_ENV`, `src/feature/features.ts`, `config/features/`, the Dockerfile
    lines that copy them), with a pin in `test/features.test.js` (arm
    `feature_config` of `test/test-server.sh`).
+7. **A pin** in `test/test-core.sh` for every change of the shared core
+   package (`packages/core`), its architecture check or its publish workflow.
 
 Missing any applicable item = changes requested.
 

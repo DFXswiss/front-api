@@ -15,8 +15,8 @@ env:
 jobs:
   build-and-push:
     name: Build and push Docker image (PRD)
+    timeout-minutes: 4
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
     # Once an admin has applied README.md, Release environments, the publishing
     # credentials live only in this environment, and its deployment branch
     # policy admits only main; until then they are stored at repository level.
@@ -33,19 +33,21 @@ jobs:
           fi
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build and push Docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -53,6 +55,8 @@ jobs:
             ${{ env.IMAGE }}:${{ env.TAG }}
             ${{ env.IMAGE }}:${{ github.sha }}
           platforms: linux/arm64
+          cache-from: type=gha,scope=front-api-arm64
+          cache-to: type=gha,mode=max,scope=front-api-arm64
 
       - name: Notify infrastructure to pull :latest
         env:

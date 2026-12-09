@@ -80,7 +80,7 @@ see. Never add:
 import only `typeorm`, `bignumber.js` and relative paths (a module name built
 at run time, also a template literal with `${`, counts as a violation), must
 not name `require`, `module`, `eval`, `Function`, `globalThis` or `global`
-(they load modules, run text as code or reach the global object, so they could
+and must not access a `constructor` property (they load modules, run text as code or reach the global object, so they could
 bypass the other rules), must not use the `process` object,
 must not match a pattern of internal names (`architecture/denylist.json`:
 private network addresses, internal domains, environment host names,

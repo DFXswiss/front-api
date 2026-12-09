@@ -11,6 +11,7 @@
 #   pr-guard enforces develop and leaves draft         pr_guard
 #   contributing pointer names the config files        contributing
 #   the standard document is not copied into this repo no_copy
+#   hosted runners, job time limits, pinned actions    ci_workflows
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
@@ -69,6 +70,11 @@ grep -Fq '"mode": "enforce"' "$manifest" || fail "manifest: mode enforce missing
 grep -Fq '"documentation": "docs/a38.md"' "$manifest" || fail "manifest: documentation token missing"
 grep -Fq '"workflow": ".github/workflows/test.yml"' "$manifest" || fail "manifest: test workflow missing"
 grep -Fq '"job": "test"' "$manifest" || fail "manifest: test job missing"
+grep -Fq '"job": "core"' "$manifest" || fail "manifest: core job missing"
+grep -Fq '"command": "bash test/test-core.sh"' "$manifest" || fail "manifest: test-core.sh missing from the core command"
+grep -Fq '"workflow": ".github/workflows/core-publish.yaml"' "$manifest" || fail "manifest: core publish exclusion missing"
+grep -Fq '"job": "publish"' "$manifest" || fail "manifest: core publish job exclusion missing"
+grep -Fq '"job": "build"' "$manifest" || fail "manifest: core build job exclusion missing"
 grep -Fq 'bash test/test-server.sh' "$manifest" || fail "manifest: test-server.sh missing from the command"
 grep -Fq 'bash test/test-offered-routes.sh' "$manifest" || fail "manifest: test-offered-routes.sh missing from the command"
 grep -Fq 'bash test/test-release-source-branch.sh' "$manifest" || fail "manifest: test-release-source-branch.sh missing from the command"
@@ -85,10 +91,6 @@ grep -Fq '"job": "build-and-push"' "$manifest" || fail "manifest: build-and-push
 grep -Fq '"workflow": ".github/workflows/release-source-branch.yml"' "$manifest" || fail "manifest: release-source-branch exclusion missing"
 grep -Fq '"job": "release-source"' "$manifest" || fail "manifest: release-source exclusion missing"
 grep -Fq '"workflow": ".github/workflows/front-api-stg.yaml"' "$manifest" || fail "manifest: stg image exclusion missing"
-grep -Fq 'bash test/test-core.sh' "$manifest" || fail "manifest: test-core.sh missing from the command"
-grep -Fq '"workflow": ".github/workflows/core-publish.yaml"' "$manifest" || fail "manifest: core publish exclusion missing"
-grep -Fq '"job": "publish"' "$manifest" || fail "manifest: core publish job exclusion missing"
-grep -Fq '"job": "build"' "$manifest" || fail "manifest: core build job exclusion missing"
 # every workflow the manifest names exists, so no exclusion points at a removed file
 while IFS= read -r named; do
   [ -f "$repo_root/$named" ] || fail "manifest: ${named} is named but does not exist"
@@ -106,6 +108,7 @@ grep -Fq '"enabled": true' "$guard_cfg" || fail "pr_guard: enabled missing"
 grep -Fq '".github/workflows/test.yml"' "$guard_cfg" || fail "pr_guard: test workflow missing"
 grep -Fq '".github/workflows/a38-guard.yml"' "$guard_cfg" || fail "pr_guard: guard workflow missing"
 grep -Fq '"test"' "$guard_cfg" || fail "pr_guard: required check test missing"
+grep -Fq '"core"' "$guard_cfg" || fail "pr_guard: required check core missing"
 for login in davidleomay TaprootFreak TaprootFreakAI Danswar davidleomayAI Daniel-DFX; do
   grep -Fq "\"${login}\"" "$guard_cfg" || fail "pr_guard: ${login} missing from one_review_authors"
 done
@@ -117,7 +120,7 @@ grep -Fq 'This page is a pointer to that process, not a copy of it.' "$contrib" 
 grep -Fq 'The guard workflow leaves draft after the review record is valid and the required checks are green.' "$contrib" || fail "contributing: leave-draft sentence missing"
 grep -Fq 'A draft that a person sets stays draft until a person marks the pull request Ready or a first-run review comment posted after that draft names the current head.' "$contrib" || fail "contributing: draft-hold sentence missing"
 grep -Fq 'bash test/test-a38-guard.sh' "$contrib" || fail "contributing: suite must name this script"
-grep -Fq 'the seven bash commands documented below.' "$contrib" || fail "contributing: seven bash commands missing"
+grep -Fq 'the six bash commands documented below.' "$contrib" || fail "contributing: six bash commands missing"
 grep -Fq 'test/test-a38-guard.sh' "$test_wf" || fail "contributing: test.yml must run this script"
 grep -Fq 'test/test-a38-guard.sh' "$pkg" || fail "contributing: package.json test must run this script"
 grep -Fq 'test/test-release-source-branch.sh' "$test_wf" || fail "contributing: test.yml must run the release source script"
@@ -128,6 +131,90 @@ if [ -e "$repo_root/docs/a38.md" ] || [ -e "$repo_root/docs/a38-guard.md" ]; the
   fail "no_copy: do not copy the A38 standard into this repository"
 fi
 
+# ci_workflows: every job runs on a GitHub-hosted runner with a time limit that
+# keeps a run, waiting included, under ten minutes (CONTRIBUTING.md, CI runs),
+# and every action outside this repository is pinned to a full commit SHA.
+shopt -s nullglob
+workflows=("$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml)
+[ "${#workflows[@]}" -gt 0 ] || fail "ci_workflows: no workflow found"
+for file in "${workflows[@]}"; do
+  base=$(basename "$file")
+  while read -r runner; do
+    case "$runner" in
+      ubuntu-latest | ubuntu-24.04-arm) ;;
+      *) fail "ci_workflows: ${base} runs on '${runner}', not on ubuntu-latest or ubuntu-24.04-arm" ;;
+    esac
+  done < <(sed -n 's/^    runs-on:[[:space:]]*//p' "$file")
+  untimed=$(awk '
+    /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
+    in_jobs && /^[^[:space:]#]/ { in_jobs = 0 }
+    !in_jobs { next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      if (job != "" && !timed) print job
+      job = $1; sub(/:$/, "", job); timed = 0; next
+    }
+    /^    timeout-minutes:/ { timed = 1 }
+    END { if (job != "" && !timed) print job }
+  ' "$file")
+  [ -z "$untimed" ] || fail "ci_workflows: ${base} jobs without timeout-minutes: ${untimed}"
+  while read -r ref; do
+    case "$ref" in
+      ./*) ;;
+      *) [[ "$ref" =~ ^[^@[:space:]]+@[0-9a-f]{40}$ ]] || fail "ci_workflows: ${base} uses ${ref}, not a full commit SHA" ;;
+    esac
+  done < <(sed -n 's/^[[:space:]-]*uses:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$file")
+  if grep -Eq 'secrets:[[:space:]]*inherit' "$file"; then
+    fail "ci_workflows: ${base} passes secrets: inherit"
+  fi
+done
+grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
+grep -Fq "cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$test_wf" || fail "ci_workflows: a new pull request commit must cancel the older test run"
+grep -Fxq "  group: test-\${{ github.event_name }}-\${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}" "$test_wf" || fail "ci_workflows: every push (branch and commit) must have a test group of its own"
+# Exact limit of every job. A changed limit changes this table and the
+# chain sums below; a limit above it fails. The guard sweep (45) is the one
+# run longer than ten minutes, and never a pull request or push run.
+expected_limits=(
+  "a38-guard.yml|\${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}"
+  "test.yml|3"
+  "release-source-branch.yml|5"
+  "front-api-stg.yaml|2"
+  "front-api-dev.yaml|4"
+  "front-api-prd.yaml|4"
+  "auto-release-pr.yaml|4"
+)
+for file in "${workflows[@]}"; do
+  base=$(basename "$file")
+  expected=""
+  for row in "${expected_limits[@]}"; do
+    [ "${row%%|*}" = "$base" ] && expected="${row#*|}"
+  done
+  [ -n "$expected" ] || fail "ci_workflows: ${base} has no expected time limit in this check"
+  while read -r limit; do
+    [ "$limit" = "$expected" ] || fail "ci_workflows: ${base} timeout-minutes '${limit}', expected '${expected}'"
+  done < <(sed -n 's/^    timeout-minutes:[[:space:]]*//p' "$file")
+done
+# Chains, waiting included, stay strictly under ten minutes:
+#   pull request: test -> guard on workflow_run, queued behind the guard run
+#   of the same head (test + 2 x guard event limit);
+#   queued groups: Auto Release PR and front-api STG may each wait behind
+#   one run of their own group (2 x their limit).
+job_limit() {
+  sed -n 's/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p' "$1"
+}
+stg_wf="$repo_root/.github/workflows/front-api-stg.yaml"
+arp_wf="$repo_root/.github/workflows/auto-release-pr.yaml"
+test_limit=$(job_limit "$test_wf")
+guard_limit=$(sed -n 's/^    timeout-minutes: .*&& 45 || \([0-9][0-9]*\) }}$/\1/p' "$wf")
+stg_limit=$(job_limit "$stg_wf")
+arp_limit=$(job_limit "$arp_wf")
+for limit in "$test_limit" "$guard_limit" "$stg_limit" "$arp_limit"; do
+  [[ "$limit" =~ ^[0-9]+$ ]] || fail "ci_workflows: a chain time limit is missing or not a single number"
+done
+[ $((test_limit + 2 * guard_limit)) -lt 10 ] || fail "ci_workflows: test ${test_limit} + 2 x guard ${guard_limit} minutes is not under ten"
+[ $((2 * stg_limit)) -lt 10 ] || fail "ci_workflows: 2 x STG ${stg_limit} minutes is not under ten"
+[ $((2 * arp_limit)) -lt 10 ] || fail "ci_workflows: 2 x Auto Release PR ${arp_limit} minutes is not under ten"
+grep -Fq 'Every run that a pull request, a comment or a push starts' "$contrib" || fail "ci_workflows: CONTRIBUTING must state the ten-minute limit"
+
 # suite_wiring: a test/test-*.sh that is not listed in all four places is a
 # scenario that never runs in one of them.
 shopt -s nullglob
@@ -136,7 +223,8 @@ scripts=("$repo_root"/test/test-*.sh)
 for script in "${scripts[@]}"; do
   cmd="bash test/$(basename "$script")"
   grep -Fxq "      - run: ${cmd}" "$test_wf" || fail "suite_wiring: test.yml must have the step '- run: ${cmd}'"
-  grep -Eq "\"test\": \".*${cmd}( &&|\")" "$pkg" || fail "suite_wiring: package.json test must run ${cmd}"
+  # npm test runs the test script and then posttest.
+  grep -Eq "\"(test|posttest)\": \".*${cmd}( &&|\")" "$pkg" || fail "suite_wiring: package.json test or posttest must run ${cmd}"
   grep -Eq "\"command\": \".*${cmd}( &&|\")" "$manifest" || fail "suite_wiring: .github/a38.json command must run ${cmd}"
   grep -Fxq "${cmd}" "$contrib" || fail "suite_wiring: the CONTRIBUTING command list must name ${cmd}"
 done
