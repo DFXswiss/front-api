@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Pin test, build, unit tests with the 100% coverage gate and the architecture
 # check of the shared core package packages/core (@dfx.swiss/api-core).
+# test/test-server.sh runs this suite as its arm core_package; it is no
+# test/test-*.sh command of its own (CONTRIBUTING.md, Build & Test).
 #
 # Arms:
 #   package manifest: name, version, peer, engines, files     core_manifest
-#   npm ci and the build emit JavaScript and declarations      core_build
+#   test-server.sh runs it; npm ci and the build emit dist      core_build
 #   unit tests with 100% coverage of packages/core/src         core_coverage
 #   src imports only typeorm and relative paths, no env, names core_architecture
 #   the architecture check reports each kind of violation      architecture_self_check
@@ -150,14 +152,10 @@ done
 grep -Fq '## Shared core package' "$repo_root/README.md" || fail "core_docs: README must describe the core package"
 grep -Fq 'packages/core/README.md' "$repo_root/README.md" || fail "core_docs: README must point to packages/core/README.md"
 
-# core_build: the job core of test.yml runs this script within 10 minutes.
-test_wf="$repo_root/.github/workflows/test.yml"
-core_job=$(awk '$0 == "  core:" { inside = 1; print; next } inside && /^  [^ ]/ { exit } inside { print }' "$test_wf")
-[ -n "$core_job" ] || fail "core_build: test.yml must have the job core"
-printf '%s\n' "$core_job" | grep -Fxq '    timeout-minutes: 10' || fail "core_build: the job core must end within 10 minutes"
-printf '%s\n' "$core_job" | grep -Fxq '          node-version: "24"' || fail "core_build: the job core must use node 24"
-printf '%s\n' "$core_job" | grep -Fxq '      - run: bash test/test-core.sh' || fail "core_build: the job core must run test/test-core.sh"
-grep -Fq '"posttest": "bash test/test-core.sh"' "$repo_root/package.json" || fail "core_build: npm test must run test/test-core.sh as posttest"
+# core_build: test/test-server.sh runs this suite as its arm core_package, so
+# the test job and npm test run it.
+grep -Fq 'bash "$repo_root/test/core-suite.sh" || fail "core_package:' "$repo_root/test/test-server.sh" || fail "core_build: test/test-server.sh must run test/core-suite.sh as arm core_package"
+grep -Fq '`core_package`' "$repo_root/CONTRIBUTING.md" || fail "core_build: CONTRIBUTING must say that test/test-server.sh runs the core suite"
 
 cd "$core"
 npm ci --no-audit --no-fund || fail "core_build: npm ci failed"

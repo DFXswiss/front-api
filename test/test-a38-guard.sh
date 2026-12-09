@@ -69,8 +69,6 @@ grep -Fq '"mode": "enforce"' "$manifest" || fail "manifest: mode enforce missing
 grep -Fq '"documentation": "docs/a38.md"' "$manifest" || fail "manifest: documentation token missing"
 grep -Fq '"workflow": ".github/workflows/test.yml"' "$manifest" || fail "manifest: test workflow missing"
 grep -Fq '"job": "test"' "$manifest" || fail "manifest: test job missing"
-grep -Fq '"job": "core"' "$manifest" || fail "manifest: core job missing"
-grep -Fq '"command": "bash test/test-core.sh"' "$manifest" || fail "manifest: test-core.sh missing from the core command"
 grep -Fq '"workflow": ".github/workflows/core-publish.yaml"' "$manifest" || fail "manifest: core publish exclusion missing"
 grep -Fq '"job": "publish"' "$manifest" || fail "manifest: core publish job exclusion missing"
 grep -Fq '"job": "build"' "$manifest" || fail "manifest: core build job exclusion missing"
@@ -107,7 +105,6 @@ grep -Fq '"enabled": true' "$guard_cfg" || fail "pr_guard: enabled missing"
 grep -Fq '".github/workflows/test.yml"' "$guard_cfg" || fail "pr_guard: test workflow missing"
 grep -Fq '".github/workflows/a38-guard.yml"' "$guard_cfg" || fail "pr_guard: guard workflow missing"
 grep -Fq '"test"' "$guard_cfg" || fail "pr_guard: required check test missing"
-grep -Fq '"core"' "$guard_cfg" || fail "pr_guard: required check core missing"
 for login in davidleomay TaprootFreak TaprootFreakAI Danswar davidleomayAI Daniel-DFX; do
   grep -Fq "\"${login}\"" "$guard_cfg" || fail "pr_guard: ${login} missing from one_review_authors"
 done
@@ -138,8 +135,7 @@ scripts=("$repo_root"/test/test-*.sh)
 for script in "${scripts[@]}"; do
   cmd="bash test/$(basename "$script")"
   grep -Fxq "      - run: ${cmd}" "$test_wf" || fail "suite_wiring: test.yml must have the step '- run: ${cmd}'"
-  # npm test runs the test script and then posttest.
-  grep -Eq "\"(test|posttest)\": \".*${cmd}( &&|\")" "$pkg" || fail "suite_wiring: package.json test or posttest must run ${cmd}"
+  grep -Eq "\"test\": \".*${cmd}( &&|\")" "$pkg" || fail "suite_wiring: package.json test must run ${cmd}"
   grep -Eq "\"command\": \".*${cmd}( &&|\")" "$manifest" || fail "suite_wiring: .github/a38.json command must run ${cmd}"
   grep -Fxq "${cmd}" "$contrib" || fail "suite_wiring: the CONTRIBUTING command list must name ${cmd}"
 done
