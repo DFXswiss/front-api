@@ -3,7 +3,7 @@ name: test
 on:
   pull_request:
   push:
-    branches: [develop, main]
+    branches: [develop, staging, main]
 
 permissions:
   contents: read
@@ -21,8 +21,7 @@ jobs:
       - run: npm ci
       - run: bash test/test-server.sh
       - run: bash test/test-offered-routes.sh
-      - run: bash test/test-main-from-develop.sh
+      - run: bash test/test-release-source-branch.sh
       - run: bash test/test-auto-release-pr.sh
       - run: bash test/test-a38-guard.sh
-      - run: bash test/test-staging-from-main.sh
       - run: bash test/test-release-environments.sh
