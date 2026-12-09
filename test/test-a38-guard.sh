@@ -85,6 +85,9 @@ grep -Fq '"mode": "enforce"' "$manifest" || fail "manifest: mode enforce missing
 grep -Fq '"documentation": "docs/a38.md"' "$manifest" || fail "manifest: documentation token missing"
 grep -Fq '"workflow": ".github/workflows/test.yml"' "$manifest" || fail "manifest: test workflow missing"
 grep -Fq '"job": "test"' "$manifest" || fail "manifest: test job missing"
+grep -Fq '"workflow": ".github/workflows/core-publish.yaml"' "$manifest" || fail "manifest: core publish exclusion missing"
+grep -Fq '"job": "publish"' "$manifest" || fail "manifest: core publish job exclusion missing"
+grep -Fq '"job": "build"' "$manifest" || fail "manifest: core build job exclusion missing"
 grep -Fq 'bash test/test-server.sh' "$manifest" || fail "manifest: test-server.sh missing from the command"
 grep -Fq 'bash test/test-offered-routes.sh' "$manifest" || fail "manifest: test-offered-routes.sh missing from the command"
 grep -Fq 'bash test/test-release-source-branch.sh' "$manifest" || fail "manifest: test-release-source-branch.sh missing from the command"
@@ -193,6 +196,7 @@ expected_limits=(
   "front-api-dev.yaml|4"
   "front-api-prd.yaml|4"
   "auto-release-pr.yaml|4"
+  "core-publish.yaml|4"
 )
 for file in "${workflows[@]}"; do
   base=$(basename "$file")

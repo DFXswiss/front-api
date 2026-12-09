@@ -7,8 +7,10 @@ const { Readable } = require('stream');
 const { EventEmitter } = require('events');
 const { spawn, spawnSync } = require('child_process');
 
+const { loadFrontApi, withEnv, mainJs, dist } = require('./support/front-api');
+
 const repoRoot = path.join(__dirname, '..');
-const serverJs = path.join(repoRoot, 'server.js');
+const supportJs = path.join(__dirname, 'support', 'front-api.js');
 
 function fail(msg) {
   console.error('FAIL:', msg);
@@ -143,6 +145,55 @@ function fakeRes() {
   };
 }
 
+// Route handler that never answers: it keeps the upstream request open and
+// records the server side of its socket.
+function holdOpen(held) {
+  return (req) => {
+    held.push(req.socket);
+  };
+}
+
+// A forwarded request reaches an upstream that never answers; then the client
+// goes away (`trigger` emits finish or close on the response, or aborted on the
+// request). The upstream socket must close: the forward has to destroy its
+// upstream request instead of leaving the connection open.
+async function expectUpstreamDestroyed(label, forward, urlPath, held, trigger) {
+  const res = new EventEmitter();
+  res.headersSent = false;
+  res.writableEnded = false;
+  res.destroyed = false;
+  res.writeHead = function writeHead() {
+    this.headersSent = true;
+  };
+  res.end = function end() {
+    this.writableEnded = true;
+  };
+  const req = new Readable({
+    read() {
+      this.push(null);
+    },
+  });
+  req.method = 'GET';
+  req.url = urlPath;
+  req.headers = { host: '127.0.0.1' };
+  const before = held.length;
+  forward(req, res);
+  const t0 = Date.now();
+  while (held.length === before) {
+    if (Date.now() - t0 > 2000) fail(label + ': forwarded request never reached the upstream');
+    await sleep(5);
+  }
+  const sock = held[held.length - 1];
+  if (sock.destroyed) fail(label + ': upstream socket closed before the client went away');
+  const closed = new Promise((resolve) => sock.once('close', () => resolve(true)));
+  trigger(req, res);
+  const ok = await Promise.race([closed, sleep(1000).then(() => false)]);
+  if (!ok) {
+    sock.destroy();
+    fail(label + ': upstream request must be destroyed when the client goes away');
+  }
+}
+
 function jsonHandler(routes, seen) {
   return (req, res) => {
     const chunks = [];
@@ -200,6 +251,7 @@ async function main() {
   };
 
   const seen = [];
+  const backendHeld = [];
   const backend = http.createServer(
     jsonHandler({
       '/v1/asset': assets,
@@ -227,6 +279,7 @@ async function main() {
       },
       '/v1/coin': { ok: 1 },
       '/v1/other': { other: 1 },
+      '/v1/hold-open': holdOpen(backendHeld),
     }, seen),
   );
   const bPort = await listen(backend);
@@ -239,8 +292,10 @@ async function main() {
   delete process.env.SQL_HOST;
   delete process.env.QUOTE_BOOK_REFRESH;
 
-  const s = require(serverJs);
+  const s = await loadFrontApi();
   const {
+    openDataSource,
+    logPoolError,
     CACHE_MAX,
     CACHE_PREFIXES,
     cache,
@@ -251,9 +306,7 @@ async function main() {
     isCacheable,
     cacheKey,
     refreshSwagger,
-    countryDto,
-    languageDto,
-    tryDbRead,
+    dbRead,
     putCache,
     getCached,
     highlightJson,
@@ -262,19 +315,16 @@ async function main() {
     sendVersion,
     attachRequestTimeout,
     attachResponseBudget,
-    attachPoolGuards,
     refreshCache,
     cacheRefreshPaths,
     rejectUnserved,
     proxy,
-    onPoolConnect,
     canWrite,
     MAX_RESPONSE_MS,
     outboundTimeoutMs,
     setSwaggerSpec,
     getSwaggerSpec,
-    setPool,
-    getPool,
+    getDataSource,
     boot,
     maybeExitAfterBoot,
     orFallback,
@@ -314,7 +364,10 @@ async function main() {
   if (backendPortFor(new URL('https://example.com')) !== 443) fail('backendPort 443');
   if (!(CACHE_MAX > 0)) fail('constants');
   if (!CACHE_PREFIXES.includes('/v1/asset')) fail('CACHE_PREFIXES');
-  if (getPool() !== null) fail('pool default');
+  if (getDataSource() !== null) fail('database connection default');
+  // Without SQL_HOST and with every feature off no path is a database route:
+  // /v1/country and /v1/language keep the cache behaviour.
+  if (dbRead.routes.length !== 0 || dbRead.servesPath('/v1/country')) fail('db routes default must be none');
 
   if (!isServedPath('/version')) fail('isServedPath version');
   if (isServedPath('/swagger')) fail('isServedPath swagger must be removed');
@@ -436,38 +489,6 @@ async function main() {
   const hi = highlightJson({ a: 'b&<>', k: 'v' });
   if (hi.indexOf('&amp;') < 0 || hi.indexOf('&lt;') < 0 || hi.indexOf('class="k"') < 0) fail('highlightJson');
 
-  const dto = countryDto({
-    id: 1,
-    symbol: 'CH',
-    name: 'Switzerland',
-    foreignName: 'Schweiz',
-    ipEnable: 1,
-    fatfEnable: 1,
-    dfxEnable: 1,
-    dfxOrganizationEnable: 0,
-    nationalityStepEnable: 1,
-    bankEnable: 1,
-    checkoutEnable: 0,
-    cryptoEnable: 1,
-  });
-  if (!dto.bankAllowed || dto.cardAllowed) fail('countryDto');
-  const dtoCard = countryDto({
-    id: 2,
-    symbol: 'DE',
-    name: 'Germany',
-    foreignName: 'x',
-    ipEnable: 0,
-    fatfEnable: 1,
-    dfxEnable: 0,
-    dfxOrganizationEnable: 1,
-    nationalityStepEnable: 0,
-    bankEnable: 1,
-    checkoutEnable: 1,
-    cryptoEnable: 0,
-  });
-  if (!dtoCard.cardAllowed || dtoCard.bankAllowed) fail('countryDto card');
-  if (!languageDto({ id: 1, name: 'English', symbol: 'EN', foreignName: 'x', enable: 1 }).enable) fail('languageDto');
-
   cache.clear();
   putCache('a', 200, { h: '1' }, Buffer.from('one'));
   if (!getCached('a')) fail('getCached');
@@ -524,7 +545,8 @@ async function main() {
   if (resJson.status !== 200) fail('sendJson object');
   const resBuf = fakeRes();
   sendJson(resBuf, 200, Buffer.from('{"x":1}'), 'db');
-  if (String(resBuf.body).indexOf('"x"') < 0) fail('sendJson buffer');
+  if (String(resBuf.body) !== '{"x":1}') fail('sendJson must send a Buffer byte for byte');
+  if (resBuf.headers['content-type'] !== 'application/json; charset=utf-8' || resBuf.headers['content-length'] !== 7) fail('sendJson buffer headers');
   const resRaw = fakeRes();
   sendJson(resRaw, 200, Buffer.from('not-json'), 'db');
   if (String(resRaw.body) !== 'not-json') fail('sendJson raw');
@@ -535,14 +557,6 @@ async function main() {
   const resHtml = fakeRes();
   sendVersion({ headers: { accept: 'text/html' } }, resHtml, { commit: 'x' }, 'local');
   if (String(resHtml.headers['content-type']).indexOf('text/html') < 0) fail('sendVersion html');
-
-  if ((await tryDbRead('/v1/country')) !== null) fail('tryDbRead no pool');
-  setPool({ query: async () => ({ rows: [{ id: 1, name: 'X', symbol: 'X', foreignName: 'X', enable: 1 }] }) });
-  if (!(await tryDbRead('/v1/language'))) fail('tryDbRead language');
-  if ((await tryDbRead('/nope')) !== null) fail('tryDbRead unknown');
-  setPool({ query: async () => null });
-  if ((await tryDbRead('/v1/country')) !== null) fail('tryDbRead null result');
-  setPool(null);
 
   setSwaggerSpec(null);
   const rootOnlyRefreshPaths = cacheRefreshPaths();
@@ -589,7 +603,12 @@ async function main() {
 
     let got;
     const walletHits = [];
+    const walletHeld = [];
     const walletSrv = http.createServer((req, res) => {
+      if (req.url === '/v1/wallet/hold-open') {
+        holdOpen(walletHeld)(req);
+        return;
+      }
       const chunks = [];
       req.on('data', (c) => chunks.push(c));
       req.on('end', () => {
@@ -671,6 +690,17 @@ async function main() {
       racedWallet.writableEnded = true;
       await sleep(50);
 
+      // wallet_forward: a client that goes away closes the upstream request.
+      await expectUpstreamDestroyed('wallet_forward finish', proxyWallet, '/v1/wallet/hold-open', walletHeld, (q, r) =>
+        r.emit('finish'),
+      );
+      await expectUpstreamDestroyed('wallet_forward close', proxyWallet, '/v1/wallet/hold-open', walletHeld, (q, r) =>
+        r.emit('close'),
+      );
+      await expectUpstreamDestroyed('wallet_forward aborted', proxyWallet, '/v1/wallet/hold-open', walletHeld, (q) =>
+        q.emit('aborted'),
+      );
+
       process.env.WALLET_API_URL = 'http://127.0.0.1:1';
       got = await request(port, 'GET', '/v1/wallet/health', undefined, undefined, 0);
       if (got.status !== 503 || got.body.indexOf('wallet-api unavailable') < 0) {
@@ -718,9 +748,14 @@ async function main() {
       r.headers = {};
       return r;
     };
-    server.emit('request', mkReq('/'), blocked);
+    // The listed-route writers refuse once the response has started (for
+    // example after the deadline answered first). They are called directly:
+    // a fake response cannot pass through the Express router.
+    s.listedRouteController.redirectToSwagger(blocked);
     putCache('GET /v1/asset', 200, { 'content-type': 'application/json' }, Buffer.from('[]'));
-    server.emit('request', mkReq('/v1/asset'), blocked);
+    s.listedRouteController.answerListed(mkReq('/v1/asset'), blocked);
+    s.versionController.answerVersion(mkReq('/version'), blocked);
+    if (blocked.status !== 0 || blocked.body !== null) fail('writers must refuse after headers were sent');
     rejectUnserved(blocked);
     const raceRes = fakeRes();
     rejectUnserved(raceRes);
@@ -764,30 +799,26 @@ async function main() {
     proxy(racedReq, raced);
     raced.headersSent = true;
     raced.writableEnded = true;
-    const closeRes = new EventEmitter();
-    closeRes.headersSent = false;
-    closeRes.writableEnded = false;
-    closeRes.destroyed = false;
-    closeRes.writeHead = function writeHead() {
-      this.headersSent = true;
-    };
-    closeRes.end = function end() {
-      this.writableEnded = true;
-    };
-    const closeReq = new Readable({
-      read() {
-        this.push(null);
-      },
-    });
-    closeReq.method = 'GET';
-    closeReq.url = '/v1/other';
-    closeReq.headers = { host: '127.0.0.1' };
-    proxy(closeReq, closeRes);
-    closeRes.emit('finish');
-    await sleep(20);
-    closeRes.emit('close');
-    closeReq.emit('aborted');
+    // unknown_forward: a client that goes away closes the upstream request.
+    await expectUpstreamDestroyed('unknown_forward finish', proxy, '/v1/hold-open', backendHeld, (q, r) => r.emit('finish'));
+    // client_gone_quiet: each client-gone event alone (a response closed before
+    // it ended, or an aborted request) cuts the upstream without a proxy error.
+    // The finish case above logs its cut; let that line pass before capturing.
     await sleep(50);
+    const closeLog = captureStderr();
+    await expectUpstreamDestroyed('unknown_forward close', proxy, '/v1/hold-open', backendHeld, (q, r) => r.emit('close'));
+    await sleep(50);
+    closeLog.restore();
+    if (closeLog.lines.some((line) => line.includes('proxy error'))) {
+      fail('client_gone_quiet: a response closed before it ended must not log a proxy error');
+    }
+    const abortedLog = captureStderr();
+    await expectUpstreamDestroyed('unknown_forward aborted', proxy, '/v1/hold-open', backendHeld, (q) => q.emit('aborted'));
+    await sleep(50);
+    abortedLog.restore();
+    if (abortedLog.lines.some((line) => line.includes('proxy error'))) {
+      fail('client_gone_quiet: an aborted request must not log a proxy error');
+    }
 
     got = await request(port, 'PUT', '/v1/other', { n: 1 }, undefined, 0);
     if (got.status !== 200 || got.body.indexOf('other') < 0) fail('unknown_forward put body');
@@ -871,47 +902,21 @@ async function main() {
     got = await request(port, 'GET', '/v1/statistic/status');
     if (got.status !== 503 || got.body.indexOf('not served') < 0) fail('ok:1 statistic must not serve status');
 
-    setPool({
-      query: async () => ({
-        rows: [
-          {
-            id: 1,
-            symbol: 'CH',
-            name: 'Switzerland',
-            foreignName: 'X',
-            ipEnable: 1,
-            fatfEnable: 1,
-            dfxEnable: 1,
-            dfxOrganizationEnable: 0,
-            nationalityStepEnable: 1,
-            bankEnable: 1,
-            checkoutEnable: 0,
-            cryptoEnable: 1,
-          },
-        ],
-      }),
-    });
-    got = await request(port, 'GET', '/v1/country');
-    if (got.status !== 200 || got.headers['x-front-api'] !== 'db') fail('db country');
-    cache.delete('GET /v1/country');
-    setPool({ query: async () => null });
-    got = await request(port, 'GET', '/v1/language');
-    if (got.status !== 503 || got.body.indexOf('not served') < 0) fail('db null');
-    putCache('GET /v1/language', 200, { 'content-type': 'application/json' }, Buffer.from('{"s":1}'));
-    cache.get('GET /v1/language').exp = Date.now() - 1;
-    setPool({
-      query: async () => {
-        throw new Error('db down');
-      },
-    });
-    got = await request(port, 'GET', '/v1/language');
-    if (got.headers['x-front-api'] === 'stale') fail('db catch must not serve stale');
-    if (got.body.includes('{"s":1}')) fail('db catch must not replay expired cache');
-    cache.delete('GET /v1/language');
+    // Database routes off (the default): /v1/country and /v1/language keep the
+    // cache behaviour - 503 on a miss, the cached upstream body on a hit, and
+    // an expired entry is never served.
     cache.clear();
-    got = await request(port, 'GET', '/v1/language');
-    if (got.status !== 503 || got.body.indexOf('not served') < 0) fail('db catch must not proxy');
-    setPool(null);
+    for (const dbPath of ['/v1/country', '/v1/language']) {
+      got = await request(port, 'GET', dbPath);
+      if (got.status !== 503 || got.body.indexOf('not served') < 0 || got.headers['x-front-api'] !== 'local') fail('db routes off: miss on ' + dbPath + ' must be 503');
+      putCache('GET ' + dbPath, 200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, Buffer.from('[{"id":1}]'));
+      got = await request(port, 'GET', dbPath);
+      if (got.status !== 200 || got.headers['x-front-api'] !== 'hit' || got.body !== '[{"id":1}]') fail('db routes off: hit on ' + dbPath + ' must serve the cache');
+      cache.get('GET ' + dbPath).exp = Date.now() - 1;
+      got = await request(port, 'GET', dbPath);
+      if (got.status !== 503 || got.body.includes('"id":1')) fail('db routes off: expired ' + dbPath + ' must not be served');
+    }
+    cache.clear();
     putCache('GET /v1/asset', 200, { 'content-type': 'application/json' }, Buffer.from('{"public":true}'));
     const authAssetSeen = seen.filter((row) => row.method === 'GET' && row.path === '/v1/asset').length;
     got = await request(port, 'GET', '/v1/asset', undefined, { authorization: 'Bearer x' }, 0);
@@ -989,12 +994,13 @@ async function main() {
     const sent = fakeRes();
     sent.headersSent = true;
     rejectUnserved(sent);
+    // A request line without a URL reads as `/`: known, and answered with the
+    // local 302. Node's HTTP parser always sets a URL, so this is checked on
+    // the predicate and the writer, not through the server.
+    if (!isKnownLocalRequest({ method: 'GET', url: undefined, headers: {} })) fail('request without url must read as GET /');
     const noUrl = fakeRes();
-    const noUrlReq = new http.IncomingMessage(new net.Socket());
-    noUrlReq.method = 'GET';
-    noUrlReq.url = undefined;
-    noUrlReq.headers = {};
-    server.emit('request', noUrlReq, noUrl);
+    s.listedRouteController.redirectToSwagger(noUrl);
+    if (noUrl.status !== 302 || noUrl.headers.location !== 'swagger') fail('GET / writer must 302 to swagger');
 
     await refreshSwagger();
     await refreshCache();
@@ -1142,128 +1148,81 @@ async function main() {
     await close(server);
   }
 
+  // A swagger snapshot that is not JSON, empty, or without paths leaves no
+  // snapshot behind; each runs against a fresh application.
   const badJson = http.createServer((req, res) => {
     res.end('not-json');
   });
-  const bjPort = await listen(badJson);
-  await new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [
-        '-e',
-        `process.env.BACKEND_URL=${JSON.stringify('http://127.0.0.1:' + bjPort)};
-const s=require(${JSON.stringify(serverJs)});
-s.refreshSwagger().then(()=>process.exit(0));`,
-      ],
-      { env: childEnv() },
-    );
-    child.on('exit', () => resolve());
-    child.on('error', reject);
-    setTimeout(() => child.kill('SIGKILL'), 5000);
-  });
-  await close(badJson);
-
   const emptySwagger = http.createServer((req, res) => {
     res.writeHead(200, {});
     res.end();
   });
-  const esPort = await listen(emptySwagger);
-  await new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [
-        '-e',
-        `process.env.BACKEND_URL=${JSON.stringify('http://127.0.0.1:' + esPort)};
-const s=require(${JSON.stringify(serverJs)});
-s.refreshSwagger().then(()=>process.exit(0));`,
-      ],
-      { env: childEnv() },
-    );
-    child.on('exit', () => resolve());
-    child.on('error', reject);
-    setTimeout(() => child.kill('SIGKILL'), 5000);
-  });
-  await close(emptySwagger);
-
   const noPaths = http.createServer(jsonHandler({ '/swagger-json': { info: {} } }));
-  const npPort = await listen(noPaths);
-  await new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [
-        '-e',
-        `process.env.BACKEND_URL=${JSON.stringify('http://127.0.0.1:' + npPort)};
-const s=require(${JSON.stringify(serverJs)});
-s.refreshSwagger().then(()=>process.exit(0));`,
-      ],
-      { env: childEnv() },
-    );
-    child.on('exit', () => resolve());
-    child.on('error', reject);
-    setTimeout(() => child.kill('SIGKILL'), 5000);
-  });
-  await close(noPaths);
+  for (const [label, upstream] of [['bad json', badJson], ['empty', emptySwagger], ['no paths', noPaths]]) {
+    const upstreamPort = await listen(upstream);
+    const fresh = await withEnv({ BACKEND_URL: 'http://127.0.0.1:' + upstreamPort }, () => loadFrontApi());
+    await fresh.refreshSwagger();
+    if (fresh.getSwaggerSpec() !== null) fail('refreshSwagger ' + label + ' must leave no snapshot');
+    await fresh.app.close();
+    await close(upstream);
+  }
 
   await close(backend);
 
-  const missing = spawnSync(process.execPath, [serverJs], {
+  const missing = spawnSync(process.execPath, [mainJs], {
     env: childEnv({ BACKEND_URL: '' }),
     encoding: 'utf8',
     timeout: 5000,
   });
   if (missing.status === 0) fail('BACKEND_URL required');
-  const missing2 = spawnSync(process.execPath, [serverJs], {
-    env: childEnv({ BACKEND_URL: undefined }),
+  if (!missing.stderr.includes('BACKEND_URL required')) fail('BACKEND_URL required message: ' + missing.stderr);
+  const missing2Env = childEnv();
+  delete missing2Env.BACKEND_URL;
+  const missing2 = spawnSync(process.execPath, [mainJs], {
+    env: missing2Env,
     encoding: 'utf8',
     timeout: 5000,
   });
-  void missing2;
+  if (missing2.status === 0) fail('BACKEND_URL unset required');
 
-  const sqlMiss = spawnSync(process.execPath, [serverJs], {
+  const sqlMiss = spawnSync(process.execPath, [mainJs], {
     env: childEnv({ BACKEND_URL: 'http://127.0.0.1:9', SQL_HOST: '127.0.0.1', SQL_PORT: '', SQL_DB: '', SQL_USERNAME: '' }),
     encoding: 'utf8',
     timeout: 5000,
   });
   if (sqlMiss.status === 0) fail('SQL incomplete');
+  if (!sqlMiss.stderr.includes('SQL_HOST set but SQL_PORT/SQL_DB/SQL_USERNAME/SQL_PASSWORD missing')) {
+    fail('SQL incomplete message: ' + sqlMiss.stderr);
+  }
 
-  const sqlSsl = spawnSync(
-    process.execPath,
-    [
-      '-e',
-      `process.env.BACKEND_URL='http://127.0.0.1:9';
-process.env.SQL_HOST='127.0.0.1';
-process.env.SQL_PORT='5432';
-process.env.SQL_DB='db';
-process.env.SQL_USERNAME='u';
-process.env.SQL_PASSWORD='';
-process.env.SQL_SSL='true';
-const s=require(${JSON.stringify(serverJs)});
-if(!s.getPool()) process.exit(2);
-s.getPool().emit('error', new Error('boom'));
-process.exit(0);`,
-    ],
-    { env: childEnv(), encoding: 'utf8', timeout: 8000 },
-  );
-  if (sqlSsl.status !== 0) fail('sql ssl ' + (sqlSsl.stderr || sqlSsl.status));
-
-  const sqlPlain = spawnSync(
-    process.execPath,
-    [
-      '-e',
-      `process.env.BACKEND_URL='http://127.0.0.1:9';
-process.env.SQL_HOST='127.0.0.1';
-process.env.SQL_PORT='5432';
-process.env.SQL_DB='db';
-process.env.SQL_USERNAME='u';
-process.env.SQL_PASSWORD='p';
-delete process.env.SQL_SSL;
-const s=require(${JSON.stringify(serverJs)});
-if(!s.getPool()) process.exit(2);
-process.exit(0);`,
-    ],
-    { env: childEnv(), encoding: 'utf8', timeout: 8000 },
-  );
-  if (sqlPlain.status !== 0) fail('sql plain ' + (sqlPlain.stderr || sqlPlain.status));
+  await withEnv({ SQL_HOST: undefined }, () => {
+    if (openDataSource() !== null) fail('no database connection without SQL_HOST');
+  });
+  const sqlEnv = { SQL_HOST: '127.0.0.1', SQL_PORT: '5432', SQL_DB: 'db', SQL_USERNAME: 'u' };
+  await withEnv({ ...sqlEnv, SQL_PASSWORD: '', SQL_SSL: 'true' }, () => {
+    const sslSource = openDataSource();
+    if (!sslSource) fail('sql ssl data source');
+    if (sslSource.isInitialized) fail('creating the data source must not connect');
+    const o = sslSource.options;
+    if (o.type !== 'postgres' || o.host !== '127.0.0.1' || o.port !== 5432 || o.database !== 'db' || o.username !== 'u' || o.password !== '') fail('sql connection options');
+    if (!o.ssl || o.ssl.rejectUnauthorized !== false) fail('sql ssl option');
+    if (o.synchronize !== false || o.migrationsRun !== false || o.migrations.length !== 0) fail('the database must never be synchronized or migrated');
+    if (o.extra.max !== 4 || o.extra.connectionTimeoutMillis !== 90 || o.extra.statement_timeout !== 90) fail('sql pool limits');
+    if (o.entities.map((e) => e.name).join(',') !== 'CountryEntity,LanguageEntity') fail('sql entities');
+  });
+  await withEnv({ ...sqlEnv, SQL_PASSWORD: 'p', SQL_SSL: undefined }, () => {
+    const plainSource = openDataSource();
+    if (!plainSource) fail('sql plain data source');
+    if (plainSource.options.ssl !== false) fail('sql plain ssl off');
+  });
+  const loggedPool = [];
+  const origPoolErr = console.error;
+  console.error = function error(...args) {
+    loggedPool.push(args.join(' '));
+  };
+  logPoolError(new Error('boom'));
+  console.error = origPoolErr;
+  if (!loggedPool.some((line) => line === 'db pool boom')) fail('db pool error log');
 
   const { req: dReq, res: dRes } = mockReqRes();
   attachResponseBudget(dReq, dRes, 15);
@@ -1302,32 +1261,6 @@ process.exit(0);`,
   await sleep(40);
   if (zReq.destroyed) fail('deadline must not destroy already-destroyed response');
 
-  const loggedPg = [];
-  const origPgErr = console.error;
-  console.error = function error(...args) {
-    loggedPg.push(args.join(' '));
-  };
-  const fakePool = new EventEmitter();
-  attachPoolGuards(fakePool);
-  fakePool.emit('connect', { query: () => Promise.resolve() });
-  let dropped = false;
-  fakePool.emit('connect', {
-    query: () => Promise.reject(new Error('no timeout')),
-    release(force) {
-      dropped = force === true;
-    },
-  });
-  fakePool.emit('connect', {
-    query: () => Promise.reject(new Error('no timeout')),
-    end() {
-      dropped = true;
-    },
-  });
-  await onPoolConnect({ query: () => Promise.resolve('ok') });
-  await sleep(20);
-  console.error = origPgErr;
-  if (!loggedPg.some((line) => line.indexOf('pg statement_timeout') >= 0)) fail('pool statement_timeout error');
-  if (!dropped) fail('pool SET fail must drop client');
 
   const { req: fReq, res: fRes } = mockReqRes();
   attachResponseBudget(fReq, fRes, 20);
@@ -1350,52 +1283,31 @@ process.exit(0);`,
   if (sRes.status !== 503) fail('default deadline 503');
   if (!logged.some((line) => line.indexOf('ERROR response exceeded') >= 0)) fail('over budget ERROR log');
 
-  const cap = spawnSync(
-    process.execPath,
-    [
-      '-e',
-      `process.env.BACKEND_URL='http://127.0.0.1:9';
-delete process.env.REQUEST_TIMEOUT_MS;
-const s=require(${JSON.stringify(serverJs)});
-if(s.MAX_RESPONSE_MS!==100) process.exit(2);
-if(s.REQUEST_TIMEOUT_MS!==100) process.exit(3);
-process.exit(0);`,
-    ],
-    { env: childEnv({ REQUEST_TIMEOUT_MS: '' }), encoding: 'utf8', timeout: 3000 },
-  );
-  if (cap.status !== 0) fail('MAX_RESPONSE_MS cap default: ' + cap.status);
-
-  const capHigh = spawnSync(
-    process.execPath,
-    [
-      '-e',
-      `process.env.BACKEND_URL='http://127.0.0.1:9';
-process.env.REQUEST_TIMEOUT_MS='20000';
-const s=require(${JSON.stringify(serverJs)});
-if(s.REQUEST_TIMEOUT_MS!==100) process.exit(2);
-process.exit(0);`,
-    ],
-    { env: childEnv({ REQUEST_TIMEOUT_MS: '20000' }), encoding: 'utf8', timeout: 3000 },
-  );
-  if (capHigh.status !== 0) fail('REQUEST_TIMEOUT_MS must not exceed 100: ' + capHigh.status);
-
-  const capZero = spawnSync(
-    process.execPath,
-    [
-      '-e',
-      `process.env.BACKEND_URL='http://127.0.0.1:9';
-process.env.REQUEST_TIMEOUT_MS='0';
-const s=require(${JSON.stringify(serverJs)});
-if(s.REQUEST_TIMEOUT_MS!==100) process.exit(2);
-process.exit(0);`,
-    ],
-    { env: childEnv({ REQUEST_TIMEOUT_MS: '0' }), encoding: 'utf8', timeout: 3000 },
-  );
-  if (capZero.status !== 0) fail('REQUEST_TIMEOUT_MS=0 must not disable timeout: ' + capZero.status);
+  const { readConfig } = dist('config/config.js');
+  await withEnv({ REQUEST_TIMEOUT_MS: undefined }, () => {
+    if (MAX_RESPONSE_MS !== 100) fail('MAX_RESPONSE_MS cap default');
+    if (readConfig().requestTimeoutMs !== 100) fail('MAX_RESPONSE_MS cap default: REQUEST_TIMEOUT_MS unset');
+  });
+  await withEnv({ REQUEST_TIMEOUT_MS: '' }, () => {
+    if (readConfig().requestTimeoutMs !== 100) fail('MAX_RESPONSE_MS cap default: REQUEST_TIMEOUT_MS empty');
+  });
+  await withEnv({ REQUEST_TIMEOUT_MS: '20000' }, () => {
+    if (readConfig().requestTimeoutMs !== 100) fail('REQUEST_TIMEOUT_MS must not exceed 100');
+  });
+  await withEnv({ REQUEST_TIMEOUT_MS: '0' }, () => {
+    if (readConfig().requestTimeoutMs !== 100) fail('REQUEST_TIMEOUT_MS=0 must not disable timeout');
+  });
+  await withEnv({ CACHE_TTL_MS: undefined, CACHE_MAX: undefined, UPSTREAM_STALE_MS: undefined, UPSTREAM_CHECK_INTERVAL_MS: undefined, PORT: undefined, BIND: undefined }, () => {
+    const defaults = readConfig();
+    if (defaults.cacheTtlMs !== 300000) fail('cache_ttl_default: 5 minutes');
+    if (defaults.cacheMax !== 500) fail('CACHE_MAX default');
+    if (defaults.upstreamStaleMs !== 30000 || defaults.upstreamCheckIntervalMs !== 10000) fail('upstream_status defaults');
+    if (defaults.port !== 3000 || defaults.bind !== '0.0.0.0') fail('PORT/BIND defaults');
+  });
 
   const pgThrow = spawnSync(
     process.execPath,
-    ['-r', path.join(repoRoot, 'test', 'preload-pg-throw.js'), serverJs],
+    ['-r', path.join(repoRoot, 'test', 'preload-pg-throw.js'), mainJs],
     {
       env: childEnv({
         BACKEND_URL: 'http://127.0.0.1:9',
@@ -1410,23 +1322,17 @@ process.exit(0);`,
     },
   );
   if (pgThrow.status === 0) fail('pg throw');
+  if (!pgThrow.stderr.includes('db init failed: Postgres package has not been found')) fail('pg throw message: ' + pgThrow.stderr);
 
   await new Promise((resolve, reject) => {
     server.once('listening', resolve);
     server.once('error', reject);
-    boot();
-  });
-  await close(server);
-  await new Promise((resolve, reject) => {
-    server.once('listening', resolve);
-    server.once('error', reject);
-    setPool({ query: async () => ({ rows: [] }) });
     boot();
   });
   await close(server);
 
   const listenOff = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [serverJs], {
+    const child = spawn(process.execPath, [mainJs], {
       env: childEnv({ BACKEND_URL: 'http://127.0.0.1:9', PORT: '0', BIND: '127.0.0.1' }),
     });
     let out = '';
@@ -1450,7 +1356,7 @@ process.exit(0);`,
   if (listenOff.indexOf('listening') < 0) fail('listen off: ' + listenOff);
 
   const listenOn = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [serverJs], {
+    const child = spawn(process.execPath, [mainJs], {
       env: childEnv({
         BACKEND_URL: 'http://127.0.0.1:9',
         PORT: '0',
@@ -1465,7 +1371,9 @@ process.exit(0);`,
     let out = '';
     child.stdout.on('data', (d) => {
       out += d;
-      if (out.indexOf('listening') >= 0) child.kill('SIGTERM');
+      // The boot prints `db routes: ...` and `listening` in either order; stop
+      // the child only once both are out (the SIGKILL below bounds the wait).
+      if (out.indexOf('listening') >= 0 && out.indexOf('db routes:') >= 0) child.kill('SIGTERM');
     });
     child.stderr.on('data', (d) => {
       out += d;
@@ -1474,59 +1382,36 @@ process.exit(0);`,
     child.on('error', reject);
     setTimeout(() => child.kill('SIGKILL'), 4000);
   });
-  if (listenOn.indexOf('db-read on') < 0 && listenOn.indexOf('listening') < 0) fail('listen on: ' + listenOn);
+  if (listenOn.indexOf('listening') < 0) fail('listen on: ' + listenOn);
+  if (listenOn.indexOf('db routes: none (feature dbMasterData off)') < 0) fail('SQL_HOST without the feature must answer no route from the database: ' + listenOn);
 
-  const httpsChild = spawnSync(
-    process.execPath,
-    [
-      '-e',
-      `process.env.BACKEND_URL='https://127.0.0.1';
-const http=require('http');
-const s=require(${JSON.stringify(serverJs)});
-s.server.listen(0,'127.0.0.1',()=>{
-  http.get({hostname:'127.0.0.1',port:s.server.address().port,path:'/v1/setting'},(res)=>{
-    res.resume();
-    res.on('end',()=>s.server.close(()=>process.exit(0)));
-  }).on('error',()=>s.server.close(()=>process.exit(0)));
-});`,
-    ],
-    { env: childEnv(), encoding: 'utf8', timeout: 8000 },
-  );
-  void httpsChild;
+  // A backend URL without a port: listed paths stay local (503 not served).
+  for (const [backendUrl, listedPath] of [['https://127.0.0.1', '/v1/setting'], ['http://127.0.0.1', '/v1/bank']]) {
+    const portless = await withEnv({ BACKEND_URL: backendUrl }, () => loadFrontApi());
+    const portlessPort = await listen(portless.server);
+    const answer = await request(portlessPort, 'GET', listedPath);
+    if (answer.status !== 503 || answer.headers['x-front-api'] !== 'local') fail('portless backend ' + backendUrl + ': listed path must stay local');
+    await close(portless.server);
+    await portless.app.close();
+  }
 
-  const http80 = spawnSync(
-    process.execPath,
-    [
-      '-e',
-      `process.env.BACKEND_URL='http://127.0.0.1';
-const http=require('http');
-const s=require(${JSON.stringify(serverJs)});
-s.server.listen(0,'127.0.0.1',()=>{
-  http.get({hostname:'127.0.0.1',port:s.server.address().port,path:'/v1/bank'},(res)=>{
-    res.resume();
-    res.on('end',()=>s.server.close(()=>process.exit(0)));
-  }).on('error',()=>s.server.close(()=>process.exit(0)));
-});`,
-    ],
-    { env: childEnv(), encoding: 'utf8', timeout: 8000 },
-  );
-  void http80;
   const bootErr = spawnSync(
     process.execPath,
     [
       '-e',
       `process.env.BACKEND_URL='http://127.0.0.1:9';
 process.env.FRONT_API_EXIT_AFTER_BOOT='1';
-const s=require(${JSON.stringify(serverJs)});
-if(!s.maybeExitAfterBoot()) process.exit(2);
-s.server.emit('error', new Error('boot fail'));
-setTimeout(()=>process.exit(3), 1000);`,
+require(${JSON.stringify(supportJs)}).loadFrontApi().then((s)=>{
+  if(!s.maybeExitAfterBoot()) process.exit(2);
+  s.server.emit('error', new Error('boot fail'));
+  setTimeout(()=>process.exit(3), 1000);
+});`,
     ],
     { env: childEnv({ FRONT_API_EXIT_AFTER_BOOT: '1' }), encoding: 'utf8', timeout: 3000 },
   );
   if (bootErr.status !== 1) fail('maybeExitAfterBoot error exit: ' + bootErr.status);
 
-  console.log('ok front-api server.js');
+  console.log('ok front-api server');
 }
 
 main().catch((err) => {

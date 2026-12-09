@@ -21,13 +21,25 @@ this file was applied fully and correctly.
 
 Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the six bash commands documented below.
 
-The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
+This process is a NestJS application in TypeScript. Production code lives in
+`src/` (one Nest module per concern) and is compiled to `dist/` with
+`npm run build`; `src/main.ts` is the process entry. The test suite runs
+against the compiled `dist/`. `npm start` and the test suite need `npm ci`
+first (it installs `c8` and `typescript`); `npm start` and the scripts that
+need `dist/` build it. Where this file says `server.js` behaviour, it means the
+behaviour of the process in `src/`.
+
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
 ```text
---exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'
+--exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'
 ```
+
+`test/**` also covers the tooling under `test/shadow/` (the shadow comparison
+of the database routes, `test/shadow/compare-master-data.js`): like
+`scripts/`, it is not copied into the Docker image and is not production code.
 
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
@@ -55,14 +67,35 @@ bash test/test-a38-guard.sh
 bash test/test-release-environments.sh
 ```
 
-Every production JavaScript file must stay at **100% statement, branch,
+The suite of the shared core package `packages/core` is `test/core-suite.sh`
+(build, unit tests with its own 100% coverage gate, architecture check and the
+pins of its publish workflow). It runs inside `bash test/test-server.sh` as
+that script's last arm `core_package`, so the `test` job and `npm test` run it
+with the six commands above. It is named `core-suite.sh`, not `test-*.sh`,
+because it is no command of its own in that list; run it alone with
+`bash test/core-suite.sh`.
+
+The job `test` starts a `postgres:17` service and sets `TEST_SQL_HOST` and the other
+`TEST_SQL_*` variables, so `bash test/test-server.sh` also runs
+`test/db-routes.pg.test.js` (arm `db_routes_pg`) against a real Postgres. A
+local run without `TEST_SQL_HOST` skips that one test with a notice; with
+`CI=true` and no `TEST_SQL_HOST` it fails. For a local run start a throw-away
+Postgres, for example
+`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
+set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+
+Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
-(see `.c8rc.json`: `--all --include='**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'`,
+(see `.c8rc.json`: `--all --include='dist/**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'`,
 and 100 on all four metrics). A result below 100% on any metric turns the
-`test` job red. `--all` plus that include/exclude pulls every new `*.js` file
-outside `test/` and `scripts/` into the report at 0% until tests exist.
-Production code must not be listed in `--exclude`; `scripts/` remains the
-documented exception exclude.
+`test` job red. `dist/` is the build output of `src/` (`tsconfig.json`:
+`rootDir` `src`, `outDir` `dist`, source maps on), so `--all` plus that
+include/exclude pulls every new `*.ts` file in `src/` into the report at 0%
+until tests exist. Production code must not be listed in `--exclude`;
+`scripts/` remains the documented exception exclude, and `packages/**` is
+excluded only because packages/core has its own 100% gate
+(`packages/core/.c8rc.json`, all four metrics, enforced by
+`test/core-suite.sh`, arm `core_package` of `bash test/test-server.sh`).
 
 ### CI runs
 
@@ -84,6 +117,8 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   (2, may queue: 2 + 2) and `Auto Release PR`.
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4).
+- A push to `main` that changes `packages/core` (or a dispatch) starts
+  `core publish`: `build` (4) then `publish` (4), 8 minutes, no queue.
 - After a published image, the image jobs notify the deployment environment
   by `repository_dispatch`. That starts a run in another repository, outside
   this repository and outside these chains.
@@ -145,6 +180,10 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   branch. The publishing secrets live only in those environments once an admin
   has applied the GitHub settings listed in README.md (Release environments);
   until then they are repository secrets that any job can read.
+- A merge into `main` that changes `packages/core` also publishes the shared
+  core package `@dfx.swiss/api-core` to npmjs (`core-publish.yaml`), once per
+  version: raise its version in the pull request that changes it
+  (packages/core/README.md, Versioning).
 
 ## Local CI report (A38)
 
@@ -194,7 +233,7 @@ details body. The `DE:` block is the German summary only.
 When applicable, every pull request must include:
 
 1. **Environment / image / workflow updates** when boot or the image is
-   affected (`BACKEND_URL`, `SQL_*`, `CACHE_*`, `UPSTREAM_*`,
+   affected (`BACKEND_URL`, `SQL_*`, `FRONT_API_DB_*`, `CACHE_*`, `UPSTREAM_*`,
    `REQUEST_TIMEOUT_MS`, `FRONT_API_EXIT_AFTER_BOOT`, `PORT`, `BIND`,
    Dockerfile, `.github/workflows`).
 2. **A pin** in `test/test-server.sh` (`server.js` behaviour),
@@ -220,9 +259,11 @@ When applicable, every pull request must include:
    forwarded). Do not name private repositories. Do not name unknown routes.
    Public consumer paths belong in `offered-routes.json`.
 6. **Feature configuration** updates when a feature switch or its selection
-   changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
+   changes (`FEATURE_ENV`, `src/feature/features.ts`, `config/features/`, the Dockerfile
    lines that copy them), with a pin in `test/features.test.js` (arm
    `feature_config` of `test/test-server.sh`).
+7. **A pin** in `test/core-suite.sh` for every change of the shared core
+   package (`packages/core`), its architecture check or its publish workflow.
 
 Missing any applicable item = changes requested.
 
@@ -231,7 +272,8 @@ Missing any applicable item = changes requested.
 - Remove merge markers, commented-out code, and stale comments.
 - Resolve TODO comments if possible.
 - No `console.log` on the production path. `console.error` and boot logs are
-  allowed (this process has no separate logger).
+  allowed (this process logs with `console.error`; the Nest logger prints
+  only its own errors and warnings).
 - Code comments in English.
 
 ## General Principles
@@ -300,6 +342,22 @@ Missing any applicable item = changes requested.
   above 100ms. Do not attach that budget to forwarded unknown requests.
 - Do not expose internals in responses (SQL credentials, backend hosts, or
   other secrets).
+- Database routes (`src/db-read/`, README.md Database routes) keep the
+  100ms rule by never touching the database on the request path: a request
+  reads only the body of the last background read, which is at most
+  `CACHE_TTL_MS` old, or gets `503` `not served` at once. Reads run only in
+  the background timer, one pass at a time; there is no read on a miss, no
+  await on the request path and no fallback to the upstream cache or to
+  `BACKEND_URL`. Every connection is capped (acquire 90 ms,
+  `statement_timeout` 90 ms, at most 4 connections), and the boot never
+  waits on the database. The entities are read-only declarations on the base
+  classes of `@dfx.swiss/api-core`: no `synchronize`, no migrations, no writes;
+  a read selects exactly the columns its mapper reads and keeps the
+  upstream's query shape (no order of its own), and the body is the mapper's
+  output serialized compactly like the upstream's. A new database route
+  needs the same: a core mapper, an equal answer in the shadow comparison
+  (`test/shadow/compare-master-data.js`), and a pin in
+  `test/db-routes.test.js`.
 
 ## Naming & code style
 
@@ -327,7 +385,7 @@ can express it (here: the Node helper and/or grep pins, not a production HTTP
 round-trip). A behaviour change without a new or updated pin is incomplete even
 if CI is green.
 
-There is no production JavaScript in this repository that may ship below 100%
+There is no production code in this repository that may ship below 100%
 coverage. The coverage gate is the CI job, not a review courtesy.
 
 `test/routing-matrix.test.js` (arm `routing_matrix` of `test/test-server.sh`)
@@ -374,6 +432,15 @@ keys of `FEATURES` with boolean values, `stg.json` equal to `prd.json`, the
 refusal of an unknown `FEATURE_ENV`, every feature off while it is unset, and
 the accessor. A change of a switch value updates the pins and documents that
 state that value in the same pull request.
+
+`test/db-routes.test.js` (arm `db_routes` of `test/test-server.sh`) pins the
+database routes in both positions of the feature `dbMasterData` and of
+`FRONT_API_DB_ROUTES` (with and without the route, unknown entries, no
+`SQL_HOST`), the answer before the first read, after it, after a failed or
+slow read and after `CACHE_TTL_MS`, a database that is down since boot, and
+that a route outside the list keeps the cache behaviour.
+`test/db-routes.pg.test.js` (arm `db_routes_pg`) runs the reads as a
+read-only role against a real Postgres.
 
 ## Development and release workflow
 
@@ -466,9 +533,10 @@ rule set:
   `config/features/loc.json` for local runs. They hold only non-secret boolean
   switches. Connection settings and secrets stay environment variables
   (README.md).
-- **Key set.** `FEATURES` in `features.js` is the one list of feature names.
-  Every file has exactly those keys and only boolean values. This is plain
-  JavaScript, so a test and a boot check take the place of a compile check:
+- **Key set.** `FEATURES` in `src/feature/features.ts` is the one list of
+  feature names. Every file has exactly those keys and only boolean values.
+  The files are JSON read at run time, so a test and a boot check take the
+  place of a compile check:
   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) fails
   on a missing or extra key, a non-boolean value, an unknown environment name,
   and a `stg.json` that differs from `prd.json`; `loc.json` is checked for its
@@ -479,26 +547,33 @@ rule set:
   them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
   unset or empty, the process selects the all-off configuration, which equals
   `prd.json` as long as no feature is on in Production, and the boot logs one
-  line (`feature config: FEATURE_ENV unset, every feature off`). No feature
-  exists yet, so an unset `FEATURE_ENV` and each of the four values select
-  the same empty configuration: a deployment that sets none of them runs
-  exactly as before this configuration existed. The
+  line (`feature config: FEATURE_ENV unset, every feature off`). A
+  deployment that sets no `FEATURE_ENV` keeps every feature off, so it runs
+  as before the features existed. The
   all-off selection does not read `prd.json`; it stays all off after an
   activation in Production.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
-  from `server.js`, never a file directly. An unknown name throws.
+  of `FeatureService` (`src/feature/feature.service.ts`), never a file
+  directly. An unknown name throws.
 - **New features.** A new feature is `true` in `dev.json` and `false` in
   `stg.json` and `prd.json`, with tests for both positions.
-- **Runtime overrides.** This process has none. One may be added only if it
-  can switch a feature off and never on.
+- **Runtime overrides.** One may be added only if it can switch a feature
+  off and never on. The one override is `FRONT_API_DB_ROUTES` (README.md,
+  Database routes): it names which database routes of `dbMasterData` are
+  answered from the database. It can only narrow what the feature allows,
+  and it is the operational kill switch of the emergency exception: removing
+  a path from it (recreating the container with the new value, no code
+  deploy) switches that route back to the cache. While `dbMasterData` is off
+  it switches nothing on.
 
-The feature list is empty today: no existing function of this process is a
-feature in this sense, and the mechanism, files and tests are in place for the
-first one. `WALLET_API_URL` and `SQL_HOST` are connection settings: they say
-where the wallet upstream and the Postgres database are, and the `503` of the
-wallet paths without a valid `WALLET_API_URL`, or of a cache miss on
-`/v1/country` and `/v1/language` without `SQL_HOST`, follows from the missing
-connection. They stay environment variables.
+The one feature is `dbMasterData`: `GET`/`HEAD /v1/country` and
+`/v1/language` from the database (README.md, Database routes). It is on in
+`dev.json` and `loc.json` and off in `stg.json` and `prd.json`.
+`WALLET_API_URL` and `SQL_HOST` are connection settings: they say where the
+wallet upstream and the Postgres database are, and the `503` of the wallet
+paths without a valid `WALLET_API_URL` follows from the missing connection.
+Without `SQL_HOST` no route is answered from the database, also while
+`dbMasterData` is on. They stay environment variables.
 
 Deviations of today's state from the model and the rule:
 
@@ -508,8 +583,9 @@ Deviations of today's state from the model and the rule:
   environment, outside this repository. Until then a feature that is on in
   `dev.json` is not on in Develop. Recommendation: once every deployment sets
   it, make an unset `FEATURE_ENV` stop the boot as well.
-- In effect `WALLET_API_URL` and `SQL_HOST` still decide per environment
-  whether the wallet paths and the Postgres reads answer, and they can change
+- In effect `WALLET_API_URL`, `SQL_HOST` and `FRONT_API_DB_ROUTES` still
+  decide per environment whether the wallet paths and the database routes
+  answer (the last two only within `dbMasterData`), and they can change
   without a pull request; their values per environment are not in this
   repository. They are not turned into feature switches, because that would
   need those values and could change behaviour in a running deployment.

@@ -1,0 +1,36 @@
+import { OutgoingHttpHeaders, ServerResponse } from 'http';
+
+// Writers of the answers this process gives itself. Every writer refuses once
+// the response has started, ended or been destroyed (for example after the
+// response deadline answered first).
+
+export function canWrite(res: ServerResponse): boolean {
+  return !res.headersSent && !res.writableEnded && !res.destroyed;
+}
+
+// A Buffer body is JSON this process serialized already and is sent byte for
+// byte (the database routes send the compact JSON the upstream sends); any
+// other body is the process's own answer and is pretty-printed.
+export function sendJson(res: ServerResponse, status: number, body: unknown, via: string, extraHeaders?: OutgoingHttpHeaders): void {
+  if (!canWrite(res)) return;
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body, null, 2) + '\n');
+  res.writeHead(status, Object.assign({
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': buf.length,
+    'x-content-type-options': 'nosniff',
+    'x-front-api': via,
+    'access-control-allow-origin': '*',
+  }, extraHeaders ?? {}));
+  if (res.req && res.req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(buf);
+}
+
+export function rejectUnserved(res: ServerResponse): void {
+  sendJson(res, 503, { statusCode: 503, message: 'not served', retryAfter: 1 }, 'local', {
+    connection: 'close',
+    'retry-after': '1',
+  });
+}
