@@ -6,6 +6,7 @@
 #   local one-command start (stub + process)          local_start
 #   listed path with Authorization or a query is forwarded  listed_auth_query_forward
 #   a path outside the allowlist is forwarded        unknown_forward
+#   a client that left logs no proxy error; a refused backend does  client_gone_quiet
 #   expired GET /v1/asset after TTL → 503            ttl_expire
 #   200 with an empty upstream body is cached        empty_body_cache
 #   /version reports upstreams from background probe  upstream_status
@@ -50,6 +51,9 @@ fi
 grep -Fq 'attachRequestTimeout(req, REQUEST_TIMEOUT_MS, () => {' "$server_js" || fail "refresh_timeout: background outbound requests must use attachRequestTimeout"
 [ "$(grep -c 'attachRequestTimeout(' "$server_js")" -eq 2 ] || fail "refresh_timeout: attachRequestTimeout must have one definition and one background call only"
 grep -q 'unknown_forward' "$test_js" || fail "unknown_forward: pin missing"
+grep -Fq "if (!isClientGone) console.error('proxy error', err.message);" "$server_js" || fail "client_gone_quiet: a proxy error must be logged only while the client is still there"
+grep -Fq 'if (!res.writableEnded) isClientGone = true;' "$server_js" || fail "client_gone_quiet: a response closed before it ended must mark the client gone"
+grep -q 'client_gone_quiet' "$test_js" || fail "client_gone_quiet: pin missing"
 grep -q 'isWalletPath' "$test_js" || fail "wallet_forward: pin missing"
 grep -Fq 'wallet-api unavailable' "$test_js" || fail "wallet_forward: 503 pin missing"
 grep -Fq 'wallet-api unavailable' "$server_js" || fail "wallet_forward: 503 production pin missing"
