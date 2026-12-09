@@ -13,7 +13,7 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "prestart": "npm run build",
     "start": "node scripts/start-local.js",
-    "test": "bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-main-from-develop.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-staging-from-main.sh && bash test/test-release-environments.sh",
+    "test": "bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-release-source-branch.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-release-environments.sh",
     "coverage:report": "c8 --check-coverage report"
   },
   "dependencies": {
