@@ -7,6 +7,8 @@
 #   local one-command start (stub + process)          local_start
 #   listed path with Authorization or a query is forwarded  listed_auth_query_forward
 #   a path outside the allowlist is forwarded        unknown_forward
+#   /v1/wallet is forwarded to WALLET_API_URL        wallet_forward
+#   a client that goes away closes the upstream request  unknown_forward, wallet_forward
 #   expired GET /v1/asset after TTL → 503            ttl_expire
 #   200 with an empty upstream body is cached        empty_body_cache
 #   /version reports upstreams from background probe  upstream_status
@@ -133,6 +135,14 @@ if ! grep -Fq 'proxy(req: http.IncomingMessage, res: http.ServerResponse): void 
   fail "unknown_forward: unknown requests must be forwarded"
 fi
 grep -q 'req.pipe' "$forward_ts" || fail "unknown_forward: must pipe unknown requests outbound"
+for f in "$forward_ts" "$wallet_ts"; do
+  for cleanup in "res.on('finish', () => p.destroy());" "res.on('close', () => p.destroy());" "req.on('aborted', () => p.destroy());"; do
+    grep -Fq "$cleanup" "$f" || fail "unknown_forward/wallet_forward: $f must destroy the upstream request when the client goes away ($cleanup)"
+  done
+done
+for pin in "expectUpstreamDestroyed('unknown_forward finish'" "expectUpstreamDestroyed('unknown_forward close'" "expectUpstreamDestroyed('unknown_forward aborted'" "expectUpstreamDestroyed('wallet_forward finish'" "expectUpstreamDestroyed('wallet_forward close'" "expectUpstreamDestroyed('wallet_forward aborted'"; do
+  grep -Fq "$pin" "$test_js" || fail "unknown_forward/wallet_forward: client-gone pin missing ($pin)"
+done
 grep -q 'net.connect' "$forward_ts" || fail "unknown_forward: upgrades must be tunnelled"
 grep -Fq "this.server.on('upgrade', (req, socket, head) => this.handleUpgrade(req, socket, head));" "$front_server" || fail "known_local: upgrades must go through handleUpgrade"
 if ! awk '/^  handleUpgrade\(/,/^  }$/' "$front_server" | grep -q 'isKnownLocalRequest'; then

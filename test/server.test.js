@@ -123,6 +123,55 @@ function fakeRes() {
   };
 }
 
+// Route handler that never answers: it keeps the upstream request open and
+// records the server side of its socket.
+function holdOpen(held) {
+  return (req) => {
+    held.push(req.socket);
+  };
+}
+
+// A forwarded request reaches an upstream that never answers; then the client
+// goes away (`trigger` emits finish or close on the response, or aborted on the
+// request). The upstream socket must close: the forward has to destroy its
+// upstream request instead of leaving the connection open.
+async function expectUpstreamDestroyed(label, forward, urlPath, held, trigger) {
+  const res = new EventEmitter();
+  res.headersSent = false;
+  res.writableEnded = false;
+  res.destroyed = false;
+  res.writeHead = function writeHead() {
+    this.headersSent = true;
+  };
+  res.end = function end() {
+    this.writableEnded = true;
+  };
+  const req = new Readable({
+    read() {
+      this.push(null);
+    },
+  });
+  req.method = 'GET';
+  req.url = urlPath;
+  req.headers = { host: '127.0.0.1' };
+  const before = held.length;
+  forward(req, res);
+  const t0 = Date.now();
+  while (held.length === before) {
+    if (Date.now() - t0 > 2000) fail(label + ': forwarded request never reached the upstream');
+    await sleep(5);
+  }
+  const sock = held[held.length - 1];
+  if (sock.destroyed) fail(label + ': upstream socket closed before the client went away');
+  const closed = new Promise((resolve) => sock.once('close', () => resolve(true)));
+  trigger(req, res);
+  const ok = await Promise.race([closed, sleep(1000).then(() => false)]);
+  if (!ok) {
+    sock.destroy();
+    fail(label + ': upstream request must be destroyed when the client goes away');
+  }
+}
+
 function jsonHandler(routes, seen) {
   return (req, res) => {
     const chunks = [];
@@ -180,6 +229,7 @@ async function main() {
   };
 
   const seen = [];
+  const backendHeld = [];
   const backend = http.createServer(
     jsonHandler({
       '/v1/asset': assets,
@@ -207,6 +257,7 @@ async function main() {
       },
       '/v1/coin': { ok: 1 },
       '/v1/other': { other: 1 },
+      '/v1/hold-open': holdOpen(backendHeld),
     }, seen),
   );
   const bPort = await listen(backend);
@@ -530,7 +581,12 @@ async function main() {
 
     let got;
     const walletHits = [];
+    const walletHeld = [];
     const walletSrv = http.createServer((req, res) => {
+      if (req.url === '/v1/wallet/hold-open') {
+        holdOpen(walletHeld)(req);
+        return;
+      }
       const chunks = [];
       req.on('data', (c) => chunks.push(c));
       req.on('end', () => {
@@ -611,6 +667,17 @@ async function main() {
       racedWallet.headersSent = true;
       racedWallet.writableEnded = true;
       await sleep(50);
+
+      // wallet_forward: a client that goes away closes the upstream request.
+      await expectUpstreamDestroyed('wallet_forward finish', proxyWallet, '/v1/wallet/hold-open', walletHeld, (q, r) =>
+        r.emit('finish'),
+      );
+      await expectUpstreamDestroyed('wallet_forward close', proxyWallet, '/v1/wallet/hold-open', walletHeld, (q, r) =>
+        r.emit('close'),
+      );
+      await expectUpstreamDestroyed('wallet_forward aborted', proxyWallet, '/v1/wallet/hold-open', walletHeld, (q) =>
+        q.emit('aborted'),
+      );
 
       process.env.WALLET_API_URL = 'http://127.0.0.1:1';
       got = await request(port, 'GET', '/v1/wallet/health', undefined, undefined, 0);
@@ -710,30 +777,10 @@ async function main() {
     proxy(racedReq, raced);
     raced.headersSent = true;
     raced.writableEnded = true;
-    const closeRes = new EventEmitter();
-    closeRes.headersSent = false;
-    closeRes.writableEnded = false;
-    closeRes.destroyed = false;
-    closeRes.writeHead = function writeHead() {
-      this.headersSent = true;
-    };
-    closeRes.end = function end() {
-      this.writableEnded = true;
-    };
-    const closeReq = new Readable({
-      read() {
-        this.push(null);
-      },
-    });
-    closeReq.method = 'GET';
-    closeReq.url = '/v1/other';
-    closeReq.headers = { host: '127.0.0.1' };
-    proxy(closeReq, closeRes);
-    closeRes.emit('finish');
-    await sleep(20);
-    closeRes.emit('close');
-    closeReq.emit('aborted');
-    await sleep(50);
+    // unknown_forward: a client that goes away closes the upstream request.
+    await expectUpstreamDestroyed('unknown_forward finish', proxy, '/v1/hold-open', backendHeld, (q, r) => r.emit('finish'));
+    await expectUpstreamDestroyed('unknown_forward close', proxy, '/v1/hold-open', backendHeld, (q, r) => r.emit('close'));
+    await expectUpstreamDestroyed('unknown_forward aborted', proxy, '/v1/hold-open', backendHeld, (q) => q.emit('aborted'));
 
     got = await request(port, 'PUT', '/v1/other', { n: 1 }, undefined, 0);
     if (got.status !== 200 || got.body.indexOf('other') < 0) fail('unknown_forward put body');

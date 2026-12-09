@@ -51,6 +51,9 @@ export class WalletForwardService {
         'retry-after': '30',
       });
     });
+    res.on('finish', () => p.destroy());
+    res.on('close', () => p.destroy());
+    req.on('aborted', () => p.destroy());
     req.pipe(p);
   }
 }
