@@ -176,7 +176,7 @@ grep -Fq 'What one endpoint does when such a value is too old is decided by that
 grep -Fq 'A restart of the database itself stays visible to customers.' "$target_doc" || fail "target: a database restart stays visible"
 grep -Fq 'Two instances of this process come later' "$target_doc" || fail "target: two instances come later"
 grep -Fq 'if one instance restarts, the other keeps answering.' "$target_doc" || fail "target: the other instance keeps answering"
-for gone in 'Two instances of this process run at the same time.' 'The read copy is a full copy of the upstream database.''The write log only accepts commands.' 'A sync carries those rows to the upstream.' 'The call reads and writes only the local databases on the machine where this process runs.'; do
+for gone in 'Two instances of this process run at the same time.' 'The read copy is a full copy of the upstream database.' 'The write log only accepts commands.' 'A sync carries those rows to the upstream.' 'The call reads and writes only the local databases on the machine where this process runs.'; do
   if grep -Fq "$gone" "$target_doc"; then
     fail "target: superseded sentence still present: $gone"
   fi
