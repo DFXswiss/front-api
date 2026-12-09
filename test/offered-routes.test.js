@@ -15,8 +15,7 @@ if (!fs.existsSync(catalogPath)) fail('missing offered-routes.json');
 const catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
 if (!Array.isArray(catalog.routes) || catalog.routes.length === 0) fail('catalog.routes must be a non-empty array');
 
-process.env.BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:9';
-const { CACHE_PREFIXES, EXACT_GET_PATHS, isServedPath } = require('../server.js');
+const { CACHE_PREFIXES, EXACT_GET_PATHS, isServedPath } = require('./support/front-api').dist('listed-route/allowlist.js');
 
 const PUBLIC_REPOS = new Set([
   'DFXswiss/app',

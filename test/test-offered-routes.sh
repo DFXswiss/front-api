@@ -32,6 +32,12 @@ grep -q 'frontend E2E' "$contrib" || fail "contributing: frontend E2E missing"
 grep -q 'offered-routes.json' "$review" || fail "review_item: offered-routes.json missing"
 grep -q 'frontend E2E' "$review" || fail "review_item: frontend E2E missing"
 
+# The catalog is checked against the compiled allowlist (dist/).
+cd "$repo_root"
+if [ ! -d node_modules/typescript ]; then
+  npm ci
+fi
+npm run build >/dev/null || fail "catalog_1to1: npm run build failed"
 node "$repo_root/test/offered-routes.test.js" || fail "catalog_1to1"
 
 echo "ok offered-routes.json"
