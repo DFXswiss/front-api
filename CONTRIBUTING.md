@@ -91,7 +91,7 @@ metrics, enforced by `bash test/test-core.sh`).
 - Merging into `main` publishes the production image tag; that merge is a human
   decision.
 - A merge into `main` that changes `packages/core` also publishes the shared
-  core package `@dfx.swiss/core` to npmjs (`core-publish.yaml`), once per
+  core package `@dfx.swiss/api-core` to npmjs (`core-publish.yaml`), once per
   version: raise its version in the pull request that changes it
   (packages/core/README.md, Versioning).
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub

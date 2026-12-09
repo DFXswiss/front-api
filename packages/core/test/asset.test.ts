@@ -129,6 +129,19 @@ test('asset detail dto has zero limits when the asset is not tradable', () => {
   assert.deepEqual(dto.limits, { minVolume: 0, maxVolume: 0 });
 });
 
+test('asset dto passes a stored blockchain value outside the enum through unchanged', () => {
+  // The column is varchar(256): stored data may hold a value the enum lacks.
+  const stored = 'Talium' as string as Blockchain;
+  assert.equal(Object.values(Blockchain).includes(stored), false);
+
+  const dto = AssetDtoMapper.toDto(asset({ blockchain: stored }), open);
+  const detail = AssetDtoMapper.toDetailDto(asset({ blockchain: stored }), limits);
+
+  assert.equal(dto.blockchain, 'Talium');
+  assert.equal(detail.blockchain, 'Talium');
+  assert.ok(JSON.stringify(dto).endsWith('"blockchain":"Talium","sortOrder":1}'));
+});
+
 test('asset enums keep their values', () => {
   assert.deepEqual(Object.values(AssetType), ['Coin', 'Token', 'Custom', 'Custody', 'Pool', 'Presale']);
   assert.deepEqual(Object.values(AssetCategory), ['Public', 'Private']);

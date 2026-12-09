@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pin test, build, unit tests with the 100% coverage gate and the architecture
-# check of the shared core package packages/core (@dfx.swiss/core).
+# check of the shared core package packages/core (@dfx.swiss/api-core).
 #
 # Arms:
 #   package manifest: name, version, peer, engines, files     core_manifest
@@ -9,6 +9,7 @@
 #   src imports only typeorm and relative paths, no env, names core_architecture
 #   the architecture check reports each kind of violation      architecture_self_check
 #   publish workflow: trusted publishing, main, time limit     core_publish
+#   first publish step refuses every ref except main           publish_branch
 #   root coverage leaves packages/ to the core's own gate      coverage_scope
 #   README documents the package, its limits and the setup     core_docs
 set -euo pipefail
@@ -30,7 +31,7 @@ manifest_check=$(node -e '
   const pkg = require(process.argv[1]);
   const problems = [];
   const expect = (ok, text) => { if (!ok) problems.push(text); };
-  expect(pkg.name === "@dfx.swiss/core", "name must be @dfx.swiss/core");
+  expect(pkg.name === "@dfx.swiss/api-core", "name must be @dfx.swiss/api-core");
   expect(/^\d+\.\d+\.\d+$/.test(pkg.version), "version must be x.y.z");
   expect(pkg.license === "MIT", "license must be MIT like the repository");
   expect(pkg.private !== true, "the package must not be private");
@@ -59,11 +60,29 @@ grep -Fxq '    timeout-minutes: 10' "$publish_wf" || fail "core_publish: the job
 grep -Fxq '    environment: npm-publish' "$publish_wf" || fail "core_publish: environment npm-publish missing"
 grep -Fxq '          node-version: "24"' "$publish_wf" || fail "core_publish: node 24 missing"
 grep -Fxq '          registry-url: https://registry.npmjs.org' "$publish_wf" || fail "core_publish: registry-url missing"
-grep -Fxq '      - run: npm install -g npm@latest' "$publish_wf" || fail "core_publish: npm must be updated for trusted publishing"
-grep -Fxq '        working-directory: packages/core' "$publish_wf" || fail "core_publish: steps must run in packages/core"
+grep -Fxq '      - run: npm install -g npm@^11.5.1' "$publish_wf" || fail "core_publish: npm must be raised to 11.5.1 or newer within major 11 for trusted publishing"
+if grep -Fq 'npm@latest' "$publish_wf"; then
+  fail "core_publish: npm must be pinned to a major, not @latest"
+fi
 for step in 'npm ci' 'npm run build' 'npm test' 'npm run check:architecture'; do
   grep -Fxq "      - run: ${step}" "$publish_wf" || fail "core_publish: step ${step} missing"
+  grep -Fx -A1 "      - run: ${step}" "$publish_wf" | grep -Fxq '        working-directory: packages/core' || fail "core_publish: step ${step} must run in packages/core"
 done
+grep -Fx -B1 '        working-directory: packages/core' "$publish_wf" | grep -Fxq '      - name: Publish when the version is new' || fail "core_publish: the publish step must run in packages/core"
+
+# publish_branch: like the image workflows, the first step refuses every ref
+# except main, before checkout and before any publish.
+first_step=$(awk '/^    steps:$/ { inside = 1; next } inside && /^      - / { print; exit }' "$publish_wf")
+[ "$first_step" = '      - name: Check publish branch' ] || fail "publish_branch: the first step must be Check publish branch, got: ${first_step}"
+guard_block=$(awk '/^      - name: Check publish branch$/ { inside = 1; print; next } inside && /^      - / { exit } inside { print }' "$publish_wf")
+printf '%s\n' "$guard_block" | grep -Fxq '          REF: ${{ github.ref }}' || fail "publish_branch: the guard must read REF from github.ref"
+printf '%s\n' "$guard_block" | grep -Fq 'if [ "${REF}" != "refs/heads/main" ]; then' || fail "publish_branch: the guard must refuse refs other than main"
+printf '%s\n' "$guard_block" | grep -Fq 'echo "::error::The core package publishes only from refs/heads/main"' || fail "publish_branch: refusal message missing"
+printf '%s\n' "$guard_block" | grep -Fxq '            exit 1' || fail "publish_branch: the guard must exit 1"
+if printf '%s\n' "$guard_block" | grep -E '^ +(if|continue-on-error|working-directory):'; then
+  fail "publish_branch: the guard step must not be skipped, ignored or depend on the checkout"
+fi
+grep -Fq '`npm-publish`: deployment branch `main`' "$repo_root/README.md" || fail "publish_branch: README Release environments must list npm-publish with branch main"
 grep -Fq 'npm view "${name}@${version}" version' "$publish_wf" || fail "core_publish: must skip a version that is already published"
 grep -Fxq '          npm publish --access public --provenance' "$publish_wf" || fail "core_publish: publish command missing"
 if grep -Eiq 'secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN' "$publish_wf"; then
@@ -89,7 +108,11 @@ grep -Fq '"check-coverage": true' "$core/.c8rc.json" || fail "coverage_scope: co
 # core_docs
 core_readme="$core/README.md"
 [ -f "$core_readme" ] || fail "core_docs: packages/core/README.md missing"
-for text in '@dfx.swiss/core' '## What never goes into this package' '## Versioning' '## One-time setup' 'core-publish.yaml' 'npm-publish' 'DFXswiss/front-api' 'reflect-metadata'; do
+grep -Fq '"name": "@dfx.swiss/api-core"' "$core/package-lock.json" || fail "core_manifest: the lockfile must name @dfx.swiss/api-core"
+if grep -rFq '@dfx.swiss/core' "$core/README.md" "$repo_root/README.md" "$repo_root/CONTRIBUTING.md" "$publish_wf" "$core_pkg" "$core/package-lock.json"; then
+  fail "core_docs: the npm name @dfx.swiss/core belongs to another package; use @dfx.swiss/api-core"
+fi
+for text in '@dfx.swiss/api-core' 'Blockchain values outside the enum' '## What never goes into this package' '## Versioning' '## One-time setup' 'core-publish.yaml' 'npm-publish' 'DFXswiss/front-api' 'reflect-metadata'; do
   grep -Fq "$text" "$core_readme" || fail "core_docs: packages/core/README.md must name ${text}"
 done
 grep -Fq '## Shared core package' "$repo_root/README.md" || fail "core_docs: README must describe the core package"
