@@ -77,8 +77,11 @@ see. Never add:
   consumer's subclass.
 
 `npm run check:architecture` enforces the mechanical part: a file in `src` may
-import only `typeorm`, `bignumber.js` and relative paths, must not use the
-`process` object,
+import only `typeorm`, `bignumber.js` and relative paths (a module name built
+at run time, also a template literal with `${`, counts as a violation), must
+not name `require`, `module`, `eval`, `Function`, `globalThis` or `global`
+(they load modules, run text as code or reach the global object, so they could
+bypass the other rules), must not use the `process` object,
 must not match a pattern of internal names (`architecture/denylist.json`:
 private network addresses, internal domains, environment host names,
 credential assignments), and must not name the forbidden areas (`aml`,
@@ -101,9 +104,13 @@ column definition here must equal the database schema the backend runs
 migrations. A removed or renamed column or DTO field is a major version.
 
 A merge into `main` that changes `packages/core` runs
-`.github/workflows/core-publish.yaml`: it builds, tests and checks the
-package and publishes it with provenance, unless that version is published
-already. The workflow can also be started by hand (`workflow_dispatch`).
+`.github/workflows/core-publish.yaml`. Its `build` job, without an OIDC
+token, installs, builds, tests and checks the package and uploads the packed
+tarball. Its `publish` job, in the environment `npm-publish` and on `main`
+only, gets the OIDC token, runs none of the package's code or dependencies,
+and publishes exactly that tarball with provenance, unless that version is
+published already. The workflow can also be started by hand
+(`workflow_dispatch`); the publish job refuses every branch except `main`.
 
 ## One-time setup
 
@@ -126,7 +133,8 @@ An owner of the npm organization `dfx.swiss` does this once on npmjs:
 
 A repository admin creates the GitHub environment `npm-publish` (Settings →
 Environments) with the deployment branch `main` only. The workflow needs no
-stored credential; it signs in to npmjs with the job's OIDC token (`id-token: write`).
+stored credential; its publish job signs in to npmjs with the job's OIDC
+token (`id-token: write`).
 
 ## Development
 

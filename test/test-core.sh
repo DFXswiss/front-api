@@ -53,26 +53,62 @@ grep -Fq '"version": "0.3.27"' "$core/package-lock.json" || fail "core_manifest:
 grep -Fxq '    branches: [main]' "$publish_wf" || fail "core_publish: must publish on push to main"
 grep -Fxq "    paths: ['packages/core/**']" "$publish_wf" || fail "core_publish: push must be limited to packages/core"
 grep -Fxq '  workflow_dispatch:' "$publish_wf" || fail "core_publish: workflow_dispatch missing"
-grep -Fxq '  id-token: write' "$publish_wf" || fail "core_publish: id-token write missing (trusted publishing)"
-grep -Fxq '  contents: read' "$publish_wf" || fail "core_publish: contents read missing"
-grep -Fxq '    runs-on: ubuntu-latest' "$publish_wf" || fail "core_publish: runs-on ubuntu-latest missing"
-grep -Fxq '    timeout-minutes: 10' "$publish_wf" || fail "core_publish: the job must end within 10 minutes"
-grep -Fxq '    environment: npm-publish' "$publish_wf" || fail "core_publish: environment npm-publish missing"
-grep -Fxq '          node-version: "24"' "$publish_wf" || fail "core_publish: node 24 missing"
-grep -Fxq '          registry-url: https://registry.npmjs.org' "$publish_wf" || fail "core_publish: registry-url missing"
-grep -Fxq '      - run: npm install -g npm@^11.5.1' "$publish_wf" || fail "core_publish: npm must be raised to 11.5.1 or newer within major 11 for trusted publishing"
+# job_block NAME: the lines of one job, from its key to the next job key.
+job_block() {
+  awk -v key="  $1:" '$0 == key { inside = 1; print; next } inside && /^  [^ ]/ { exit } inside { print }' "$publish_wf"
+}
+jobs=$(awk '/^jobs:$/ { inside = 1; next } inside && /^[^ ]/ { exit } inside && /^  [A-Za-z0-9_-]+:$/ { name = $0; sub(/:$/, "", name); sub(/^  /, "", name); print name }' "$publish_wf" | tr '\n' ' ')
+[ "$jobs" = 'build publish ' ] || fail "core_publish: the workflow must have exactly the jobs build and publish, got: ${jobs}"
+workflow_head=$(awk '/^jobs:$/ { exit } { print }' "$publish_wf")
+printf '%s\n' "$workflow_head" | grep -Fxq '  contents: read' || fail "core_publish: workflow permissions must be contents read"
+if printf '%s\n' "$workflow_head" | grep -Fq 'id-token'; then
+  fail "core_publish: id-token must not be granted at workflow level, only to the publish job"
+fi
+build_job=$(job_block build)
+publish_job=$(job_block publish)
+for job in build publish; do
+  block=$(job_block "$job")
+  printf '%s\n' "$block" | grep -Fxq '    runs-on: ubuntu-latest' || fail "core_publish: job ${job} must run on ubuntu-latest"
+  printf '%s\n' "$block" | grep -Fxq '    timeout-minutes: 10' || fail "core_publish: job ${job} must end within 10 minutes"
+  printf '%s\n' "$block" | grep -Fxq '          node-version: "24"' || fail "core_publish: job ${job} must use node 24"
+  node -e '
+    const [file, job] = process.argv.slice(1);
+    const excluded = require(file).exclusions.some((e) => e.workflow === ".github/workflows/core-publish.yaml" && e.job === job && e.reason);
+    process.exitCode = excluded ? 0 : 1;
+  ' "$manifest" "$job" || fail "core_publish: .github/a38.json must exclude the job ${job} of core-publish.yaml"
+done
+# build: no OIDC token and no environment; it tests and packs the package.
+if printf '%s\n' "$build_job" | grep -Eq 'id-token|environment:|registry-url|npm publish'; then
+  fail "core_publish: the build job must not get the OIDC token, the environment or publish"
+fi
+for step in 'npm ci' 'npm run build' 'npm test' 'npm run check:architecture' 'npm pack --pack-destination ../../core-package'; do
+  printf '%s\n' "$build_job" | grep -Fxq "      - run: ${step}" || fail "core_publish: build step ${step} missing"
+  printf '%s\n' "$build_job" | grep -Fx -A1 "      - run: ${step}" | grep -Fxq '        working-directory: packages/core' || fail "core_publish: build step ${step} must run in packages/core"
+done
+printf '%s\n' "$build_job" | grep -Fxq '      - uses: actions/upload-artifact@v4' || fail "core_publish: the build job must upload the tarball"
+printf '%s\n' "$build_job" | grep -Fxq '          path: core-package/*.tgz' || fail "core_publish: the artifact must be the packed tarball"
+printf '%s\n' "$build_job" | grep -Fxq '          if-no-files-found: error' || fail "core_publish: a missing tarball must fail the build"
+# publish: needs build, environment, id-token, publishes the built tarball.
+printf '%s\n' "$publish_job" | grep -Fxq '    needs: build' || fail "core_publish: publish must need build"
+printf '%s\n' "$publish_job" | grep -Fxq '    environment: npm-publish' || fail "core_publish: environment npm-publish missing"
+printf '%s\n' "$publish_job" | grep -Fxq '      id-token: write' || fail "core_publish: id-token write missing on the publish job (trusted publishing)"
+printf '%s\n' "$publish_job" | grep -Fxq '      contents: read' || fail "core_publish: publish job permissions must be contents read"
+printf '%s\n' "$publish_job" | grep -Fxq '          registry-url: https://registry.npmjs.org' || fail "core_publish: registry-url missing"
+printf '%s\n' "$publish_job" | grep -Fxq '      - run: npm install -g npm@^11.5.1' || fail "core_publish: npm must be raised to 11.5.1 or newer within major 11 for trusted publishing"
 if grep -Fq 'npm@latest' "$publish_wf"; then
   fail "core_publish: npm must be pinned to a major, not @latest"
 fi
-for step in 'npm ci' 'npm run build' 'npm test' 'npm run check:architecture'; do
-  grep -Fxq "      - run: ${step}" "$publish_wf" || fail "core_publish: step ${step} missing"
-  grep -Fx -A1 "      - run: ${step}" "$publish_wf" | grep -Fxq '        working-directory: packages/core' || fail "core_publish: step ${step} must run in packages/core"
-done
-grep -Fx -B1 '        working-directory: packages/core' "$publish_wf" | grep -Fxq '      - name: Publish when the version is new' || fail "core_publish: the publish step must run in packages/core"
+if printf '%s\n' "$publish_job" | grep -Eq 'actions/checkout|npm ci|npm install [^-]|npm run'; then
+  fail "core_publish: the publish job must not check out or run the package's code and dependencies"
+fi
+printf '%s\n' "$publish_job" | grep -Fxq '      - uses: actions/download-artifact@v4' || fail "core_publish: the publish job must download the built tarball"
+printf '%s\n' "$publish_job" | grep -Fxq '          name: core-package' || fail "core_publish: the publish job must download the core-package artifact"
+printf '%s\n' "$publish_job" | grep -Fq 'npm view "${name}@${version}" version' || fail "core_publish: must skip a version that is already published"
+printf '%s\n' "$publish_job" | grep -Fxq '          npm publish "${tarball}" --access public --provenance' || fail "core_publish: publish command missing"
 
-# publish_branch: like the image workflows, the first step refuses every ref
-# except main, before checkout and before any publish.
-first_step=$(awk '/^    steps:$/ { inside = 1; next } inside && /^      - / { print; exit }' "$publish_wf")
+# publish_branch: like the image workflows, the first step of the publish job
+# refuses every ref except main, before any publish.
+first_step=$(printf '%s\n' "$publish_job" | awk '/^    steps:$/ { inside = 1; next } inside && /^      - / { print; exit }')
 [ "$first_step" = '      - name: Check publish branch' ] || fail "publish_branch: the first step must be Check publish branch, got: ${first_step}"
 guard_block=$(awk '/^      - name: Check publish branch$/ { inside = 1; print; next } inside && /^      - / { exit } inside { print }' "$publish_wf")
 printf '%s\n' "$guard_block" | grep -Fxq '          REF: ${{ github.ref }}' || fail "publish_branch: the guard must read REF from github.ref"
@@ -83,16 +119,12 @@ if printf '%s\n' "$guard_block" | grep -E '^ +(if|continue-on-error|working-dire
   fail "publish_branch: the guard step must not be skipped, ignored or depend on the checkout"
 fi
 grep -Fq '`npm-publish`: deployment branch `main`' "$repo_root/README.md" || fail "publish_branch: README Release environments must list npm-publish with branch main"
-grep -Fq 'npm view "${name}@${version}" version' "$publish_wf" || fail "core_publish: must skip a version that is already published"
-grep -Fxq '          npm publish --access public --provenance' "$publish_wf" || fail "core_publish: publish command missing"
 if grep -Eiq 'secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN' "$publish_wf"; then
   fail "core_publish: trusted publishing reads no token secret"
 fi
 if grep -E '^[[:space:]]+(if|continue-on-error):' "$publish_wf"; then
   fail "core_publish: a skipped or ignored step would publish unchecked code"
 fi
-grep -Fq '"workflow": ".github/workflows/core-publish.yaml"' "$manifest" || fail "core_publish: .github/a38.json must exclude the publish job"
-grep -Fq '"job": "publish"' "$manifest" || fail "core_publish: .github/a38.json must name the publish job"
 
 # coverage_scope
 grep -Fq '"packages/**"' "$repo_root/.c8rc.json" || fail "coverage_scope: root .c8rc.json must leave packages/ to the core gate"
@@ -177,6 +209,18 @@ expect_violation node-builtin import "import fs from 'node:fs';"
 expect_violation require import "const x = require('axios');"
 expect_violation dynamic import "const name = 'x'; void import(name);"
 expect_violation reexport import "export * from 'class-validator';"
+# The fixtures below hold literal template literals, not shell expansions.
+# shellcheck disable=SC2016
+{
+  expect_violation template-require import 'const fs = require(`node:${'"'"'fs'"'"'}`);'
+  expect_violation template-import import 'export * from `${name}`;'
+  expect_violation require-alias dynamic_code "const r = require; r('node:fs');"
+  expect_violation global-process dynamic_code "export const env = (globalThis as any)['pro' + 'cess'].env;"
+  expect_violation global-node dynamic_code "export const env = (global as any).process;"
+  expect_violation eval dynamic_code "export const value = eval('1 + 1');"
+  expect_violation new-function dynamic_code "export const value = new Function('return 1')();"
+  expect_violation module-require dynamic_code "export const load = module.require;"
+}
 expect_violation env environment "export const url = process.env.BACKEND_URL;"
 expect_violation env-index environment "export const url = process['env'];"
 expect_violation private-10 internal_name "export const host = '10.1.2.3';"

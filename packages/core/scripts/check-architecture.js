@@ -6,6 +6,8 @@
 // Scans every file below the given directories and fails (exit 1) when a file
 //   - imports anything except relative paths and the allowedPackages of
 //     architecture/denylist.json                                   (import)
+//   - names require, module, eval, Function, globalThis or global, which
+//     load modules, run text as code or reach the global object  (dynamic_code)
 //   - uses the process object, so it could read the environment  (environment)
 //   - contains an internal name of architecture/denylist.json    (internal_name)
 //   - names a forbidden business area of architecture/denylist.json (forbidden_word)
@@ -57,9 +59,28 @@ function checkImports(text) {
       }
     }
   }
-  // A require or a dynamic import of a computed name cannot be checked.
-  for (const match of text.matchAll(/\b(?:require|import)\s*\(\s*(?!['"`])/g)) {
+  // A require or a dynamic import of a computed name cannot be checked: only a
+  // quoted string or a template literal without ${ is a fixed name.
+  for (const match of text.matchAll(/\b(?:require|import)\s*\(\s*(?!['"]|`[^`$]*`)/g)) {
     problems.push({ arm: 'import', line: lineOf(text, match.index), text: 'imports a computed module name' });
+  }
+  // A static import or export with a template-literal specifier that holds ${.
+  for (const match of text.matchAll(/\b(?:import|export)\s+(?:type\s+)?(?:[^'"`;]*?\s+from\s+)?`[^`]*\$\{/g)) {
+    problems.push({ arm: 'import', line: lineOf(text, match.index), text: 'imports a computed module name' });
+  }
+  return problems;
+}
+
+// Names that load modules, run text as code or reach the global object, so a
+// file could import or read the environment around the rules above. Each use
+// counts, also as an alias (`const r = require`) or a property of something.
+const DYNAMIC_CODE_NAMES = ['require', 'module', 'eval', 'Function', 'globalThis', 'global'];
+
+function checkDynamicCode(text) {
+  const problems = [];
+  const pattern = new RegExp(`(?<![A-Za-z0-9_$])(${DYNAMIC_CODE_NAMES.join('|')})(?![A-Za-z0-9_$])`, 'g');
+  for (const match of text.matchAll(pattern)) {
+    problems.push({ arm: 'dynamic_code', line: lineOf(text, match.index), text: `uses '${match[1]}'` });
   }
   return problems;
 }
@@ -109,7 +130,7 @@ function checkForbiddenWords(text, allowedWords) {
 
 function checkFile(file) {
   const text = fs.readFileSync(file, 'utf8');
-  return [...checkImports(text), ...checkEnvironment(text), ...checkInternalNames(text), ...checkForbiddenWords(text, allowedWordsOf(file))].map(
+  return [...checkImports(text), ...checkDynamicCode(text), ...checkEnvironment(text),...checkInternalNames(text), ...checkForbiddenWords(text, allowedWordsOf(file))].map(
     (problem) => ({ ...problem, file }),
   );
 }

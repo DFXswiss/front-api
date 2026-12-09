@@ -91,6 +91,7 @@ grep -Fq '"job": "fast-forward"' "$manifest" || fail "manifest: fast-forward exc
 grep -Fq 'bash test/test-core.sh' "$manifest" || fail "manifest: test-core.sh missing from the command"
 grep -Fq '"workflow": ".github/workflows/core-publish.yaml"' "$manifest" || fail "manifest: core publish exclusion missing"
 grep -Fq '"job": "publish"' "$manifest" || fail "manifest: core publish job exclusion missing"
+grep -Fq '"job": "build"' "$manifest" || fail "manifest: core build job exclusion missing"
 
 grep -Fq '"schema": "pr-guard/v1"' "$guard_cfg" || fail "pr_guard: schema missing"
 grep -Fq '"enforce": [' "$guard_cfg" || fail "pr_guard: enforce missing"
