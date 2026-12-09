@@ -73,12 +73,13 @@ ends within ten minutes, together with the runs it starts and the waiting in
 concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 
 - A pull request starts `test` (3 minutes; a new commit cancels the older
-  run) and the guard on `pull_request_target` (3), which may queue behind the
-  guard run of the same head (3): under 9 minutes. The guard has 3 minutes per
-  event; only the scheduled or dispatched sweep of all open pull requests
-  has 45. A finished `test` run starts no guard run (no `workflow_run`, the
-  owner's lean-CI rule of 2026-12-09): the sweep at minutes 17 and 47 of each
-  hour picks it up.
+  run) and the event signal `a38 pr event` (1), whose completion starts the
+  guard on `workflow_run` (3), which may queue behind the guard run of the
+  same head (3): 7 minutes. The guard has 3 minutes per event; only the
+  scheduled or dispatched sweep of all open pull requests has 45. A finished
+  `test` run starts no guard run (the guard's `workflow_run` names only the
+  event signal, the owner's lean-CI rule of 2026-12-09): the sweep at minutes
+  17 and 47 of each hour picks it up.
 - A push to `staging` starts `test` (3, a group of its own), `front-api STG`
   (2, may queue: 2 + 2) and `Auto Release PR`.
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
@@ -103,8 +104,10 @@ The job that runs pull request code (`test`) reads no secret, gets a
 read-only token (`contents: read`) and checks out without persisted
 credentials; `Release source branch` also has a read-only token, reads no
 secret and checks out without persisted credentials. The one deliberate
-exception with a write token on pull request events is the A38 guard (`a38-guard.yml`): it runs on `pull_request_target`
-and `issue_comment` with the write scopes its guide requires, but it is a
+exception with a write token on pull request events is the A38 guard (`a38-guard.yml`): it runs on `workflow_run`
+of the permissionless event signal `a38-pr-event.yml` (GitHub restricts
+`pull_request_target` on public repositories) and on `issue_comment`, from the
+default branch, with the write scopes its guide requires, but it is a
 trusted action pinned to a reviewed commit and checks out and runs no pull
 request code.
 

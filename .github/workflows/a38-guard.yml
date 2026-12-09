@@ -1,12 +1,14 @@
 # dfx pr guard. Do not check out the pull request. Do not add a run step.
 # The action is pinned to a reviewed commit of DFXswiss/agent.
 # It stays inactive until this file is on the default branch.
+# No pull_request_target: GitHub restricts it on public repositories (its runs
+# ended in startup_failure). Pull request events reach the guard through the
+# completion of a38-pr-event.yml (workflow_run), which runs on pull_request
+# without any permission.
 
 name: dfx pr guard
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
   schedule:
@@ -22,12 +24,16 @@ on:
         required: false
         type: boolean
         default: false
-# No workflow_run: the completion of a CI run starts no guard run (owner's lean-CI
-# rule, 2026-12-09), so the guard runs once per pull request event or comment. The
-# schedule above picks up a finished test run within half an hour.
+  workflow_run:
+    # Only the pull request event signal. A finished CI run (test) starts no
+    # guard run (the owner's lean-CI rule of 2026-12-09), so the guard runs once
+    # per pull request event; the schedule above picks up a finished test run
+    # within half an hour. Never list this guard workflow (loop).
+    workflows: ["a38 pr event"]
+    types: [completed]
 
 concurrency:
-  group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.issue.number || github.event.inputs.pr || github.run_id) }}
+  group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.event.issue.number || github.event.inputs.pr || github.run_id) }}
   cancel-in-progress: false
 
 permissions:
@@ -41,10 +47,10 @@ permissions:
 jobs:
   guard:
     runs-on: ubuntu-latest
-    # A pull request event starts this guard (3) beside test (3); a guard run
-    # may queue behind the guard run of the same head (3): under 9 minutes.
-    # Only the sweep of all open pull requests (schedule or dispatch) may take
-    # longer.
+    # A pull request event starts a38 pr event (1), then this guard (3), which
+    # may queue behind the guard run of the same head (3): 7 minutes; test (3)
+    # runs beside it. Only the sweep of all open pull requests (schedule or
+    # dispatch) may take longer.
     timeout-minutes: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}
     steps:
       - name: dfx pr guard
