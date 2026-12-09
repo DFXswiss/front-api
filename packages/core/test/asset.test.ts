@@ -112,6 +112,119 @@ test('asset dto keeps the asset switches when they are off', () => {
   assert.equal(dto.instantSellable, false);
 });
 
+// Each boolean column gets its own on/off pattern over the four rows, so every
+// pair of columns differs in at least one row and a swapped flag changes a JSON.
+const ASSET_FLAG_ROWS: { flags: Partial<Asset>; json: string }[] = [
+  {
+    flags: {
+      buyable: true,
+      sellable: false,
+      instantBuyable: false,
+      instantSellable: false,
+      comingSoon: true,
+      cardBuyable: true,
+      cardSellable: true,
+      refundEnabled: false,
+      paymentEnabled: false,
+      refEnabled: false,
+      personalIbanEnabled: true,
+    },
+    json: '"comingSoon":true,"buyable":true,"sellable":false,"instantBuyable":false,"instantSellable":false',
+  },
+  {
+    flags: {
+      buyable: false,
+      sellable: true,
+      instantBuyable: false,
+      instantSellable: false,
+      comingSoon: true,
+      cardBuyable: false,
+      cardSellable: false,
+      refundEnabled: true,
+      paymentEnabled: true,
+      refEnabled: false,
+      personalIbanEnabled: true,
+    },
+    json: '"comingSoon":true,"buyable":false,"sellable":true,"instantBuyable":false,"instantSellable":false',
+  },
+  {
+    flags: {
+      buyable: false,
+      sellable: false,
+      instantBuyable: true,
+      instantSellable: false,
+      comingSoon: false,
+      cardBuyable: true,
+      cardSellable: false,
+      refundEnabled: true,
+      paymentEnabled: false,
+      refEnabled: true,
+      personalIbanEnabled: true,
+    },
+    json: '"comingSoon":false,"buyable":false,"sellable":false,"instantBuyable":true,"instantSellable":false',
+  },
+  {
+    flags: {
+      buyable: false,
+      sellable: false,
+      instantBuyable: false,
+      instantSellable: true,
+      comingSoon: false,
+      cardBuyable: false,
+      cardSellable: true,
+      refundEnabled: false,
+      paymentEnabled: true,
+      refEnabled: true,
+      personalIbanEnabled: false,
+    },
+    json: '"comingSoon":false,"buyable":false,"sellable":false,"instantBuyable":false,"instantSellable":true',
+  },
+];
+
+test('asset dto maps each source flag to its own field', () => {
+  for (const { flags, json } of ASSET_FLAG_ROWS) {
+    const dto = AssetDtoMapper.toDto(asset(flags), open);
+
+    assert.equal(
+      JSON.stringify(dto),
+      '{"id":113,"name":"BTC","chainId":null,"decimals":8,"explorerUrl":"https://explorer.example/btc",' +
+        '"uniqueName":"Bitcoin/BTC","description":"Bitcoin","type":"Coin","category":"Public","dexName":"BTC",' +
+        '"feeTier":"Tier1",' +
+        json +
+        ',"cardBuyable":false,"cardSellable":false,"blockchain":"Bitcoin","sortOrder":1}',
+    );
+  }
+});
+
+const assetSwitchesOff = { buyable: false, sellable: false, instantBuyable: false, instantSellable: false, comingSoon: false };
+const assetConverted = { minVolume: 0.00002, maxVolume: 20 };
+const assetZero = { minVolume: 0, maxVolume: 0 };
+
+// One switch on at a time: buying or selling opens the limits, the instant
+// switches alone do not.
+const ASSET_SINGLE_SWITCH_ROWS: { flag: keyof typeof assetSwitchesOff; limits: typeof assetZero }[] = [
+  { flag: 'buyable', limits: assetConverted },
+  { flag: 'sellable', limits: assetConverted },
+  { flag: 'instantBuyable', limits: assetZero },
+  { flag: 'instantSellable', limits: assetZero },
+  { flag: 'comingSoon', limits: assetZero },
+];
+
+test('asset detail dto opens the limits when buying or selling alone is on', () => {
+  for (const { flag, limits: expected } of ASSET_SINGLE_SWITCH_ROWS) {
+    const dto = AssetDtoMapper.toDetailDto(asset({ ...assetSwitchesOff, [flag]: true }), limits);
+
+    assert.deepEqual(dto.limits, expected, flag);
+  }
+});
+
+test('asset detail dto falls back to a price of 1 only when the CHF price is missing', () => {
+  // A price of 0 divides and gives infinite limits.
+  const dto = AssetDtoMapper.toDetailDto(asset({ approxPriceChf: 0 }), limits);
+
+  assert.deepEqual(dto.limits, { minVolume: Infinity, maxVolume: Infinity });
+});
+
 test('asset detail dto converts the CHF limits with the asset price', () => {
   const dto = AssetDtoMapper.toDetailDto(asset({}), limits);
 

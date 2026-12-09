@@ -36,6 +36,16 @@ test('ties round half up', () => {
   assert.equal(roundReadable(0.005, AmountType.FIAT_FEE), 0.01);
 });
 
+test('negative asset ties round away from zero', () => {
+  // Half-ceil would give -1.2344.
+  assert.equal(roundReadable(-1.23445, AmountType.ASSET), -1.2345);
+});
+
+test('an asset precision of 0 is passed on, not replaced by the default', () => {
+  // Only a missing precision falls back to 5; bignumber.js refuses 0.
+  assert.throws(() => roundReadable(1.5, AmountType.ASSET, 0), /precision|out of range/i);
+});
+
 test('amount types keep their values', () => {
   assert.deepEqual(Object.values(AmountType), ['Asset', 'Fiat', 'AssetFee', 'FiatFee']);
 });

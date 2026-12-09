@@ -60,30 +60,93 @@ test('fiat detail dto has zero limits for what is not tradable', () => {
   assert.deepEqual(dto.allowedIbanCountries, []);
 });
 
-test('fiat detail dto counts sell-only and instant-sell-only as tradable', () => {
-  const dto = FiatDtoMapper.toDetailDto(
-    fiat({ buyable: false, sellable: true, instantBuyable: false, instantSellable: true }),
-    context,
-  );
+// Each source flag gets its own on/off pattern over the three rows, so every
+// pair of flags differs in at least one row and a swapped flag changes a JSON.
+const FIAT_FLAG_ROWS: { flags: Partial<Fiat>; json: string }[] = [
+  {
+    flags: {
+      buyable: true,
+      sellable: false,
+      instantBuyable: false,
+      instantSellable: true,
+      cardBuyable: true,
+      cardSellable: false,
+      refundEnabled: true,
+    },
+    json:
+      '"buyable":true,"sellable":false,"cardBuyable":false,"cardSellable":false,' +
+      '"instantBuyable":false,"instantSellable":true',
+  },
+  {
+    flags: {
+      buyable: false,
+      sellable: true,
+      instantBuyable: false,
+      instantSellable: true,
+      cardBuyable: false,
+      cardSellable: true,
+      refundEnabled: true,
+    },
+    json:
+      '"buyable":false,"sellable":true,"cardBuyable":false,"cardSellable":false,' +
+      '"instantBuyable":false,"instantSellable":true',
+  },
+  {
+    flags: {
+      buyable: false,
+      sellable: false,
+      instantBuyable: true,
+      instantSellable: false,
+      cardBuyable: true,
+      cardSellable: true,
+      refundEnabled: true,
+    },
+    json:
+      '"buyable":false,"sellable":false,"cardBuyable":false,"cardSellable":false,' +
+      '"instantBuyable":true,"instantSellable":false',
+  },
+];
 
-  assert.deepEqual(dto.limits[FiatPaymentMethod.BANK], { minVolume: 1.11, maxVolume: 1111111.11 });
-  assert.deepEqual(dto.limits[FiatPaymentMethod.INSTANT], { minVolume: 1.11, maxVolume: 1111111.11 });
+test('fiat dto maps each source flag to its own field', () => {
+  for (const { flags, json } of FIAT_FLAG_ROWS) {
+    assert.equal(JSON.stringify(FiatDtoMapper.toDto(fiat(flags))), '{"id":2,"name":"EUR",' + json + '}');
+  }
 });
 
-test('fiat detail dto counts buy-only and instant-buy-only as tradable', () => {
-  const dto = FiatDtoMapper.toDetailDto(
-    fiat({ buyable: true, sellable: false, instantBuyable: true, instantSellable: false }),
-    context,
-  );
+const converted = { minVolume: 1.11, maxVolume: 1111111.11 };
+const zero = { minVolume: 0, maxVolume: 0 };
+const allOff = { buyable: false, sellable: false, instantBuyable: false, instantSellable: false };
 
-  assert.deepEqual(dto.limits[FiatPaymentMethod.BANK], { minVolume: 1.11, maxVolume: 1111111.11 });
-  assert.deepEqual(dto.limits[FiatPaymentMethod.INSTANT], { minVolume: 1.11, maxVolume: 1111111.11 });
+// One switch on at a time: bank buy or sell opens only the Bank limits,
+// instant buy or sell only the Instant limits.
+const SINGLE_SWITCH_ROWS: { flag: keyof typeof allOff; bank: typeof zero; instant: typeof zero }[] = [
+  { flag: 'buyable', bank: converted, instant: zero },
+  { flag: 'sellable', bank: converted, instant: zero },
+  { flag: 'instantBuyable', bank: zero, instant: converted },
+  { flag: 'instantSellable', bank: zero, instant: converted },
+];
+
+test('fiat detail dto opens the limits of the payment method whose switch is on', () => {
+  for (const { flag, bank, instant } of SINGLE_SWITCH_ROWS) {
+    const dto = FiatDtoMapper.toDetailDto(fiat({ ...allOff, [flag]: true }), context);
+
+    assert.deepEqual(dto.limits[FiatPaymentMethod.BANK], bank, flag);
+    assert.deepEqual(dto.limits[FiatPaymentMethod.INSTANT], instant, flag);
+    assert.deepEqual(dto.limits[FiatPaymentMethod.CARD], zero, flag);
+  }
 });
 
 test('fiat detail dto uses a price of 1 without a CHF price', () => {
   const dto = FiatDtoMapper.toDetailDto(fiat({ name: 'CHF', approxPriceChf: undefined }), context);
 
   assert.deepEqual(dto.limits[FiatPaymentMethod.BANK], { minVolume: 1, maxVolume: 1000000 });
+});
+
+test('fiat detail dto falls back to a price of 1 only when the CHF price is missing', () => {
+  // Only a missing price falls back to 1; 0 divides and gives infinite limits.
+  const dto = FiatDtoMapper.toDetailDto(fiat({ approxPriceChf: 0 }), context);
+
+  assert.deepEqual(dto.limits[FiatPaymentMethod.BANK], { minVolume: Infinity, maxVolume: Infinity });
 });
 
 test('fiat payment methods keep their values', () => {

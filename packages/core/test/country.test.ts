@@ -2,7 +2,15 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Entity } from 'typeorm';
-import { COUNTRY_DTO_COLUMNS, CountryBase, CountryDto, CountryDtoMapper, RealUnitNationality, RealUnitResidence } from '../src';
+import {
+  COUNTRY_DTO_COLUMNS,
+  CountryBase,
+  CountryDto,
+  CountryDtoMapper,
+  CountryRealUnitDto,
+  RealUnitNationality,
+  RealUnitResidence,
+} from '../src';
 
 @Entity('country')
 class Country extends CountryBase {}
@@ -34,6 +42,7 @@ test('country dto keeps the key order of the API', () => {
   const dto = CountryDtoMapper.entityToDto(country({ realunitIpEnable: true, realunitTaxExisting: false }));
 
   assert.ok(dto instanceof CountryDto);
+  assert.ok(dto.realunit instanceof CountryRealUnitDto);
   assert.equal(
     JSON.stringify(dto),
     '{"id":7,"symbol":"CH","symbol3":"CHE","name":"Switzerland","foreignName":"Schweiz","locationAllowed":true,' +
@@ -185,6 +194,56 @@ test('country dto maps each source flag to its own field', () => {
         ',"realunit":' +
         REALUNIT_NULLS +
         '}',
+    );
+  }
+});
+
+// Each optional realunit flag gets its own true/false/null pattern over the
+// three rows and is false in one of them, so a swapped flag or a `||` in
+// place of `?? null` changes a JSON.
+const REALUNIT_ROWS: { flags: Partial<Country>; json: string }[] = [
+  {
+    flags: {
+      realunitResidenceExisting: true,
+      realunitNationalityExisting: false,
+      realunitIpEnable: false,
+      realunitIpExisting: undefined,
+      realunitTaxEnable: true,
+      realunitTaxExisting: undefined,
+    },
+    json: '"residenceExisting":true,"nationalityExisting":false,"ipEnable":false,"ipExisting":null,"taxEnable":true,"taxExisting":null',
+  },
+  {
+    flags: {
+      realunitResidenceExisting: false,
+      realunitNationalityExisting: true,
+      realunitIpEnable: undefined,
+      realunitIpExisting: false,
+      realunitTaxEnable: undefined,
+      realunitTaxExisting: true,
+    },
+    json: '"residenceExisting":false,"nationalityExisting":true,"ipEnable":null,"ipExisting":false,"taxEnable":null,"taxExisting":true',
+  },
+  {
+    flags: {
+      realunitResidenceExisting: undefined,
+      realunitNationalityExisting: undefined,
+      realunitIpEnable: true,
+      realunitIpExisting: true,
+      realunitTaxEnable: false,
+      realunitTaxExisting: false,
+    },
+    json: '"residenceExisting":null,"nationalityExisting":null,"ipEnable":true,"ipExisting":true,"taxEnable":false,"taxExisting":false',
+  },
+];
+
+test('country dto maps each optional realunit flag to its own field and keeps false', () => {
+  for (const { flags, json } of REALUNIT_ROWS) {
+    const dto = CountryDtoMapper.entityToDto(country(flags));
+
+    assert.equal(
+      JSON.stringify(dto.realunit),
+      '{"residence":"' + RealUnitResidence.OTHER + '","nationality":"' + RealUnitNationality.OK + '",' + json + '}',
     );
   }
 });
