@@ -142,7 +142,7 @@ When applicable, every pull request must include:
    `unidentified: true` with a note) and an `e2e` pointer
    (frontend-inclusive E2E in a public repo + file, or `unidentified: true`
    with a note). CI checks the catalog is complete and the fields are
-   present. The job `Full-stack E2E` of `test.yml` runs the shared full-stack
+   present. The workflow `Full-stack E2E` (`full-stack-e2e.yml`) runs the shared full-stack
    suite of the public app repository against this pull request's head (see
    Testing); reviewers check that the named E2E covers the path, per
    [REVIEW.md](REVIEW.md). The E2E need not live on that other repository's
@@ -296,8 +296,9 @@ Every path this process answers itself also needs **frontend E2E** coverage:
 a real UI flow that hits that function, listed in `offered-routes.json`.
 Those tests usually live in the consumer repository (for example
 `DFXswiss/app` `e2e-stack/specs/buy.spec.ts`). This repository's CI
-enforces the catalog (`test`) and runs that suite (`Full-stack E2E`): the job
-calls `.github/workflows/full-stack-e2e.yml` of the app repository at its
+enforces the catalog (`test`) and runs that suite (`Full-stack E2E`): its own
+`.github/workflows/full-stack-e2e.yml` calls the workflow of the same name in
+the app repository at its
 `develop` branch, which runs this pull request's head as the public entry
 between the app, the DFX API and wallet-api, each at the current head of the
 pull request's base branch, and drives it in Chromium. Its job summary lists
