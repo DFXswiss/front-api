@@ -1,4 +1,4 @@
-FROM node:24.24.0-alpine
+FROM arm64v8/node:24.24.0-alpine
 WORKDIR /app
 COPY package.json package-lock.json server.js features.js ./
 COPY config/features ./config/features
