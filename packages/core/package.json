@@ -20,7 +20,7 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "test": "rm -rf build-test coverage && tsc -p tsconfig.test.json && c8 node --test \"build-test/test/**/*.test.js\"",
-    "check:architecture": "node scripts/check-architecture.js src"
+    "check:architecture": "node scripts/check-architecture.js src --built dist"
   },
   "dependencies": {
     "bignumber.js": "^9.3.1"

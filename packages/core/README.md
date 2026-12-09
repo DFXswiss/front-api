@@ -77,8 +77,12 @@ see. Never add:
   consumer's subclass.
 
 `npm run check:architecture` enforces the mechanical part: a file in `src` may
-import only `typeorm`, `bignumber.js` and relative paths (a module name built
-at run time, also a template literal with `${`, counts as a violation), must
+import only `typeorm`, `bignumber.js` and relative paths (the TypeScript
+parser finds every `import`, `export ... from`, `import x = require(...)`,
+`import(...)` and `require(...)`, whatever its spacing or comments; a module
+name that is no fixed string, also a template literal with `${`, counts as a
+violation), every `require` of the built `dist/**/*.js` must name one of them
+as well, a file in `src` must
 not name `require`, `module`, `eval`, `Function`, `globalThis` or `global`
 and must not access a `constructor` property (they load modules, run text as code or reach the global object, so they could
 bypass the other rules), must not use the `process` object,
@@ -144,7 +148,7 @@ Node.js 24.
 npm ci
 npm run build                # dist/ with declarations
 npm test                     # unit tests, 100% coverage of src
-npm run check:architecture   # the rules above
+npm run check:architecture   # the rules above (after the build: it reads dist)
 ```
 
 `bash test/core-suite.sh` in the repository root runs all of them and the pins

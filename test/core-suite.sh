@@ -8,7 +8,7 @@
 #   package manifest: name, version, peer, engines, files     core_manifest
 #   test-server.sh runs it; build emits dist; workflow pack     core_build
 #   unit tests with 100% coverage of packages/core/src         core_coverage
-#   src imports only typeorm and relative paths, no env, names core_architecture
+#   src and dist import only allowed packages, no env, names  core_architecture
 #   the architecture check reports each kind of violation      architecture_self_check
 #   publish workflow: trusted publishing, main, time limit     core_publish
 #   first publish step refuses every ref except main           publish_branch
@@ -44,6 +44,7 @@ manifest_check=$(node -e '
   expect(JSON.stringify(pkg.dependencies) === JSON.stringify({ "bignumber.js": "^9.3.1" }), "the only runtime dependency must be bignumber.js 9");
   expect(pkg.devDependencies && pkg.devDependencies.typeorm === "0.3.27", "the dev typeorm must equal the peer");
   for (const script of ["build", "test", "check:architecture"]) expect(pkg.scripts && pkg.scripts[script], "script " + script + " missing");
+  expect(pkg.scripts && pkg.scripts["check:architecture"] === "node scripts/check-architecture.js src --built dist", "check:architecture must check src and the built dist");
   console.log(problems.join("; "));
 ' "$core_pkg")
 [ -z "$manifest_check" ] || fail "core_manifest: ${manifest_check}"
@@ -244,6 +245,14 @@ expect_violation node-builtin import "import fs from 'node:fs';"
 expect_violation require import "const x = require('axios');"
 expect_violation dynamic import "const name = 'x'; void import(name);"
 expect_violation reexport import "export * from 'class-validator';"
+# Imports without spaces or with comments between the parts, which tsc still
+# compiles to require("node:fs").
+expect_violation import-no-space import "import{readFileSync}from'node:fs';"
+expect_violation export-no-space import 'export{readFileSync}from"node:fs";'
+expect_violation namespace-no-space import 'import * as fs from"node:fs";'
+expect_violation import-comments import "import/**/fs/**/from/**/'node:fs';"
+expect_violation import-equals import "import fs = require('node:fs');"
+expect_violation import-type import "export type Stats = import('node:fs').Stats;"
 # The fixtures below hold literal template literals, not shell expansions.
 # shellcheck disable=SC2016
 {
@@ -282,5 +291,29 @@ mkdir -p "$fixtures/empty"
 if node scripts/check-architecture.js "$fixtures/empty" >/dev/null 2>&1; then
   fail "architecture_self_check: an empty directory must fail"
 fi
+# The built output (--built): every require of a dist *.js file must name an
+# allowed package or a relative path, and require must not appear otherwise.
+expect_built_violation() {
+  local name=$1 content=$2 out
+  mkdir -p "$fixtures/built-$name"
+  printf '%s\n' "$content" >"$fixtures/built-$name/index.js"
+  if out=$(node scripts/check-architecture.js "$fixtures/clean" --built "$fixtures/built-$name" 2>&1); then
+    fail "architecture_self_check: built ${name} must fail, got: ${out}"
+  fi
+  printf '%s\n' "$out" | grep -Fq "FAIL import: $fixtures/built-$name/index.js" || fail "architecture_self_check: built ${name} must be reported as import, got: ${out}"
+}
+expect_built_violation require-builtin 'const fs = require("node:fs");'
+expect_built_violation require-no-space 'const fs=require("node:fs");'
+expect_built_violation require-computed 'const name = "fs"; const fs = require(name);'
+expect_built_violation require-alias 'const r = require; r("node:fs");'
+mkdir -p "$fixtures/built-clean"
+printf '%s\n' '"use strict";' 'const typeorm_1 = require("typeorm");' 'const x_1 = require("./x");' 'exports.a = [typeorm_1, x_1];' >"$fixtures/built-clean/index.js"
+printf '%s\n' 'import fs from "node:fs";' >"$fixtures/built-clean/index.d.ts"
+node scripts/check-architecture.js "$fixtures/clean" --built "$fixtures/built-clean" >/dev/null || fail "architecture_self_check: a clean build must pass (only *.js files count)"
+if node scripts/check-architecture.js "$fixtures/clean" --built "$fixtures/empty" >/dev/null 2>&1; then
+  fail "architecture_self_check: a built directory without *.js files must fail"
+fi
+# The real build: dist of the package must pass, and holds a require.
+grep -rqF 'require("typeorm")' dist || fail "core_architecture: dist must hold the built require of typeorm"
 
 echo "ok front-api core"
