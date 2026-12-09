@@ -6,7 +6,7 @@
 #
 # Arms:
 #   package manifest: name, version, peer, engines, files     core_manifest
-#   test-server.sh runs it; npm ci and the build emit dist      core_build
+#   test-server.sh runs it; build emits dist; workflow pack     core_build
 #   unit tests with 100% coverage of packages/core/src         core_coverage
 #   src imports only typeorm and relative paths, no env, names core_architecture
 #   the architecture check reports each kind of violation      architecture_self_check
@@ -89,10 +89,15 @@ printf '%s\n' "$build_job" | grep -Fxq '          persist-credentials: false' ||
 if grep -E '^[[:space:]-]*uses:' "$publish_wf" | grep -Ev 'uses: [^@[:space:]]+@[0-9a-f]{40} # v[0-9.]+$'; then
   fail "core_publish: every action must be pinned to a full commit SHA with its tag as comment"
 fi
-for step in 'npm ci --no-audit --no-fund' 'npm run build' 'npm test' 'npm run check:architecture' 'npm pack --pack-destination ../../core-package'; do
+pack_step='npm pack --pack-destination ../../core-package'
+for step in 'npm ci --no-audit --no-fund' 'npm run build' 'npm test' 'npm run check:architecture' "$pack_step"; do
   printf '%s\n' "$build_job" | grep -Fxq "      - run: ${step}" || fail "core_publish: build step ${step} missing"
   printf '%s\n' "$build_job" | grep -Fx -A1 "      - run: ${step}" | grep -Fxq '        working-directory: packages/core' || fail "core_publish: build step ${step} must run in packages/core"
 done
+# npm pack does not create its destination: the step right before the pack
+# creates core-package at the repository root (no working-directory).
+mkdir_step='mkdir -p core-package'
+printf '%s\n' "$build_job" | grep -Fx -A1 "      - run: ${mkdir_step}" | tail -n 1 | grep -Fxq "      - run: ${pack_step}" || fail "core_publish: the step right before the pack must be ${mkdir_step} at the repository root"
 printf '%s\n' "$build_job" | grep -Fxq '      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2' || fail "core_publish: the build job must upload the tarball"
 printf '%s\n' "$build_job" | grep -Fxq '          path: core-package/*.tgz' || fail "core_publish: the artifact must be the packed tarball"
 printf '%s\n' "$build_job" | grep -Fxq '          if-no-files-found: error' || fail "core_publish: a missing tarball must fail the build"
@@ -172,6 +177,27 @@ packed=$(npm pack --dry-run --json 2>/dev/null | node -e 'let s="";process.stdin
 if printf '%s\n' "$packed" | grep -Ev '^(dist/.*|README\.md|package\.json|LICENSE)$'; then
   fail "core_build: the package must contain only dist, README.md and package.json"
 fi
+# The pack of the publish workflow, run as its build job runs it: mkdir at the
+# repository root, then the pack in packages/core into a missing directory.
+pack_dir="$repo_root/core-package"
+[ ! -e "$pack_dir" ] || fail "core_build: core-package must not exist before the pack check; remove it"
+trap 'rm -rf "$pack_dir"' EXIT
+(cd "$repo_root" && bash -c "$mkdir_step") || fail "core_build: ${mkdir_step} failed"
+(cd "$core" && bash -c "$pack_step" >/dev/null) || fail "core_build: ${pack_step} failed"
+shopt -s nullglob
+tarballs=("$pack_dir"/*.tgz)
+shopt -u nullglob
+[ "${#tarballs[@]}" -eq 1 ] || fail "core_build: the pack must leave exactly one tarball in core-package, found ${#tarballs[@]}"
+[ "$(find "$pack_dir" -mindepth 1 | wc -l)" -eq 1 ] || fail "core_build: core-package must hold only the tarball"
+tar_files=$(tar -tzf "${tarballs[0]}") || fail "core_build: the tarball cannot be read"
+if printf '%s\n' "$tar_files" | grep -Ev '^package/(dist/.+|README\.md|package\.json)$'; then
+  fail "core_build: the tarball must contain only dist/**, README.md and package.json"
+fi
+for file in package/README.md package/package.json package/dist/index.js package/dist/index.d.ts; do
+  printf '%s\n' "$tar_files" | grep -Fxq "$file" || fail "core_build: the tarball must contain ${file#package/}"
+done
+rm -rf "$pack_dir"
+trap - EXIT
 
 # core_coverage
 npm test || fail "core_coverage: unit tests or the 100% coverage gate failed"
