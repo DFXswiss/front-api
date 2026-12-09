@@ -208,7 +208,7 @@ function staysInside(root, fromFile, relative) {
 
 function specifierProblem(root, file, specifier) {
   if (specifier === null) return 'imports a computed module name';
-  if (specifier.startsWith('./') || specifier.startsWith('../')) {
+  if (specifier === '.' || specifier === '..' || specifier.startsWith('./') || specifier.startsWith('../')) {
     return staysInside(root, file, specifier) ? null : `imports '${specifier}', which leaves the scanned directory`;
   }
   return ALLOWED_PACKAGES.includes(specifier) ? null : `imports '${specifier}'`;
@@ -307,9 +307,12 @@ function checkTree(file, text, root, built) {
     const problem = specifierProblem(root, file, specifier);
     if (problem !== null) report('import', node, problem);
   }
+  // A reference path is resolved from the file's directory; an absolute path
+  // (also a drive letter) is reported before, as it never stays inside.
   for (const reference of sourceFile.referencedFiles) {
-    const relative = reference.fileName.startsWith('.') ? reference.fileName : `./${reference.fileName}`;
-    if (!staysInside(root, file, relative)) {
+    if (path.isAbsolute(reference.fileName) || /^[A-Za-z]:/.test(reference.fileName)) {
+      reportAt('import', reference.pos, `references '${reference.fileName}', an absolute path`);
+    } else if (!staysInside(root, file, reference.fileName)) {
       reportAt('import', reference.pos, `references '${reference.fileName}', which leaves the scanned directory`);
     }
   }

@@ -287,6 +287,8 @@ expect_violation dirname environment "export const dir = __dirname;"
 expect_violation leave-root import "import * as cp from '../../x'; void cp;"
 expect_violation leave-root-export import "export * from '../../../child_process_shim';"
 expect_violation reference-path import '/// <reference path="../../x.ts" />'
+expect_violation reference-absolute import '/// <reference path="/tmp/x.d.ts" />'
+expect_violation reference-drive import '/// <reference path="C:/x.d.ts" />'
 expect_violation reference-types import '/// <reference types="node" />'
 expect_violation escaped-internal-name internal_name "export const host = '10\\x2e1.2.3';"
 expect_violation private-10 internal_name "export const host = '10.1.2.3';"
@@ -306,6 +308,20 @@ expect_violation risk forbidden_word "export const riskLevel = 1;"
 mkdir -p "$fixtures/clean"
 printf '%s\n' "import { Column } from 'typeorm';" "import { BigNumber } from 'bignumber.js';" "import { x } from './x';" "void BigNumber;" "export const iban = x; export const ibanAllowed = Column;" >"$fixtures/clean/file.ts"
 node scripts/check-architecture.js "$fixtures/clean" >/dev/null || fail "architecture_self_check: a clean file must pass"
+# '.' and '..' are relative: '..' from a subdirectory stays inside, '../..' leaves.
+mkdir -p "$fixtures/clean-parent/sub" "$fixtures/leave-parent/sub"
+printf '%s\n' "export const a = 1;" >"$fixtures/clean-parent/index.ts"
+printf '%s\n' "export const b = 2;" >"$fixtures/leave-parent/index.ts"
+printf '%s\n' "import { a } from '..';" "import { c } from '.';" "export const b = a + c;" >"$fixtures/clean-parent/sub/file.ts"
+printf '%s\n' "export const c = 3;" >"$fixtures/clean-parent/sub/index.ts"
+printf '%s\n' "import { x } from '../..';" "export const b = x;" >"$fixtures/leave-parent/sub/file.ts"
+clean_parent=$(node scripts/check-architecture.js "$fixtures/clean-parent" 2>&1) ||
+  fail "architecture_self_check: sub/file.ts importing '..' must pass, got: ${clean_parent}"
+if leave_parent=$(node scripts/check-architecture.js "$fixtures/leave-parent" 2>&1); then
+  fail "architecture_self_check: sub/file.ts importing '../..' must fail, got: ${leave_parent}"
+fi
+printf '%s\n' "$leave_parent" | grep -Fq "FAIL import:" ||
+  fail "architecture_self_check: sub/file.ts importing '../..' must be reported as import, got: ${leave_parent}"
 mkdir -p "$fixtures/empty"
 if node scripts/check-architecture.js "$fixtures/empty" >/dev/null 2>&1; then
   fail "architecture_self_check: an empty directory must fail"
