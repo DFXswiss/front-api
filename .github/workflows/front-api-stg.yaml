@@ -19,8 +19,8 @@ concurrency:
 jobs:
   build-and-push:
     name: Build and push Docker image (STG)
-    # Started by Staging from main (2 + 2); the front-api-stg group may queue
-    # one run behind another (2 + 2): the chain ends within 8 minutes.
+    # Started by a push to staging; the front-api-stg group may queue one run
+    # behind another (2 + 2): a run ends within 4 minutes.
     timeout-minutes: 2
     runs-on: ubuntu-24.04-arm
     # Once an admin has applied README.md, Release environments, the publishing

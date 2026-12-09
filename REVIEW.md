@@ -27,20 +27,26 @@ helper round-trip over 100ms is a red job, not a review note.
   as expected. Today: `test` is not skipped on drafts.
 - `cancelled` is not a test failure and also not evidence.
 - Image jobs (`front-api DEV` / `front-api STG` / `front-api PRD`) run on push
-  to a branch or, for STG, on dispatch from `staging-from-main.yml`, not on
-  feature pull requests. They are not a gate for PRs into `develop`.
-- For a release PR into `main`: `test` is green, and the development image tag
-  was already published from `develop`.
-- Job `Main only from develop` must be `success` on PRs into `main`.
+  to a branch, not on feature pull requests. They are not a gate for PRs into
+  `develop`.
+- For a release PR into `staging`: `test` is green, and the development image
+  tag was already published from `develop`. For a release PR into `main`:
+  `test` is green, and the `stg` image tag was already published from
+  `staging`.
+- Job `Release source branch` must be `success` on PRs into `staging` and
+  `main`.
 
 ## 3. Target branch and release path
 
-Feature pull requests target `develop`. A pull request into `main` is valid
-only when the head is this repository's `develop`, and only as the automatic
-release PR. A manually opened PR into `main` is fail — that part is a
-reviewer check, not CI. Job `Main only from develop` enforces only that the
-head is this repository's `develop` (same repository, not a fork). It cannot
-tell an automatic release PR from a manual one.
+Feature pull requests target `develop`. A pull request into `staging` is
+valid only when the head is this repository's `develop`, one into `main` only
+when the head is this repository's `staging`, and each only as the automatic
+release PR. A manually opened PR into `staging` or `main` is fail — that part
+is a reviewer check, not CI. Job `Release source branch` enforces only that
+the head is the previous branch of the release path in this repository (not a
+fork), and for `main` that `staging` carries no non-merge commit outside
+`main` and `develop`. It cannot tell an automatic release PR from a manual
+one.
 
 ## 4. Mergeable, no conflicts
 
@@ -55,12 +61,12 @@ repository hygiene rule in CONTRIBUTING.md.
 
 New or changed branches in `server.js` (503 vs 200, cache hit/miss, allowlist,
 timeout, 100ms deadline on known routes, unknown forwarding, poller gate) have a pin in `test/test-server.sh`. Workflow-gate
-changes have a pin in `test/test-main-from-develop.sh`. Automatic release-PR
-body-form changes have a pin in `test/test-auto-release-pr.sh`.
+changes have a pin in `test/test-release-source-branch.sh`. Automatic
+release-PR changes have a pin in `test/test-auto-release-pr.sh`.
 A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.
-Staging-line and STG image workflow changes have a pin in `test/test-staging-from-main.sh`.
-Changes to which jobs read publishing secrets, their environments or their
-branch checks have a pin in `test/test-release-environments.sh`.
+Changes to the image workflows, which jobs read publishing secrets, their
+environments or their branch checks have a pin in
+`test/test-release-environments.sh`.
 A change to which requests are answered here versus forwarded updates the
 expected rule in `test/routing-matrix.test.js`.
 Green CI without a pin for a behaviour change is fail. Every production `*.js` file
@@ -88,7 +94,7 @@ reads a file directly.
 
 Dockerfile, workflows, and tags `:beta` / `:stg` / `:latest` / SHA stay on the
 existing pattern (`develop` → `:beta`, `staging` → `:stg` with `staging`
-fast-forwarded from `main` only, `main` → `:latest`, notify via
+fed from `develop` only through the release PR, `main` → `:latest`, notify via
 `DISPATCH_TOKEN` / `DISPATCH_REPO` when set). No silent change of `runs-on`,
 secret names, or dispatch payload. Every job that reads a publishing secret
 keeps its `environment:` (`production` / `staging` / `development`) and its

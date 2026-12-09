@@ -72,10 +72,9 @@ grep -Fq '"workflow": ".github/workflows/test.yml"' "$manifest" || fail "manifes
 grep -Fq '"job": "test"' "$manifest" || fail "manifest: test job missing"
 grep -Fq 'bash test/test-server.sh' "$manifest" || fail "manifest: test-server.sh missing from the command"
 grep -Fq 'bash test/test-offered-routes.sh' "$manifest" || fail "manifest: test-offered-routes.sh missing from the command"
-grep -Fq 'bash test/test-main-from-develop.sh' "$manifest" || fail "manifest: test-main-from-develop.sh missing from the command"
+grep -Fq 'bash test/test-release-source-branch.sh' "$manifest" || fail "manifest: test-release-source-branch.sh missing from the command"
 grep -Fq 'bash test/test-auto-release-pr.sh' "$manifest" || fail "manifest: test-auto-release-pr.sh missing from the command"
 grep -Fq 'bash test/test-a38-guard.sh' "$manifest" || fail "manifest: test-a38-guard.sh missing from the command"
-grep -Fq 'bash test/test-staging-from-main.sh' "$manifest" || fail "manifest: test-staging-from-main.sh missing from the command"
 grep -Fq 'bash test/test-release-environments.sh' "$manifest" || fail "manifest: test-release-environments.sh missing from the command"
 grep -Fq '"workflow": ".github/workflows/a38-guard.yml"' "$manifest" || fail "manifest: guard exclusion missing"
 grep -Fq '"job": "guard"' "$manifest" || fail "manifest: guard job exclusion missing"
@@ -84,17 +83,20 @@ grep -Fq '"job": "create-release-pr"' "$manifest" || fail "manifest: create-rele
 grep -Fq '"workflow": ".github/workflows/front-api-dev.yaml"' "$manifest" || fail "manifest: dev image exclusion missing"
 grep -Fq '"workflow": ".github/workflows/front-api-prd.yaml"' "$manifest" || fail "manifest: prd image exclusion missing"
 grep -Fq '"job": "build-and-push"' "$manifest" || fail "manifest: build-and-push exclusion missing"
-grep -Fq '"workflow": ".github/workflows/main-from-develop.yml"' "$manifest" || fail "manifest: main-from-develop exclusion missing"
-grep -Fq '"job": "only-develop"' "$manifest" || fail "manifest: only-develop exclusion missing"
+grep -Fq '"workflow": ".github/workflows/release-source-branch.yml"' "$manifest" || fail "manifest: release-source-branch exclusion missing"
+grep -Fq '"job": "release-source"' "$manifest" || fail "manifest: release-source exclusion missing"
 grep -Fq '"workflow": ".github/workflows/front-api-stg.yaml"' "$manifest" || fail "manifest: stg image exclusion missing"
-grep -Fq '"workflow": ".github/workflows/staging-from-main.yml"' "$manifest" || fail "manifest: staging-from-main exclusion missing"
-grep -Fq '"job": "fast-forward"' "$manifest" || fail "manifest: fast-forward exclusion missing"
+# every workflow the manifest names exists, so no exclusion points at a removed file
+while IFS= read -r named; do
+  [ -f "$repo_root/$named" ] || fail "manifest: ${named} is named but does not exist"
+done < <(grep -o '"workflow": "[^"]*"' "$manifest" | sed 's/^"workflow": "//; s/"$//')
 
 grep -Fq '"schema": "pr-guard/v1"' "$guard_cfg" || fail "pr_guard: schema missing"
 grep -Fq '"enforce": [' "$guard_cfg" || fail "pr_guard: enforce missing"
 grep -Fq '"develop"' "$guard_cfg" || fail "pr_guard: develop missing"
 grep -Fq '"exclude": [' "$guard_cfg" || fail "pr_guard: exclude missing"
 grep -Fq '"main"' "$guard_cfg" || fail "pr_guard: main missing"
+grep -Fq '"staging"' "$guard_cfg" || fail "pr_guard: staging missing from exclude"
 grep -Fq '"default": "enforce"' "$guard_cfg" || fail "pr_guard: default enforce missing"
 grep -Fq '"auto_ready": true' "$guard_cfg" || fail "pr_guard: auto_ready missing"
 grep -Fq '"enabled": true' "$guard_cfg" || fail "pr_guard: enabled missing"
@@ -112,11 +114,11 @@ grep -Fq 'This page is a pointer to that process, not a copy of it.' "$contrib" 
 grep -Fq 'The guard workflow leaves draft after the review record is valid and the required checks are green.' "$contrib" || fail "contributing: leave-draft sentence missing"
 grep -Fq 'A draft that a person sets stays draft until a person marks the pull request Ready or a first-run review comment posted after that draft names the current head.' "$contrib" || fail "contributing: draft-hold sentence missing"
 grep -Fq 'bash test/test-a38-guard.sh' "$contrib" || fail "contributing: suite must name this script"
-grep -Fq 'the seven bash commands documented below.' "$contrib" || fail "contributing: seven bash commands missing"
+grep -Fq 'the six bash commands documented below.' "$contrib" || fail "contributing: six bash commands missing"
 grep -Fq 'test/test-a38-guard.sh' "$test_wf" || fail "contributing: test.yml must run this script"
 grep -Fq 'test/test-a38-guard.sh' "$pkg" || fail "contributing: package.json test must run this script"
-grep -Fq 'test/test-staging-from-main.sh' "$test_wf" || fail "contributing: test.yml must run the staging script"
-grep -Fq 'test/test-staging-from-main.sh' "$pkg" || fail "contributing: package.json test must run the staging script"
+grep -Fq 'test/test-release-source-branch.sh' "$test_wf" || fail "contributing: test.yml must run the release source script"
+grep -Fq 'test/test-release-source-branch.sh' "$pkg" || fail "contributing: package.json test must run the release source script"
 grep -Fq 'A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.' "$review" || fail "contributing: REVIEW.md pin sentence missing"
 
 if [ -e "$repo_root/docs/a38.md" ] || [ -e "$repo_root/docs/a38-guard.md" ]; then
@@ -168,8 +170,7 @@ grep -Fxq "  group: test-\${{ github.event_name }}-\${{ github.event.pull_reques
 expected_limits=(
   "a38-guard.yml|\${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}"
   "test.yml|3"
-  "main-from-develop.yml|2"
-  "staging-from-main.yml|2"
+  "release-source-branch.yml|5"
   "front-api-stg.yaml|2"
   "front-api-dev.yaml|4"
   "front-api-prd.yaml|4"
@@ -189,23 +190,23 @@ done
 # Chains, waiting included, stay strictly under ten minutes:
 #   pull request: test -> guard on workflow_run, queued behind the guard run
 #   of the same head (test + 2 x guard event limit);
-#   push to main: Staging from main and front-api STG, each queued behind
-#   one run of its own group (2 x fast-forward + 2 x STG).
+#   queued groups: Auto Release PR and front-api STG may each wait behind
+#   one run of their own group (2 x their limit).
 job_limit() {
   sed -n 's/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p' "$1"
 }
-ff_wf="$repo_root/.github/workflows/staging-from-main.yml"
 stg_wf="$repo_root/.github/workflows/front-api-stg.yaml"
+arp_wf="$repo_root/.github/workflows/auto-release-pr.yaml"
 test_limit=$(job_limit "$test_wf")
 guard_limit=$(sed -n 's/^    timeout-minutes: .*&& 45 || \([0-9][0-9]*\) }}$/\1/p' "$wf")
-ff_limit=$(job_limit "$ff_wf")
 stg_limit=$(job_limit "$stg_wf")
-for limit in "$test_limit" "$guard_limit" "$ff_limit" "$stg_limit"; do
+arp_limit=$(job_limit "$arp_wf")
+for limit in "$test_limit" "$guard_limit" "$stg_limit" "$arp_limit"; do
   [[ "$limit" =~ ^[0-9]+$ ]] || fail "ci_workflows: a chain time limit is missing or not a single number"
 done
 [ $((test_limit + 2 * guard_limit)) -lt 10 ] || fail "ci_workflows: test ${test_limit} + 2 x guard ${guard_limit} minutes is not under ten"
-[ $((2 * ff_limit + 2 * stg_limit)) -lt 10 ] || fail "ci_workflows: 2 x staging ${ff_limit} + 2 x STG ${stg_limit} minutes is not under ten"
-grep -Fq 'gh workflow run front-api-stg.yaml --ref staging' "$ff_wf" || fail "ci_workflows: Staging from main must start the STG chain"
+[ $((2 * stg_limit)) -lt 10 ] || fail "ci_workflows: 2 x STG ${stg_limit} minutes is not under ten"
+[ $((2 * arp_limit)) -lt 10 ] || fail "ci_workflows: 2 x Auto Release PR ${arp_limit} minutes is not under ten"
 grep -Fq 'Every run that a pull request, a comment or a push starts' "$contrib" || fail "ci_workflows: CONTRIBUTING must state the ten-minute limit"
 
 # suite_wiring: a test/test-*.sh that is not listed in all four places is a
