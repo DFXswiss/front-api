@@ -170,13 +170,13 @@ grep -Fq 'A customer call finishes within 100 ms.' "$target_doc" || fail "target
 grep -Fq 'The call needs only this process and the database.' "$target_doc" || fail "target: calls need only this process and the database"
 grep -Fq 'It does not wait on the upstream for that answer.' "$target_doc" || fail "target: the call does not wait on the upstream"
 grep -Fq 'A route that stays open while it waits for an event is allowed only as a wait endpoint under the wait-endpoint exception on the front page.' "$target_doc" || fail "target: waiting only under the wait-endpoint exception"
-grep -Fq 'An update or an outage of the upstream or of the worker is not visible to the customer.' "$target_doc" || fail "target: backend and worker updates are invisible to customers"
-grep -Fq 'A new command stays in the database as `pending` and is executed when the worker runs again.' "$target_doc" || fail "target: commands wait for the worker"
+grep -Fq 'An update of the backend or of the worker is not visible to the customer.' "$target_doc" || fail "target: backend and worker updates are invisible to customers"
+grep -Fq 'While the worker is down, a new command stays in the database as `pending` and is executed when the worker runs again.' "$target_doc" || fail "target: commands wait for the worker"
 grep -Fq 'What one endpoint does when such a value is too old is decided by that endpoint' "$target_doc" || fail "target: each endpoint decides about stale values"
 grep -Fq 'A restart of the database itself stays visible to customers.' "$target_doc" || fail "target: a database restart stays visible"
 grep -Fq 'Two instances of this process come later' "$target_doc" || fail "target: two instances come later"
 grep -Fq 'if one instance restarts, the other keeps answering.' "$target_doc" || fail "target: the other instance keeps answering"
-for gone in 'Two instances of this process run at the same time.' 'The read copy is a full copy of the upstream database.' 'The write log only accepts commands.' 'A sync carries those rows to the upstream.' 'The call reads and writes only the local databases on the machine where this process runs.'; do
+for gone in 'Two instances of this process run at the same time.' 'The read copy is a full copy of the upstream database.' 'The write log only accepts commands.' 'A sync carries those rows to the upstream.' 'The call reads and writes only the local databases on the machine where this process runs.' 'An update or an outage of the upstream or of the worker is not visible to the customer.'; do
   if grep -Fq "$gone" "$target_doc"; then
     fail "target: superseded sentence still present: $gone"
   fi

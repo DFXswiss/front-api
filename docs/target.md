@@ -20,7 +20,7 @@ Work that needs anything outside the database, or more time than the budget allo
 
 The worker, a background process of the backend, executes each command once and stores its result in the database. This process never calls an outside service. Money moves only when the worker executes a command.
 
-A client follows its command through two generic endpoints of this process, the same for every command. The status endpoint answers at once with `pending`, `done` or `failed`, an error code, and a reference to the resource the command concerns. The wait endpoint holds the request until the command has finished or its timeout ends, and then answers with the current status. The data itself comes from the endpoint of that resource, not from the command.
+A client follows its command through two generic endpoints of this process, the same for every command. The status endpoint answers at once with the state `pending`, `done` or `failed`, an error code when the state is `failed`, and a reference to the resource the command concerns. The wait endpoint holds the request until the command has finished or its timeout ends, and then answers like the status endpoint. The data itself comes from the endpoint of that resource, not from the command.
 
 Events from outside, such as an incoming payment, a chain confirmation or an identification result, need no new mechanism. The client reads the status of the resource from this process.
 
@@ -32,9 +32,11 @@ A route that stays open while it waits for an event is allowed only as a wait en
 
 ## When the backend or the worker is down
 
-An update or an outage of the upstream or of the worker is not visible to the customer. A new command stays in the database as `pending` and is executed when the worker runs again. The customer sees `pending`, not an error.
+An update of the backend or of the worker is not visible to the customer.
 
-Values the worker keeps current, such as prices, fees and limits, are read from the database. What one endpoint does when such a value is too old is decided by that endpoint, for example refusing a quote instead of computing it with an old price. There is no default value as a fallback.
+While the worker is down, a new command stays in the database as `pending` and is executed when the worker runs again. The customer sees `pending`, not an error.
+
+Values the worker keeps current, such as prices, fees and limits, are read from the database. What one endpoint does when such a value is too old is decided by that endpoint, for example refusing a quote instead of computing it with an old price. That refusal is the one effect of a longer worker outage that a customer can see. There is no default value as a fallback.
 
 A change of the database schema is rolled out in steps that work with the code of every service that runs at that moment: first add, then switch the code, then remove the old form. A restart of the database itself stays visible to customers.
 
