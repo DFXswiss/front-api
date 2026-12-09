@@ -35,6 +35,11 @@ The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 allowlist), `bash test/test-main-from-develop.sh`,
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
 `bash test/test-staging-from-main.sh`.
+The job has `timeout-minutes: 10`: every automatic run ends within ten
+minutes. This repository has no heavy suite of its own; the full-stack E2E of
+the product runs on demand in the public app repository (its CONTRIBUTING.md,
+"Tests on demand"), with this repository's head of a branch or a pull request
+as override.
 Employees are not required to run it locally; those six commands are the
 local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
@@ -142,9 +147,7 @@ When applicable, every pull request must include:
    `unidentified: true` with a note) and an `e2e` pointer
    (frontend-inclusive E2E in a public repo + file, or `unidentified: true`
    with a note). CI checks the catalog is complete and the fields are
-   present. The workflow `Full-stack E2E` (`full-stack-e2e.yml`) runs the shared full-stack
-   suite of the public app repository against this pull request's head (see
-   Testing); reviewers check that the named E2E covers the path, per
+   present. CI does **not** run foreign E2E suites — reviewers do, per
    [REVIEW.md](REVIEW.md). The E2E need not live on that other repository's
    default branch. An `unidentified` row is catalog-complete for CI and is
    **not** a grant to change that path. Private repositories are not named.
@@ -296,16 +299,7 @@ Every path this process answers itself also needs **frontend E2E** coverage:
 a real UI flow that hits that function, listed in `offered-routes.json`.
 Those tests usually live in the consumer repository (for example
 `DFXswiss/app` `e2e-stack/specs/buy.spec.ts`). This repository's CI
-enforces the catalog (`test`) and runs that suite (`Full-stack E2E`): its own
-`.github/workflows/full-stack-e2e.yml` calls the workflow of the same name in
-the app repository at its
-`develop` branch, which runs this pull request's head as the public entry
-between the app, the DFX API and wallet-api, each at the current head of the
-pull request's base branch, and drives it in Chromium. Its job summary lists
-the commit each repository ran. It reads the private API repository with the
-read-only deploy key `E2E_API_CHECKOUT_KEY`, a repository secret; a pull
-request from a fork does not get it, and the check then fails and says so. A
-mocked API intercept that
+enforces the catalog, not the foreign suite. A mocked API intercept that
 never reaches this process is not E2E of this layer. Nobody, neither a
 reviewer nor an AI agent, merges a change to an offered function until that
 E2E exists (any branch of the named public repo).

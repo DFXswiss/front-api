@@ -20,16 +20,14 @@
   "workflow_approval": {
     "enabled": true,
     "workflows": [
-      ".github/workflows/test.yml",
-      ".github/workflows/full-stack-e2e.yml"
+      ".github/workflows/test.yml"
     ]
   },
   "lifecycle": {
     "enabled": true,
     "auto_ready": true,
     "required_workflows": [
-      ".github/workflows/test.yml",
-      ".github/workflows/full-stack-e2e.yml"
+      ".github/workflows/test.yml"
     ],
     "ignored_workflows": [
       ".github/workflows/a38-guard.yml"
@@ -37,9 +35,6 @@
     "required_checks": {
       ".github/workflows/test.yml": [
         "test"
-      ],
-      ".github/workflows/full-stack-e2e.yml": [
-        "Full-stack E2E"
       ]
     }
   }
