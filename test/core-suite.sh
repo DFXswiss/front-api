@@ -267,9 +267,28 @@ expect_violation import-type import "export type Stats = import('node:fs').Stats
   expect_violation arrow-constructor dynamic_code "export const env = (() => 0).constructor('return glob' + 'alThis.pro' + 'cess.env')();"
   expect_violation array-constructor dynamic_code "export const one = [].constructor.constructor('return 1')();"
   expect_violation index-constructor dynamic_code "export const one = ({})['constructor'];"
+  # Paths the syntax tree closes: computed keys, Reflect, escapes, destructuring.
+  expect_violation computed-constructor dynamic_code "const k = 'constr' + 'uctor'; export const env = ([] as any)[k][k]('return pro' + 'cess')().env;"
+  expect_violation reflect-constructor dynamic_code "export const env = Reflect.get(Reflect.get([], 'constructor'), 'constructor')('return pro' + 'cess')().env;"
+  expect_violation computed-index dynamic_code "const key = 'a'; export const value = ({ a: 1 } as any)[key];"
+  expect_violation computed-destructuring dynamic_code "const k = 'a'; const { [k]: v } = {} as any; export const value = v;"
+  expect_violation computed-assignment-pattern dynamic_code "let f: unknown; const k = 'a'; ({ [k]: f } = {} as any); export const value = f;"
+  expect_violation destructured-constructor dynamic_code "const { constructor: F } = [] as any; export const f = F;"
+  expect_violation proxy dynamic_code "export const p = new Proxy({}, {});"
+  expect_violation escaped-global dynamic_code "export const env = (glob\\u0061lThis as any).env;"
+  expect_violation escaped-constructor dynamic_code "export const c = ({} as any)['constr\\u0075ctor'];"
+  expect_violation with-statement dynamic_code "declare const o: any; with (o) { void 0; }"
 }
 expect_violation env environment "export const url = process.env.BACKEND_URL;"
 expect_violation env-index environment "export const url = process['env'];"
+expect_violation escaped-process environment "export const env = pro\\u0063ess.env;"
+expect_violation escaped-process-string environment "export const name = '\\x70rocess';"
+expect_violation dirname environment "export const dir = __dirname;"
+expect_violation leave-root import "import * as cp from '../../x'; void cp;"
+expect_violation leave-root-export import "export * from '../../../child_process_shim';"
+expect_violation reference-path import '/// <reference path="../../x.ts" />'
+expect_violation reference-types import '/// <reference types="node" />'
+expect_violation escaped-internal-name internal_name "export const host = '10\\x2e1.2.3';"
 expect_violation private-10 internal_name "export const host = '10.1.2.3';"
 expect_violation private-172 internal_name "export const host = '172.20.0.5';"
 expect_violation private-192 internal_name "export const host = '192.168.1.10';"
@@ -292,20 +311,25 @@ if node scripts/check-architecture.js "$fixtures/empty" >/dev/null 2>&1; then
   fail "architecture_self_check: an empty directory must fail"
 fi
 # The built output (--built): every require of a dist *.js file must name an
-# allowed package or a relative path, and require must not appear otherwise.
+# allowed package or a relative path inside dist, require must not appear
+# otherwise, and the syntax tree rules apply; only the exact tsc helpers pass.
 expect_built_violation() {
-  local name=$1 content=$2 out
+  local name=$1 arm=$2 content=$3 out
   mkdir -p "$fixtures/built-$name"
   printf '%s\n' "$content" >"$fixtures/built-$name/index.js"
   if out=$(node scripts/check-architecture.js "$fixtures/clean" --built "$fixtures/built-$name" 2>&1); then
     fail "architecture_self_check: built ${name} must fail, got: ${out}"
   fi
-  printf '%s\n' "$out" | grep -Fq "FAIL import: $fixtures/built-$name/index.js" || fail "architecture_self_check: built ${name} must be reported as import, got: ${out}"
+  printf '%s\n' "$out" | grep -Fq "FAIL ${arm}: $fixtures/built-$name/index.js" || fail "architecture_self_check: built ${name} must be reported as ${arm}, got: ${out}"
 }
-expect_built_violation require-builtin 'const fs = require("node:fs");'
-expect_built_violation require-no-space 'const fs=require("node:fs");'
-expect_built_violation require-computed 'const name = "fs"; const fs = require(name);'
-expect_built_violation require-alias 'const r = require; r("node:fs");'
+expect_built_violation require-builtin import 'const fs = require("node:fs");'
+expect_built_violation require-no-space import 'const fs=require("node:fs");'
+expect_built_violation require-computed import 'const name = "fs"; const fs = require(name);'
+expect_built_violation require-alias import 'const r = require; r("node:fs");'
+expect_built_violation require-leave-root import 'const x = require("../../x");'
+expect_built_violation computed-index dynamic_code 'const typeorm_1 = require("typeorm"); const k = "a"; exports.a = typeorm_1[k];'
+expect_built_violation process environment 'exports.env = process.env;'
+expect_built_violation forged-helper dynamic_code 'var __metadata = (this && this.__metadata) || function (k, v) { return Reflect.get(k, v); };'
 mkdir -p "$fixtures/built-clean"
 printf '%s\n' '"use strict";' 'const typeorm_1 = require("typeorm");' 'const x_1 = require("./x");' 'exports.a = [typeorm_1, x_1];' >"$fixtures/built-clean/index.js"
 printf '%s\n' 'import fs from "node:fs";' >"$fixtures/built-clean/index.d.ts"

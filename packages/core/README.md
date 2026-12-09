@@ -76,23 +76,50 @@ see. Never add:
 - private columns, relations or logic of the backend: they stay in the
   consumer's subclass.
 
-`npm run check:architecture` enforces the mechanical part: a file in `src` may
-import only `typeorm`, `bignumber.js` and relative paths (the TypeScript
-parser finds every `import`, `export ... from`, `import x = require(...)`,
-`import(...)` and `require(...)`, whatever its spacing or comments; a module
-name that is no fixed string, also a template literal with `${`, counts as a
-violation), every `require` of the built `dist/**/*.js` must name one of them
-as well, a file in `src` must
-not name `require`, `module`, `eval`, `Function`, `globalThis` or `global`
-and must not access a `constructor` property (they load modules, run text as code or reach the global object, so they could
-bypass the other rules), must not use the `process` object,
-must not match a pattern of internal names (`architecture/denylist.json`:
-private network addresses, internal domains, environment host names,
-credential assignments), and must not name the forbidden areas (`aml`,
-`sanction`, `scorechain`, `ikna`, `liquidity`, `payout`, `risk`, matched at
-the start of any identifier part, in any letter case). The denylist holds only
-generic patterns, no real names. Its `allowedWords` lift one word for one named
-file with a reason; the only entry is `sanction` in
+`npm run check:architecture` enforces the mechanical part. It is a static
+guard over reviewed code against accidental or hidden module, global and
+environment access. It is no sandbox for hostile code: a determined author can
+find paths that no static check sees, and code review and the review rules of
+this repository keep such code out; the check catches what a review may
+overlook.
+
+The check parses every file of `src` and every `*.js` file of the built `dist`
+with the TypeScript parser and judges the syntax tree, so spacing, comments,
+string concatenation and escapes cannot hide what a rule looks for: names and
+string values are compared by their decoded text, and an identifier written
+with a `\u` escape is itself a violation. A file fails when it
+
+- imports anything except `typeorm`, `bignumber.js` and relative paths that
+  stay inside the scanned directory (`src` for a file of `src`, `dist` for a
+  file of `dist`), through `import`, `export ... from`,
+  `import x = require(...)`, `import(...)`, `require(...)` or a
+  `/// <reference>`; a module name that is no fixed string (also a template
+  literal with `${`) and a symbolic link count as well; in `dist`, `require`
+  may appear only as such a call;
+- names `require`, `module`, `eval`, `Function`, `globalThis`, `global`,
+  `Reflect`, `Proxy`, `constructor`, `__proto__`, `arguments`, `caller`,
+  `callee`, `getPrototypeOf`, `setPrototypeOf`, `getOwnPropertyDescriptor(s)`,
+  `prepareStackTrace` or `captureStackTrace`, or `process`, `__dirname` or
+  `__filename`, as an identifier, a property name or a string value (they load
+  modules, run text as code, reach the global object or read the environment);
+- reads a property with a computed key: only string and number literals may
+  stand in `a[...]` and in a computed destructuring key; a computed member name
+  of an object literal or a class may also be a dotted name such as an enum
+  member;
+- uses `with`, `import.meta` or `new.target`.
+
+In `dist`, the helper functions tsc emits (`__decorate`, `__metadata`,
+`__exportStar`, ...) pass only when they equal, character for character, the
+helpers the installed TypeScript emits for `tsconfig.build.json`.
+
+A file of `src` further must not match a pattern of internal names
+(`architecture/denylist.json`: private network addresses, internal domains,
+environment host names, credential assignments) and must not name the
+forbidden areas (`aml`, `sanction`, `scorechain`, `ikna`, `liquidity`,
+`payout`, `risk`, matched at the start of any identifier part, in any letter
+case); both rules read the text and the decoded value of each escaped string.
+The denylist holds only generic patterns, no real names. Its `allowedWords`
+lift one word for one named file with a reason; the only entry is `sanction` in
 `src/entity/realunit.enum.ts`, because `RealUnitResidence.SANCTION`
 (`'Sanction'`) is a stored value the public country route returns, and that
 file holds enum members only (`test/core-suite.sh` checks both). A review
