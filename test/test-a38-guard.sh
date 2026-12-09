@@ -69,6 +69,11 @@ grep -Fq '"mode": "enforce"' "$manifest" || fail "manifest: mode enforce missing
 grep -Fq '"documentation": "docs/a38.md"' "$manifest" || fail "manifest: documentation token missing"
 grep -Fq '"workflow": ".github/workflows/test.yml"' "$manifest" || fail "manifest: test workflow missing"
 grep -Fq '"job": "test"' "$manifest" || fail "manifest: test job missing"
+grep -Fq '"job": "core"' "$manifest" || fail "manifest: core job missing"
+grep -Fq '"command": "bash test/test-core.sh"' "$manifest" || fail "manifest: test-core.sh missing from the core command"
+grep -Fq '"workflow": ".github/workflows/core-publish.yaml"' "$manifest" || fail "manifest: core publish exclusion missing"
+grep -Fq '"job": "publish"' "$manifest" || fail "manifest: core publish job exclusion missing"
+grep -Fq '"job": "build"' "$manifest" || fail "manifest: core build job exclusion missing"
 grep -Fq 'bash test/test-server.sh' "$manifest" || fail "manifest: test-server.sh missing from the command"
 grep -Fq 'bash test/test-offered-routes.sh' "$manifest" || fail "manifest: test-offered-routes.sh missing from the command"
 grep -Fq 'bash test/test-release-source-branch.sh' "$manifest" || fail "manifest: test-release-source-branch.sh missing from the command"
@@ -89,10 +94,6 @@ grep -Fq '"workflow": ".github/workflows/front-api-stg.yaml"' "$manifest" || fai
 while IFS= read -r named; do
   [ -f "$repo_root/$named" ] || fail "manifest: ${named} is named but does not exist"
 done < <(grep -o '"workflow": "[^"]*"' "$manifest" | sed 's/^"workflow": "//; s/"$//')
-grep -Fq 'bash test/test-core.sh' "$manifest" || fail "manifest: test-core.sh missing from the command"
-grep -Fq '"workflow": ".github/workflows/core-publish.yaml"' "$manifest" || fail "manifest: core publish exclusion missing"
-grep -Fq '"job": "publish"' "$manifest" || fail "manifest: core publish job exclusion missing"
-grep -Fq '"job": "build"' "$manifest" || fail "manifest: core build job exclusion missing"
 
 grep -Fq '"schema": "pr-guard/v1"' "$guard_cfg" || fail "pr_guard: schema missing"
 grep -Fq '"enforce": [' "$guard_cfg" || fail "pr_guard: enforce missing"
@@ -106,6 +107,7 @@ grep -Fq '"enabled": true' "$guard_cfg" || fail "pr_guard: enabled missing"
 grep -Fq '".github/workflows/test.yml"' "$guard_cfg" || fail "pr_guard: test workflow missing"
 grep -Fq '".github/workflows/a38-guard.yml"' "$guard_cfg" || fail "pr_guard: guard workflow missing"
 grep -Fq '"test"' "$guard_cfg" || fail "pr_guard: required check test missing"
+grep -Fq '"core"' "$guard_cfg" || fail "pr_guard: required check core missing"
 for login in davidleomay TaprootFreak TaprootFreakAI Danswar davidleomayAI Daniel-DFX; do
   grep -Fq "\"${login}\"" "$guard_cfg" || fail "pr_guard: ${login} missing from one_review_authors"
 done
@@ -117,7 +119,7 @@ grep -Fq 'This page is a pointer to that process, not a copy of it.' "$contrib" 
 grep -Fq 'The guard workflow leaves draft after the review record is valid and the required checks are green.' "$contrib" || fail "contributing: leave-draft sentence missing"
 grep -Fq 'A draft that a person sets stays draft until a person marks the pull request Ready or a first-run review comment posted after that draft names the current head.' "$contrib" || fail "contributing: draft-hold sentence missing"
 grep -Fq 'bash test/test-a38-guard.sh' "$contrib" || fail "contributing: suite must name this script"
-grep -Fq 'the seven bash commands documented below.' "$contrib" || fail "contributing: seven bash commands missing"
+grep -Fq 'the six bash commands documented below.' "$contrib" || fail "contributing: six bash commands missing"
 grep -Fq 'test/test-a38-guard.sh' "$test_wf" || fail "contributing: test.yml must run this script"
 grep -Fq 'test/test-a38-guard.sh' "$pkg" || fail "contributing: package.json test must run this script"
 grep -Fq 'test/test-release-source-branch.sh' "$test_wf" || fail "contributing: test.yml must run the release source script"
@@ -136,7 +138,8 @@ scripts=("$repo_root"/test/test-*.sh)
 for script in "${scripts[@]}"; do
   cmd="bash test/$(basename "$script")"
   grep -Fxq "      - run: ${cmd}" "$test_wf" || fail "suite_wiring: test.yml must have the step '- run: ${cmd}'"
-  grep -Eq "\"test\": \".*${cmd}( &&|\")" "$pkg" || fail "suite_wiring: package.json test must run ${cmd}"
+  # npm test runs the test script and then posttest.
+  grep -Eq "\"(test|posttest)\": \".*${cmd}( &&|\")" "$pkg" || fail "suite_wiring: package.json test or posttest must run ${cmd}"
   grep -Eq "\"command\": \".*${cmd}( &&|\")" "$manifest" || fail "suite_wiring: .github/a38.json command must run ${cmd}"
   grep -Fxq "${cmd}" "$contrib" || fail "suite_wiring: the CONTRIBUTING command list must name ${cmd}"
 done

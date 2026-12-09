@@ -5,6 +5,7 @@
       "develop"
     ],
     "exclude": [
+      "staging",
       "main"
     ],
     "default": "enforce"
@@ -34,7 +35,8 @@
     ],
     "required_checks": {
       ".github/workflows/test.yml": [
-        "test"
+        "test",
+        "core"
       ]
     }
   }

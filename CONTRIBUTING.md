@@ -19,7 +19,7 @@ this file was applied fully and correctly.
 
 ## Build & Test
 
-Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the seven bash commands documented below.
+Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the six bash commands documented below.
 
 The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `bash test/test-core.sh`), and it is not copied into the Docker image either. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
 
@@ -33,17 +33,15 @@ The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
 allowlist), `bash test/test-release-source-branch.sh`,
-`bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`,
-`bash test/test-release-environments.sh`, and `bash test/test-core.sh`
-(the shared core package: build, unit tests with its own 100% coverage gate,
-architecture check and the pins of its publish workflow).
+`bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
+`bash test/test-release-environments.sh`.
 The job has `timeout-minutes: 10`, and every other job that starts by itself
 has a limit of 10 minutes or less, except the all-open sweep of the A38 guard
 (45 minutes, set by the pinned guard template; it is no test). This repository has no heavy suite of its own; the full-stack E2E of
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
-Employees are not required to run it locally; those seven commands are the
+Employees are not required to run it locally; those six commands are the
 local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
 `ci:full` label.
@@ -55,6 +53,16 @@ bash test/test-release-source-branch.sh
 bash test/test-auto-release-pr.sh
 bash test/test-a38-guard.sh
 bash test/test-release-environments.sh
+```
+
+The job `core` of the same workflow runs `bash test/test-core.sh`: the shared
+core package `packages/core` (build, unit tests with its own 100% coverage
+gate, architecture check and the pins of its publish workflow). It has
+`timeout-minutes: 10` as well and is a required check like `test`;
+`npm test` runs it after the six commands (`posttest`). Its local
+equivalent:
+
+```bash
 bash test/test-core.sh
 ```
 
@@ -92,16 +100,16 @@ metrics, enforced by `bash test/test-core.sh`).
   neither on `main` nor on `develop`.
 - Merging into `staging` publishes the `stg` image tag; merging into `main`
   publishes the production image tag, and that merge is a human decision.
-- A merge into `main` that changes `packages/core` also publishes the shared
-  core package `@dfx.swiss/api-core` to npmjs (`core-publish.yaml`), once per
-  version: raise its version in the pull request that changes it
-  (packages/core/README.md, Versioning).
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
   environment (`production`, `staging` or `development`) and starts with a
   `Check publish branch` step that refuses every ref except that environment's
   branch. The publishing secrets live only in those environments once an admin
   has applied the GitHub settings listed in README.md (Release environments);
   until then they are repository secrets that any job can read.
+- A merge into `main` that changes `packages/core` also publishes the shared
+  core package `@dfx.swiss/api-core` to npmjs (`core-publish.yaml`), once per
+  version: raise its version in the pull request that changes it
+  (packages/core/README.md, Versioning).
 
 ## Local CI report (A38)
 
@@ -158,10 +166,8 @@ When applicable, every pull request must include:
    `test/test-release-source-branch.sh` (the release source gate),
    `test/test-auto-release-pr.sh` (the automatic release pull requests),
    `test/test-a38-guard.sh` (the A38 guard workflow and its
-   manifest), `test/test-release-environments.sh` (the image
-   workflows and publishing secrets bound to environments and branches),
-   and/or `test/test-core.sh` (the shared core package, its architecture
-   check and its publish workflow) for
+   manifest), and/or `test/test-release-environments.sh` (the image
+   workflows and publishing secrets bound to environments and branches) for
    every behaviour the pull request changes.
 3. **Swagger allowlist** update when the set of paths this process answers
    itself changes (`isServedPath`, `isLocallyFilledPath`, `CACHE_PREFIXES`).
@@ -182,6 +188,8 @@ When applicable, every pull request must include:
    changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
    lines that copy them), with a pin in `test/features.test.js` (arm
    `feature_config` of `test/test-server.sh`).
+7. **A pin** in `test/test-core.sh` for every change of the shared core
+   package (`packages/core`), its architecture check or its publish workflow.
 
 Missing any applicable item = changes requested.
 

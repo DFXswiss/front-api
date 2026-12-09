@@ -150,7 +150,15 @@ done
 grep -Fq '## Shared core package' "$repo_root/README.md" || fail "core_docs: README must describe the core package"
 grep -Fq 'packages/core/README.md' "$repo_root/README.md" || fail "core_docs: README must point to packages/core/README.md"
 
-# core_build
+# core_build: the job core of test.yml runs this script within 10 minutes.
+test_wf="$repo_root/.github/workflows/test.yml"
+core_job=$(awk '$0 == "  core:" { inside = 1; print; next } inside && /^  [^ ]/ { exit } inside { print }' "$test_wf")
+[ -n "$core_job" ] || fail "core_build: test.yml must have the job core"
+printf '%s\n' "$core_job" | grep -Fxq '    timeout-minutes: 10' || fail "core_build: the job core must end within 10 minutes"
+printf '%s\n' "$core_job" | grep -Fxq '          node-version: "24"' || fail "core_build: the job core must use node 24"
+printf '%s\n' "$core_job" | grep -Fxq '      - run: bash test/test-core.sh' || fail "core_build: the job core must run test/test-core.sh"
+grep -Fq '"posttest": "bash test/test-core.sh"' "$repo_root/package.json" || fail "core_build: npm test must run test/test-core.sh as posttest"
+
 cd "$core"
 npm ci --no-audit --no-fund || fail "core_build: npm ci failed"
 npm run build || fail "core_build: build failed"

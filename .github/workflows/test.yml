@@ -3,7 +3,7 @@ name: test
 on:
   pull_request:
   push:
-    branches: [develop, main]
+    branches: [develop, staging, main]
 
 permissions:
   contents: read
@@ -21,9 +21,18 @@ jobs:
       - run: npm ci
       - run: bash test/test-server.sh
       - run: bash test/test-offered-routes.sh
-      - run: bash test/test-main-from-develop.sh
+      - run: bash test/test-release-source-branch.sh
       - run: bash test/test-auto-release-pr.sh
       - run: bash test/test-a38-guard.sh
-      - run: bash test/test-staging-from-main.sh
       - run: bash test/test-release-environments.sh
+
+  core:
+    runs-on: ubuntu-latest
+    # Every automatic test job ends within 10 minutes (CONTRIBUTING.md, Build & Test).
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - run: bash test/test-core.sh

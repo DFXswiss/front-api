@@ -5,15 +5,33 @@
   "mode": "enforce",
   "jobs": [
     {
+      "id": "core",
+      "name": "core",
+      "timeout_s": 1200,
+      "workflow": ".github/workflows/test.yml",
+      "job": "core",
+      "command": "bash test/test-core.sh"
+    },
+    {
       "id": "test",
       "name": "test",
       "timeout_s": 1200,
       "workflow": ".github/workflows/test.yml",
       "job": "test",
-      "command": "npm ci && bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-release-source-branch.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-release-environments.sh && bash test/test-core.sh"
+      "command": "npm ci && bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-release-source-branch.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-release-environments.sh"
     }
   ],
   "exclusions": [
+    {
+      "workflow": ".github/workflows/core-publish.yaml",
+      "job": "build",
+      "reason": "Builds, tests and packs the shared core package for the publish job after a push to main. It is part of publishing, not an author test; the same checks run in the core job of test.yml through test/test-core.sh."
+    },
+    {
+      "workflow": ".github/workflows/core-publish.yaml",
+      "job": "publish",
+      "reason": "Publishes the shared core package to npmjs after a push to main, in the npm-publish environment. It is not an author test; the core's tests run in the core job of test.yml through test/test-core.sh."
+    },
     {
       "workflow": ".github/workflows/a38-guard.yml",
       "job": "guard",
@@ -43,16 +61,6 @@
       "workflow": ".github/workflows/front-api-stg.yaml",
       "job": "build-and-push",
       "reason": "Publishes the staging image after a push to staging, only from staging and in the staging environment. It is not an author test."
-    },
-    {
-      "workflow": ".github/workflows/core-publish.yaml",
-      "job": "build",
-      "reason": "Builds, tests and packs the shared core package for the publish job after a push to main. It is part of publishing, not an author test; the same checks run in the test job through test/test-core.sh."
-    },
-    {
-      "workflow": ".github/workflows/core-publish.yaml",
-      "job": "publish",
-      "reason": "Publishes the shared core package to npmjs after a push to main, in the npm-publish environment. It is not an author test; the core's tests run in the test job through test/test-core.sh."
     }
   ]
 }
