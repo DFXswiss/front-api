@@ -53,8 +53,9 @@ grep -Fq 'issue_comment:' "$wf" || fail "events_permissions: issue_comment missi
 grep -Fq 'types: [created, edited, deleted]' "$wf" || fail "events_permissions: issue_comment types missing"
 grep -Fq "cron: '17,47 * * * *'" "$wf" || fail "events_permissions: schedule missing"
 grep -Fq 'workflow_dispatch:' "$wf" || fail "events_permissions: workflow_dispatch missing"
-grep -Fq 'workflows: ["test"]' "$wf" || fail "events_permissions: workflow_run must name the test workflow"
-grep -Fq 'types: [completed]' "$wf" || fail "events_permissions: workflow_run completed missing"
+if grep -E '^  workflow_run:' "$wf"; then
+  fail "events_permissions: workflow_run would start a guard run on every completed CI run (lean-CI rule)"
+fi
 grep -Fq 'contents: write' "$wf" || fail "events_permissions: contents write missing"
 grep -Fq 'issues: write' "$wf" || fail "events_permissions: issues write missing"
 grep -Fq 'pull-requests: write' "$wf" || fail "events_permissions: pull-requests write missing"
@@ -188,8 +189,8 @@ for file in "${workflows[@]}"; do
   done < <(sed -n 's/^    timeout-minutes:[[:space:]]*//p' "$file")
 done
 # Chains, waiting included, stay strictly under ten minutes:
-#   pull request: test -> guard on workflow_run, queued behind the guard run
-#   of the same head (test + 2 x guard event limit);
+#   pull request: test beside the guard on pull_request_target, queued behind
+#   the guard run of the same head (test + 2 x guard event limit as a bound);
 #   queued groups: Auto Release PR and front-api STG may each wait behind
 #   one run of their own group (2 x their limit).
 job_limit() {

@@ -22,10 +22,9 @@ on:
         required: false
         type: boolean
         default: false
-  workflow_run:
-    # CI workflow whose completion can change readiness. Not this guard.
-    workflows: ["test"]
-    types: [completed]
+# No workflow_run: the completion of a CI run starts no guard run (owner's lean-CI
+# rule, 2026-12-09), so the guard runs once per pull request event or comment. The
+# schedule above picks up a finished test run within half an hour.
 
 concurrency:
   group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.issue.number || github.event.inputs.pr || github.run_id) }}
@@ -42,8 +41,8 @@ permissions:
 jobs:
   guard:
     runs-on: ubuntu-latest
-    # A pull request opens the chain test (3) -> this guard on workflow_run (3),
-    # which may queue behind the guard run of the same head (3): 9 minutes.
+    # A pull request event starts this guard (3) beside test (3); a guard run
+    # may queue behind the guard run of the same head (3): under 9 minutes.
     # Only the sweep of all open pull requests (schedule or dispatch) may take
     # longer.
     timeout-minutes: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}
