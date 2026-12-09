@@ -255,7 +255,7 @@ if grep -rlE 'config/features|readFeatureConfig|readFileSync' "$src" | grep -vxF
   fail "feature_config: production code must read switches only through the accessor, never the files"
 fi
 grep -Fxq 'COPY src ./src' "$repo_root/Dockerfile" || fail "feature_config: image build must compile src/ (with src/feature/features.ts)"
-grep -Fxq 'COPY --from=build /app/dist ./dist' "$repo_root/Dockerfile" || fail "feature_config: image must contain the compiled dist/"
+grep -Fxq 'COPY --from=0 /app/dist ./dist' "$repo_root/Dockerfile" || fail "feature_config: image must contain the compiled dist/"
 grep -Fxq 'COPY config/features ./config/features' "$repo_root/Dockerfile" || fail "feature_config: image must contain config/features"
 if grep -Eq '^config|^features|^src' "$repo_root/.dockerignore"; then
   fail "feature_config: .dockerignore must not drop the feature configuration or the sources"
