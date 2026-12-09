@@ -42,11 +42,7 @@ permissions:
 jobs:
   guard:
     runs-on: ubuntu-latest
-    # A pull request opens the chain test (3) -> this guard on workflow_run (3),
-    # which may queue behind the guard run of the same head (3): 9 minutes.
-    # Only the sweep of all open pull requests (schedule or dispatch) may take
-    # longer.
-    timeout-minutes: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 10 }}
     steps:
       - name: dfx pr guard
         uses: DFXswiss/agent/.github/actions/a38-guard@3528240c62d72e8f50f8ec5ddda0c4d213f0f04a

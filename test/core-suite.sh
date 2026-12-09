@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Pin test, build, unit tests with the 100% coverage gate and the architecture
 # check of the shared core package packages/core (@dfx.swiss/api-core).
+# test/test-server.sh runs this suite as its arm core_package; it is no
+# test/test-*.sh command of its own (CONTRIBUTING.md, Build & Test).
 #
 # Arms:
 #   package manifest: name, version, peer, engines, files     core_manifest
-#   npm ci and the build emit JavaScript and declarations      core_build
+#   test-server.sh runs it; npm ci and the build emit dist      core_build
 #   unit tests with 100% coverage of packages/core/src         core_coverage
 #   src imports only typeorm and relative paths, no env, names core_architecture
 #   the architecture check reports each kind of violation      architecture_self_check
@@ -69,7 +71,8 @@ publish_job=$(job_block publish)
 for job in build publish; do
   block=$(job_block "$job")
   printf '%s\n' "$block" | grep -Fxq '    runs-on: ubuntu-latest' || fail "core_publish: job ${job} must run on ubuntu-latest"
-  printf '%s\n' "$block" | grep -Fxq '    timeout-minutes: 10' || fail "core_publish: job ${job} must end within 10 minutes"
+  # build then publish: 4 + 4 minutes stays under ten.
+  printf '%s\n' "$block" | grep -Fxq '    timeout-minutes: 4' || fail "core_publish: job ${job} must end within 4 minutes"
   printf '%s\n' "$block" | grep -Fxq '          node-version: "24"' || fail "core_publish: job ${job} must use node 24"
   node -e '
     const [file, job] = process.argv.slice(1);
@@ -81,11 +84,16 @@ done
 if printf '%s\n' "$build_job" | grep -Eq 'id-token|environment:|registry-url|npm publish'; then
   fail "core_publish: the build job must not get the OIDC token, the environment or publish"
 fi
-for step in 'npm ci' 'npm run build' 'npm test' 'npm run check:architecture' 'npm pack --pack-destination ../../core-package'; do
+printf '%s\n' "$build_job" | grep -Fxq '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1' || fail "core_publish: the build job must check out with the pinned checkout action"
+printf '%s\n' "$build_job" | grep -Fxq '          persist-credentials: false' || fail "core_publish: the build checkout must not persist credentials"
+if grep -E '^[[:space:]-]*uses:' "$publish_wf" | grep -Ev 'uses: [^@[:space:]]+@[0-9a-f]{40} # v[0-9.]+$'; then
+  fail "core_publish: every action must be pinned to a full commit SHA with its tag as comment"
+fi
+for step in 'npm ci --no-audit --no-fund' 'npm run build' 'npm test' 'npm run check:architecture' 'npm pack --pack-destination ../../core-package'; do
   printf '%s\n' "$build_job" | grep -Fxq "      - run: ${step}" || fail "core_publish: build step ${step} missing"
   printf '%s\n' "$build_job" | grep -Fx -A1 "      - run: ${step}" | grep -Fxq '        working-directory: packages/core' || fail "core_publish: build step ${step} must run in packages/core"
 done
-printf '%s\n' "$build_job" | grep -Fxq '      - uses: actions/upload-artifact@v4' || fail "core_publish: the build job must upload the tarball"
+printf '%s\n' "$build_job" | grep -Fxq '      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2' || fail "core_publish: the build job must upload the tarball"
 printf '%s\n' "$build_job" | grep -Fxq '          path: core-package/*.tgz' || fail "core_publish: the artifact must be the packed tarball"
 printf '%s\n' "$build_job" | grep -Fxq '          if-no-files-found: error' || fail "core_publish: a missing tarball must fail the build"
 # publish: needs build, environment, id-token, publishes the built tarball.
@@ -101,7 +109,7 @@ fi
 if printf '%s\n' "$publish_job" | grep -Eq 'actions/checkout|npm ci|npm install [^-]|npm run'; then
   fail "core_publish: the publish job must not check out or run the package's code and dependencies"
 fi
-printf '%s\n' "$publish_job" | grep -Fxq '      - uses: actions/download-artifact@v4' || fail "core_publish: the publish job must download the built tarball"
+printf '%s\n' "$publish_job" | grep -Fxq '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2' || fail "core_publish: the publish job must download the built tarball"
 printf '%s\n' "$publish_job" | grep -Fxq '          name: core-package' || fail "core_publish: the publish job must download the core-package artifact"
 printf '%s\n' "$publish_job" | grep -Fq 'npm view "${name}@${version}" version' || fail "core_publish: must skip a version that is already published"
 printf '%s\n' "$publish_job" | grep -Fxq '          npm publish "${tarball}" --access public --provenance' || fail "core_publish: publish command missing"
@@ -150,14 +158,10 @@ done
 grep -Fq '## Shared core package' "$repo_root/README.md" || fail "core_docs: README must describe the core package"
 grep -Fq 'packages/core/README.md' "$repo_root/README.md" || fail "core_docs: README must point to packages/core/README.md"
 
-# core_build: the job core of test.yml runs this script within 10 minutes.
-test_wf="$repo_root/.github/workflows/test.yml"
-core_job=$(awk '$0 == "  core:" { inside = 1; print; next } inside && /^  [^ ]/ { exit } inside { print }' "$test_wf")
-[ -n "$core_job" ] || fail "core_build: test.yml must have the job core"
-printf '%s\n' "$core_job" | grep -Fxq '    timeout-minutes: 10' || fail "core_build: the job core must end within 10 minutes"
-printf '%s\n' "$core_job" | grep -Fxq '          node-version: "24"' || fail "core_build: the job core must use node 24"
-printf '%s\n' "$core_job" | grep -Fxq '      - run: bash test/test-core.sh' || fail "core_build: the job core must run test/test-core.sh"
-grep -Fq '"posttest": "bash test/test-core.sh"' "$repo_root/package.json" || fail "core_build: npm test must run test/test-core.sh as posttest"
+# core_build: test/test-server.sh runs this suite as its arm core_package, so
+# the test job and npm test run it.
+grep -Fq 'bash "$repo_root/test/core-suite.sh" || fail "core_package:' "$repo_root/test/test-server.sh" || fail "core_build: test/test-server.sh must run test/core-suite.sh as arm core_package"
+grep -Fq '`core_package`' "$repo_root/CONTRIBUTING.md" || fail "core_build: CONTRIBUTING must say that test/test-server.sh runs the core suite"
 
 cd "$core"
 # --prefix: install the package on its own lockfile into packages/core/node_modules;

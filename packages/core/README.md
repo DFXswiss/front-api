@@ -91,7 +91,7 @@ generic patterns, no real names. Its `allowedWords` lift one word for one named
 file with a reason; the only entry is `sanction` in
 `src/entity/realunit.enum.ts`, because `RealUnitResidence.SANCTION`
 (`'Sanction'`) is a stored value the public country route returns, and that
-file holds enum members only (`test/test-core.sh` checks both). A review
+file holds enum members only (`test/core-suite.sh` checks both). A review
 decides the rest.
 
 ## Versioning
@@ -147,5 +147,5 @@ npm test                     # unit tests, 100% coverage of src
 npm run check:architecture   # the rules above
 ```
 
-`bash test/test-core.sh` in the repository root runs all of them and the pins
+`bash test/core-suite.sh` in the repository root runs all of them and the pins
 of the publish workflow.
