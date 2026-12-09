@@ -21,12 +21,12 @@ this file was applied fully and correctly.
 
 Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the six bash commands documented below.
 
-The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
+The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
 ```text
---exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'
+--exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'
 ```
 
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
@@ -55,14 +55,25 @@ bash test/test-a38-guard.sh
 bash test/test-release-environments.sh
 ```
 
+The suite of the shared core package `packages/core` is `test/core-suite.sh`
+(build, unit tests with its own 100% coverage gate, architecture check and the
+pins of its publish workflow). It runs inside `bash test/test-server.sh` as
+that script's last arm `core_package`, so the `test` job and `npm test` run it
+with the six commands above. It is named `core-suite.sh`, not `test-*.sh`,
+because it is no command of its own in that list; run it alone with
+`bash test/core-suite.sh`.
+
 Every production JavaScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
-(see `.c8rc.json`: `--all --include='**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'`,
+(see `.c8rc.json`: `--all --include='**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'`,
 and 100 on all four metrics). A result below 100% on any metric turns the
 `test` job red. `--all` plus that include/exclude pulls every new `*.js` file
-outside `test/` and `scripts/` into the report at 0% until tests exist.
-Production code must not be listed in `--exclude`; `scripts/` remains the
-documented exception exclude.
+outside `test/`, `scripts/` and `packages/` into the report at 0% until tests
+exist. Production code must not be listed in `--exclude`; `scripts/` remains
+the documented exception exclude, and `packages/**` is excluded only because
+packages/core has its own 100% gate (`packages/core/.c8rc.json`, all four
+metrics, enforced by `test/core-suite.sh`, arm `core_package` of
+`bash test/test-server.sh`).
 
 ### CI runs
 
@@ -81,6 +92,8 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   (2, may queue: 2 + 2) and `Auto Release PR`.
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4).
+- A push to `main` that changes `packages/core` (or a dispatch) starts
+  `core publish`: `build` (4) then `publish` (4), 8 minutes, no queue.
 - After a published image, the image jobs notify the deployment environment
   by `repository_dispatch`. That starts a run in another repository, outside
   this repository and outside these chains.
@@ -140,6 +153,10 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   branch. The publishing secrets live only in those environments once an admin
   has applied the GitHub settings listed in README.md (Release environments);
   until then they are repository secrets that any job can read.
+- A merge into `main` that changes `packages/core` also publishes the shared
+  core package `@dfx.swiss/api-core` to npmjs (`core-publish.yaml`), once per
+  version: raise its version in the pull request that changes it
+  (packages/core/README.md, Versioning).
 
 ## Local CI report (A38)
 
@@ -218,6 +235,8 @@ When applicable, every pull request must include:
    changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
    lines that copy them), with a pin in `test/features.test.js` (arm
    `feature_config` of `test/test-server.sh`).
+7. **A pin** in `test/core-suite.sh` for every change of the shared core
+   package (`packages/core`), its architecture check or its publish workflow.
 
 Missing any applicable item = changes requested.
 

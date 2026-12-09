@@ -77,11 +77,12 @@ Once an admin has applied the settings below, the image workflows read their pub
 - `production`: deployment branch `main` (`front-api-prd.yaml`, tag `latest`)
 - `staging`: deployment branch `staging` (`front-api-stg.yaml`, tag `stg`)
 - `development`: deployment branch `develop` (`front-api-dev.yaml`, tag `beta`)
+- `npm-publish`: deployment branch `main` (`core-publish.yaml`, the shared core package `@dfx.swiss/api-core`). It holds no secret: npm Trusted Publishing signs in with the job's OIDC token, and the trusted publisher on npmjs names this environment (packages/core/README.md, One-time setup).
 
 Each publishing job names its environment and first runs `Check publish branch`, which fails on any other ref. That step is a second line only: `workflow_dispatch` runs the workflow file of the dispatched ref, so a branch could remove it. The protection comes from the GitHub settings below, which a repository admin applies in Settings → Environments and Settings → Secrets and variables → Actions:
 
-1. Create the environments `production`, `staging` and `development`.
-2. In each environment set Deployment branches and tags to "Selected branches and tags" with exactly one branch rule: `main` for `production`, `staging` for `staging`, `develop` for `development`. Add no tag rule.
+1. Create the environments `production`, `staging`, `development` and `npm-publish`.
+2. In each environment set Deployment branches and tags to "Selected branches and tags" with exactly one branch rule: `main` for `production`, `staging` for `staging`, `develop` for `development`, `main` for `npm-publish`. Add no tag rule. `npm-publish` gets no secret in step 3.
 3. Add `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `DISPATCH_TOKEN` and `DISPATCH_REPO` as environment secrets to each of the three environments, with separate credentials per environment:
    - Docker Hub: for each of `production`, `staging` and `development` either a Docker Hub account of its own whose rights cover only the repository that environment publishes to, or an organization access token scoped to that repository. A personal access token is no option: it has one permission level for every repository its account can reach. Docker Hub scopes neither kind to tags: in one repository `dfxswiss/front-api`, credentials that can push `beta` or `stg` can also push `latest`. Separate credentials therefore keep `:latest` safe only once `stg` and `beta` are published to repositories of their own (for example `dfxswiss/front-api-stg` and `dfxswiss/front-api-dev`, with the workflows and the stacks changed to match). Until then the residual stays: whoever can run a job in the `staging` or `development` environment holds credentials that can overwrite `:latest`.
    - `DISPATCH_TOKEN`: one token per environment, each of a user of its own, and the infrastructure repository (`DISPATCH_REPO`) accepts `image-published` for a tag only from the user of that tag's environment. Otherwise the residual stays: a `staging` or `development` job can send `image-published` with the tag `latest`.
@@ -90,6 +91,10 @@ Each publishing job names its environment and first runs `Check publish branch`,
 6. Optional for `production`: add required reviewers and turn on "Prevent self-review".
 
 Until steps 1 to 4 are done, a write collaborator can still start the PRD workflow from any branch with the repository secrets. Steps 1 to 5 together close the finding for `:latest` only once `stg` and `beta` are published to repositories of their own, each with Docker Hub credentials that reach only its repository, and each environment has its own `DISPATCH_TOKEN` whose tags the infrastructure repository checks (step 3); until then the `staging` and `development` credentials can still overwrite `:latest` or announce it, and the limit of step 5 stays in any case.
+
+## Shared core package
+
+`packages/core` is the npm package `@dfx.swiss/api-core`: TypeORM entity base classes with the public columns of the shared tables (language, country, fiat, asset), the DTOs of their public routes and the mappers that build them, with the same JSON as the upstream HTTP backend. This process and the upstream backend consume the same package, so both answer those routes with the same bytes; this process does not use it yet. The package never holds AML, risk or sanction rules, bank matching, payout or liquidity logic, integrations, secrets or internal names; an architecture check enforces this. A merge into `main` that changes `packages/core` publishes a new version through `core-publish.yaml` (npm Trusted Publishing, no token). See [packages/core/README.md](packages/core/README.md) for its rules, versioning and the one-time setup on npmjs.
 
 ## Contributing
 
