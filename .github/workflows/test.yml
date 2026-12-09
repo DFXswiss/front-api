@@ -11,7 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # Every automatic job ends within 10 minutes (CONTRIBUTING.md, Build & Test).
+    # Every automatic test job ends within 10 minutes (CONTRIBUTING.md, Build & Test).
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
