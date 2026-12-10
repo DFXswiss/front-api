@@ -149,6 +149,26 @@ test('fiat detail dto falls back to a price of 1 only when the CHF price is miss
   assert.deepEqual(dto.limits[FiatPaymentMethod.BANK], { minVolume: Infinity, maxVolume: Infinity });
 });
 
+// The upstream fiat route masks the flags of a hidden currency after its
+// mapper (all six false, limits kept). That mask is route-level and not part
+// of this package: the mapper alone returns the stored, unmasked flags.
+test('fiat mapper applies no currency display mask', () => {
+  const usd = fiat({ id: 1, name: 'USD', instantSellable: true });
+
+  assert.equal(
+    JSON.stringify(FiatDtoMapper.toDto(usd)),
+    '{"id":1,"name":"USD","buyable":true,"sellable":true,"cardBuyable":false,"cardSellable":false,' +
+      '"instantBuyable":true,"instantSellable":true}',
+  );
+
+  const detail = FiatDtoMapper.toDetailDto(usd, context);
+  assert.equal(detail.buyable, true);
+  assert.equal(detail.sellable, true);
+  assert.equal(detail.instantBuyable, true);
+  assert.equal(detail.instantSellable, true);
+  assert.deepEqual(detail.limits[FiatPaymentMethod.BANK], { minVolume: 1.11, maxVolume: 1111111.11 });
+});
+
 test('fiat payment methods keep their values', () => {
   assert.deepEqual(Object.values(FiatPaymentMethod), ['Bank', 'Instant', 'Card']);
 });

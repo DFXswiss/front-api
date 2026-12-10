@@ -2,9 +2,18 @@
 
 Shared core of the DFX API: TypeORM entity base classes with the public columns
 of the shared tables, the DTOs of their public routes, and the mappers that
-build those DTOs. The front API and the upstream backend both use this package,
-so both answer the same route with the same JSON, byte for byte (same keys, same
-key order, same rounding).
+build those DTOs. The mappers reproduce the JSON of the upstream backend's
+mappers, byte for byte (same keys, same key order, same nulls, same rounding of
+the limits), so the front API and the upstream backend can build the same DTOs
+from this package.
+
+A mapper is not a whole route. The upstream fiat route applies, after its
+mapper, a display mask per currency: for a currency that is hidden (USD by
+default) it sets `buyable`, `sellable`, `cardBuyable`, `cardSellable`,
+`instantBuyable` and `instantSellable` to `false` and keeps the limits.
+`FiatDtoMapper` does not apply that mask (a unit test pins this). A consumer
+that serves `/v1/fiat` must apply it itself; moving it into this package is part
+of the later fiat step.
 
 Contents:
 

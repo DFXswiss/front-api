@@ -368,6 +368,11 @@ expect_violation ikna forbidden_word "export const iknaCheck = true;"
 expect_violation liquidity forbidden_word "export function getLiquidity() {}"
 expect_violation payout forbidden_word "export const payoutOrder = 1;"
 expect_violation risk forbidden_word "export const riskLevel = 1;"
+# A forbidden word matches at the start of an identifier part (prefix), and an
+# acronym run splits before its last capital (getHTTPAmlFlag -> get HTTP Aml Flag).
+expect_violation prefix-sanctioned forbidden_word "export const sanctioned = 1;"
+expect_violation prefix-payouts forbidden_word "export const payouts = 2;"
+expect_violation acronym-run forbidden_word "export const getHTTPAmlFlag = 3;"
 mkdir -p "$fixtures/clean"
 printf '%s\n' "import { Column } from 'typeorm';" "import { BigNumber } from 'bignumber.js';" "import { x } from './x';" "void BigNumber;" "export const iban = x; export const ibanAllowed = Column;" "export const literal = { ['a']: 1, [2]: 2 };" >"$fixtures/clean/file.ts"
 # Computed keys that write or declare a member, literal keys, an object
