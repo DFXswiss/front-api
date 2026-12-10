@@ -1,33 +1,53 @@
 name: test
 
 # Light CI (CONTRIBUTING.md, CI start rule): the unit and pin tests of this
-# process, no service container, database, browser or Docker build. A
-# draft pull request without the label `ci` starts no job; the label `ci` or a
-# pull request that is not a draft starts this light check. No label starts a
-# heavy suite; this repository has none of its own.
+# process, no service container, database, browser or Docker build. No
+# ordinary pull request starts it: the gate `ci after review 1`
+# (ci-after-review-1.yml) dispatches it once a Review 1 comment names the
+# current head (a draft also needs the label `ci`). It starts by itself only on
+# a push to develop, staging or main and on the release pull requests
+# develop -> staging and staging -> main of this repository, which get no review
+# comments. No label starts it.
 on:
-  pull_request:
-    # No ready_for_review: leaving draft starts nothing (CONTRIBUTING.md, CI start rule).
-    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [develop, staging, main]
+  pull_request:
+    # Only the release pull requests; the job below also checks their head.
+    branches: [staging, main]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: false
+        type: string
+      head:
+        description: Head SHA the run is for; the job runs only when it is the branch head
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  # One group per pull request (or pushed ref): a newer commit cancels the run of the older one at once.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # One group per head branch (dispatch and push) or release pull request: a
+  # newer commit cancels the run of the older one at once (cancel-light-test.yml
+  # enters the same group on every push to another branch).
+  group: light-test-${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.pull_request.number) || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   test:
-    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')
+    # CI start rule (CONTRIBUTING.md): a push to develop, staging or main, a
+    # release pull request, or a dispatch whose head is still the branch head
+    # (a newer commit between the gate's check and the dispatch skips it).
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main'))
+      || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.base.ref == 'staging' && github.event.pull_request.head.ref == 'develop') || (github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')))
+      || (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)
     runs-on: ubuntu-latest
     # A lean check. The guard does not follow this run (no workflow_run);
-    # 3 + 3 + 3 minutes stays under ten in any order.
+    # the gate (2) + 3 stays under ten minutes.
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

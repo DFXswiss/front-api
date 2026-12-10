@@ -1,0 +1,28 @@
+name: cancel older test run
+
+# Canceller of the light workflow test.yml (CONTRIBUTING.md, CI start rule): a
+# push to a branch other than develop, staging and main enters the concurrency
+# group of test.yml for that branch with cancel-in-progress, so a newer commit
+# cancels the light run of the older one at once. Its only job is skipped by
+# `if: false` and takes no runner. Its name is no required check name (a
+# skipped required check counts as passed).
+on:
+  push:
+    branches-ignore: [develop, staging, main]
+
+permissions: {}
+
+concurrency:
+  # Exactly the group of test.yml (pinned by test/ci-start-rule.test.js).
+  group: light-test-${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.pull_request.number) || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  cancel:
+    name: cancel older test run
+    if: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Nothing to run
+        run: 'true'

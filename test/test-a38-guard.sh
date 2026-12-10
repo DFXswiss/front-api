@@ -42,9 +42,12 @@ fi
 if grep -E '^[[:space:]]+run:' "$wf"; then
   fail "no_checkout_no_run: the guard must not have a run step"
 fi
-if grep -E '^[[:space:]]+if:' "$wf"; then
-  fail "no_checkout_no_run: a YAML if: key would skip the guard"
-fi
+# Exactly one if: key, the job condition of the CI start rule (no CI before
+# Review 1); test/ci-start-rule.test.js pins its text. A step if: would skip
+# the guard step inside a running job.
+if_keys=$(grep -cE '^[[:space:]]+if:' "$wf" || true)
+[ "$if_keys" -eq 1 ] || fail "no_checkout_no_run: the guard needs exactly its one job if: (found ${if_keys})"
+grep -Fxq '    if: >-' "$wf" || fail "no_checkout_no_run: the one if: must be the job condition"
 # GitHub restricts pull_request_target on public repositories: pull request
 # events reach the guard through the event signal a38-pr-event.yml.
 if grep -Eq '^[[:space:]]*pull_request_target:' "$wf"; then
@@ -66,6 +69,7 @@ signal="$repo_root/.github/workflows/a38-pr-event.yml"
 [ -f "$signal" ] || fail "events_permissions: the event signal a38-pr-event.yml is missing"
 grep -Fxq 'name: a38 pr event' "$signal" || fail "events_permissions: the event signal must be named a38 pr event"
 grep -Fxq '  pull_request:' "$signal" || fail "events_permissions: the event signal must run on pull_request"
+grep -Fxq '    branches: [staging, main]' "$signal" || fail "events_permissions: the event signal runs only for pull requests into staging and main (release pull requests)"
 grep -Fq 'types: [opened, reopened, synchronize, edited, ready_for_review]' "$signal" || fail "events_permissions: the event signal types are missing"
 grep -Fxq 'permissions: {}' "$signal" || fail "events_permissions: the event signal must have no permission"
 if grep -Eq 'actions/checkout|secrets\.' "$signal"; then
@@ -104,6 +108,15 @@ grep -Fq '"job": "build-and-push"' "$manifest" || fail "manifest: build-and-push
 grep -Fq '"workflow": ".github/workflows/release-source-branch.yml"' "$manifest" || fail "manifest: release-source-branch exclusion missing"
 grep -Fq '"job": "release-source"' "$manifest" || fail "manifest: release-source exclusion missing"
 grep -Fq '"workflow": ".github/workflows/front-api-stg.yaml"' "$manifest" || fail "manifest: stg image exclusion missing"
+grep -Fq '"workflow": ".github/workflows/ci-after-review-1.yml"' "$manifest" || fail "manifest: CI start gate exclusion missing"
+grep -Fq '"job": "gate"' "$manifest" || fail "manifest: gate job exclusion missing"
+grep -Fq '"workflow": ".github/workflows/cancel-light-test.yml"' "$manifest" || fail "manifest: canceller exclusion missing"
+grep -Fq '"job": "cancel"' "$manifest" || fail "manifest: cancel job exclusion missing"
+# every workflow file is classified in the manifest (a job or an exclusion)
+for file in "$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml; do
+  [ -e "$file" ] || continue
+  grep -Fq "\"workflow\": \".github/workflows/$(basename "$file")\"" "$manifest" || fail "manifest: $(basename "$file") is not classified"
+done
 # every workflow the manifest names exists, so no exclusion points at a removed file
 while IFS= read -r named; do
   [ -f "$repo_root/$named" ] || fail "manifest: ${named} is named but does not exist"
@@ -186,10 +199,18 @@ done
 grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
 # A newer commit cancels every run of the older one, for pull_request and push:
 # one group per workflow and pull request or branch, never per commit.
-for file in "$test_wf" "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_root/.github/workflows/release-source-branch.yml"; do
+for file in "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_root/.github/workflows/release-source-branch.yml"; do
   base=$(basename "$file")
   grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older run"
   grep -Fxq "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}" "$file" || fail "ci_workflows: ${base}: the group must be the workflow and the pull request or branch"
+done
+# The light workflow and its canceller share one group per head branch (or
+# release pull request): a push to the branch cancels the older light run.
+light_group="  group: light-test-\${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.pull_request.number) || github.ref_name }}"
+for file in "$test_wf" "$repo_root/.github/workflows/cancel-light-test.yml"; do
+  base=$(basename "$file")
+  grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older light run"
+  grep -Fxq "$light_group" "$file" || fail "ci_workflows: ${base}: the group must be the light group of test.yml"
 done
 # ci_start_rule: the CI start rule (CONTRIBUTING.md), parsed with a YAML
 # parser by test/ci-start-rule.test.js.
@@ -201,10 +222,15 @@ grep -Fq '### CI start rule' "$contrib" || fail "ci_start_rule: CONTRIBUTING mus
 # A pull request held Ready by hand on the skipped draft run is not merged
 # (the guard's write hold; REVIEW.md item 2).
 grep -Fq 'A pull request held Ready whose newest `test` check is skipped must not be merged.' "$review" || fail "ci_start_rule: REVIEW.md must forbid merging a pull request held Ready on a skipped test"
-# Leaving draft starts no light run: no ready_for_review in the types of
-# test.yml (CONTRIBUTING.md, CI start rule).
-grep -Fxq '    types: [opened, synchronize, reopened, labeled]' "$test_wf" || fail "ci_start_rule: test.yml pull_request types must be exactly opened, synchronize, reopened, labeled"
-if grep -Fq 'github.sha' "$test_wf"; then
+# No CI before Review 1: test.yml runs on pull requests only for the release
+# pull requests (into staging and main), with no labeled and no
+# ready_for_review type (CONTRIBUTING.md, CI start rule).
+grep -Fxq '    types: [opened, synchronize, reopened]' "$test_wf" || fail "ci_start_rule: test.yml pull_request types must be exactly opened, synchronize, reopened"
+grep -Fxq '    branches: [staging, main]' "$test_wf" || fail "ci_start_rule: test.yml runs on pull requests only into staging and main"
+grep -Fq 'No CI before Review 1.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state no CI before Review 1"
+grep -Fq 'gh workflow run ci-after-review-1.yml --ref develop -f pr=<number>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual gate command"
+grep -Fq 'gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual light command"
+if grep -E '^  group:.*github\.sha' "$test_wf"; then
   fail "ci_workflows: test.yml: a group per commit never cancels the run of an older commit"
 fi
 # Exact limit of every job. A changed limit changes this table and the
@@ -213,6 +239,8 @@ fi
 expected_limits=(
   "a38-guard.yml|\${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}"
   "a38-pr-event.yml|1"
+  "ci-after-review-1.yml|2"
+  "cancel-light-test.yml|1"
   "test.yml|3"
   "release-source-branch.yml|5"
   "front-api-stg.yaml|2"
@@ -253,6 +281,11 @@ done
 event_limit=$(job_limit "$repo_root/.github/workflows/a38-pr-event.yml")
 [[ "$event_limit" =~ ^[0-9]+$ ]] || fail "ci_workflows: the event signal time limit is missing or not a single number"
 [ $((event_limit + 2 * guard_limit)) -lt 10 ] || fail "ci_workflows: event ${event_limit} + 2 x guard ${guard_limit} minutes is not under ten"
+gate_limit=$(job_limit "$repo_root/.github/workflows/ci-after-review-1.yml")
+[[ "$gate_limit" =~ ^[0-9]+$ ]] || fail "ci_workflows: the CI start gate time limit is missing or not a single number"
+# A Review 1 comment starts the gate, which dispatches test; the guard runs
+# beside them on the same comment (2 x guard, bounded above).
+[ $((gate_limit + test_limit)) -lt 10 ] || fail "ci_workflows: gate ${gate_limit} + test ${test_limit} minutes is not under ten"
 [ $((2 * stg_limit)) -lt 10 ] || fail "ci_workflows: 2 x STG ${stg_limit} minutes is not under ten"
 [ $((2 * arp_limit)) -lt 10 ] || fail "ci_workflows: 2 x Auto Release PR ${arp_limit} minutes is not under ten"
 grep -Fq 'Every run that a pull request, a comment or a push starts' "$contrib" || fail "ci_workflows: CONTRIBUTING must state the ten-minute limit"

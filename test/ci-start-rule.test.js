@@ -1,40 +1,49 @@
 'use strict';
-// Enforcement of the CI start rule (CONTRIBUTING.md, CI start rule), arm
-// ci_start_rule of test/test-a38-guard.sh. It parses every workflow with a
-// YAML parser and fails when:
-//   a) a job outside the LIGHT, CONTROL and DEPLOY lists below can start on an
-//      automatic trigger (anything but workflow_dispatch and workflow_call),
-//      or a light workflow starts on anything but pull_request, push to
-//      listed long-lived branches, workflow_dispatch and workflow_call;
-//   b) a light, control or deploy job has services or a container, a light
-//      or control job (or a deploy job on pull requests) has a Docker
-//      build/compose step or `uses: docker://`, a light job drives a browser
-//      (playwright, puppeteer, browser-actions, cypress) or starts a service
-//      (systemctl start, service ... start, pg_ctl), any of them runs `gh workflow run`, `gh run
-//      rerun` or a dispatch (except the image-published notice of a deploy
-//      job) or calls a local workflow outside the light set, or a control job
-//      has other steps than its listed ones, a build/test command (npm, npx,
-//      node, yarn, pnpm, make, docker, bash test/) or an unlisted action;
-//      every light workflow also has workflow_dispatch and push (rule a);
-//   c) a job of a pull_request(_target) workflow outside CONTROL lacks the
-//      exact draft/label gate, or the pull_request types are not listed or
-//      are not exactly opened, synchronize, reopened, labeled (never
-//      ready_for_review);
-//   d) a workflow on pull_request(_target) or push outside DEPLOY and the
-//      named serialized control workflows lacks cancel-in-progress true and
-//      the group exactly `${{ github.workflow }}-${{
-//      github.event.pull_request.number || github.ref }}` (pull request
-//      workflows) or `${{ github.workflow }}-${{ github.ref }}` (push only),
-//      control workflows included, or a DEPLOY or
-//      serialized control workflow cancels (front-api-stg and
-//      auto-release-pr keep their fixed groups with cancel-in-progress false);
-//   e) a workflow outside CONTROL has schedule or workflow_run, or an if:
-//      names a label other than `ci` (no `ci:full`).
+// Enforcement of the CI start rule (CONTRIBUTING.md, CI start rule): no CI
+// before Review 1. Arm ci_start_rule of test/test-a38-guard.sh. It parses every
+// workflow with a YAML parser and fails when:
+//   a) a job outside the LIGHT, GATE, CANCELLER, CONTROL and DEPLOY lists below
+//      can start on an automatic trigger (anything but workflow_dispatch and
+//      workflow_call), or a light workflow starts on anything but push to
+//      exactly develop, staging and main, the release pull requests,
+//      workflow_dispatch (with the inputs pr and head) and workflow_call;
+//   b) a light, gate, canceller, control or deploy job has services or a
+//      container, Docker outside the image build of a deploy job, a light job
+//      drives a browser or starts a service, a job other than the gate starts
+//      another workflow run or sends a dispatch (except the image-published
+//      notice of a deploy job), a control job has other steps than its listed
+//      ones, a build/test command or an unlisted action, or the gate checks
+//      out or runs anything, dispatches other workflows than the light ones,
+//      or its dispatch command or its head check differ from the pinned lines;
+//   c) a job can take a runner on a pull-request-related event (pull_request*,
+//      issue_comment, workflow_run, check_run, check_suite, status,
+//      merge_group) of an ordinary pull request without the Review 1 gate:
+//      every such job is the exact gate job, the exact guard marker condition,
+//      release-pull-request-only (pull_request into staging/main only, with
+//      the exact release gate; Release source branch is the listed fail-closed
+//      exception) or skipped (`if: false`); the light workflow has the exact
+//      job condition, including the dispatch head check;
+//   d) concurrency: a light workflow and its canceller have exactly the light
+//      group with cancel-in-progress true; the control signals keep one group
+//      per pull request or ref with cancel-in-progress true; deploy and the
+//      serialized control workflows never cancel and keep their groups;
+//   e) a workflow outside CONTROL has schedule or workflow_run, an if: names a
+//      label other than `ci`, or a workflow names ci:full;
+//   f) a job other than the owner of a required check carries a required check
+//      name (a skipped job of that name counts as passed);
+//   g) a light workflow has not exactly one canceller: on push with
+//      branches-ignore exactly develop, staging, main, and only skipped jobs.
 // A new heavy suite is a workflow with `on: workflow_dispatch` (and
 // workflow_call) only; it needs no entry here.
+//
+// Run directly, it checks .github/workflows, then proves every rule: each
+// mutation of MUTATIONS alone (on a copy) must make the check or the gate
+// scenarios fail.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const YAML = require('yaml');
 
 const repoRoot = path.resolve(__dirname, '..');
@@ -43,7 +52,14 @@ const workflowDir = path.join(repoRoot, '.github', 'workflows');
 // file:job. Light: format, lint, types, build, unit tests without any service,
 // normally under five minutes on the runner.
 const LIGHT = new Set(['test.yml:test']);
-const LIGHT_FILES = new Set([...LIGHT].map((k) => k.split(':')[0]));
+const LIGHT_FILES = [...new Set([...LIGHT].map((k) => k.split(':')[0]))].sort();
+// The gate that dispatches the light workflows after Review 1.
+const GATE_FILE = 'ci-after-review-1.yml';
+const GATE = `${GATE_FILE}:gate`;
+const GATE_STEPS = ['Dispatch the light checks of the reviewed head'];
+// Canceller workflow of each light workflow.
+const CANCELLERS = { 'cancel-light-test.yml': 'test.yml' };
+const CANCELLER_KEYS = new Set(['cancel-light-test.yml:cancel']);
 // Control workflows run no build and no test of the change.
 const CONTROL = new Set([
   'a38-guard.yml:guard',
@@ -51,9 +67,6 @@ const CONTROL = new Set([
   'release-source-branch.yml:release-source',
   'auto-release-pr.yaml:create-release-pr',
 ]);
-// The exact steps (name, else uses or run) of each control job. Control jobs
-// run ungated on pull requests (also drafts without `ci`), so a new step
-// changes this list in the same pull request and is reviewed as control work.
 const CONTROL_STEPS = {
   'a38-guard.yml:guard': ['dfx pr guard'],
   'a38-pr-event.yml:event': ['Signal the pull request event to the A38 guard'],
@@ -66,56 +79,66 @@ const CONTROL_STEPS = {
   ],
   'auto-release-pr.yaml:create-release-pr': ['Checkout', 'Open the missing release pull requests'],
 };
-// The only actions a control step may use.
 const CONTROL_ACTIONS = ['actions/checkout', 'DFXswiss/agent/.github/actions/a38-guard'];
-// A control step never installs, builds, tests or runs a container.
 const BUILD_OR_TEST_COMMAND = /(^|[\s;&|(`$])(npm|npx|node|yarn|pnpm|make|docker|docker-compose)(\s|$)|bash\s+(\.\/)?test\//m;
-// A light job drives no browser and starts no service.
 const BROWSER_OR_SERVICE =
   /playwright\s+(install|test)|puppeteer|browser-actions\/|cypress|systemctl\s+start|\bservice\s+\S+\s+start\b|pg_ctl/i;
-// No automatically started job starts another workflow run.
 const START_WORKFLOW_COMMAND = /\bgh\s+(workflow\s+run|run\s+rerun)\b/;
-// The one dispatch allowed: a deploy job tells the deployment environment
-// that its image is published (a repository_dispatch into another
-// repository, no CI run of this repository).
 const DEPLOY_NOTIFY = /-f\s+event_type=image-published\b/;
 const PR_GROUP = '${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}';
 const PUSH_GROUP = '${{ github.workflow }}-${{ github.ref }}';
-// Deploy workflows keep their serialization and never cancel a publish.
 const DEPLOY = new Set([
   'front-api-dev.yaml:build-and-push',
   'front-api-stg.yaml:build-and-push',
   'front-api-prd.yaml:build-and-push',
 ]);
-// Control workflows serialized by design (cancel-in-progress: false), exempt
-// from rule d: the guard queues its events per head and sweeps alone; the
-// release automation must not cancel a run that is opening a pull request.
 const SERIALIZED_CONTROL = new Set(['a38-guard.yml', 'auto-release-pr.yaml']);
-
-// Fixed groups of the serialized workflows; a newer run queues behind them.
 const SERIALIZED_GROUPS = {
   'front-api-stg.yaml': 'front-api-stg',
   'auto-release-pr.yaml': 'auto-release-pr',
 };
+// Required checks (CONTRIBUTING.md, CI runs) and the one job that owns each name.
+const REQUIRED_CHECK_OWNERS = {
+  test: 'test.yml:test',
+  'Release source branch': 'release-source-branch.yml:release-source',
+};
 
 const MANUAL_TRIGGERS = new Set(['workflow_dispatch', 'workflow_call']);
 const LIGHT_TRIGGERS = new Set(['pull_request', 'push', 'workflow_dispatch', 'workflow_call']);
-const LONG_LIVED_BRANCHES = new Set(['develop', 'staging', 'main']);
-const PR_TRIGGERS = ['pull_request', 'pull_request_target'];
-// No ready_for_review, by the shared CI start rule of the five repositories:
-// leaving draft must not start CI (a draft gets its light checks from the
-// label `ci`), and where a guard acts with an App token, a run started by its
-// Ready would make it return a Triage or fork pull request to draft without
-// end. Here the guard uses GITHUB_TOKEN, whose Ready starts no run.
-const ALLOWED_PR_TYPES = ['opened', 'synchronize', 'reopened', 'labeled'];
-// Every `labeled` event re-runs the light checks of a pull request that is not
-// a draft or carries `ci`; it never skips them there, because a newer suite of
-// skipped jobs counts as passing and would hide an older red run of the head.
-const GATE =
-  "github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')";
+const LONG_LIVED_BRANCHES = ['develop', 'main', 'staging'];
+const RELEASE_BASES = ['main', 'staging'];
+const LIGHT_PR_TYPES = ['opened', 'reopened', 'synchronize'];
+const PR_RELATED = /^(pull_request.*|issue_comment|workflow_run|check_run|check_suite|status|merge_group)$/;
+
+// A release pull request: develop -> staging or staging -> main of this repository.
+const RELEASE_PR =
+  "github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.base.ref == 'staging' && github.event.pull_request.head.ref == 'develop') || (github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging'))";
+// The light job: push to a long-lived branch, a release pull request, or a
+// dispatch whose head is still the branch head.
+const LIGHT_IF = `(github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')) || (github.event_name == 'pull_request' && ${RELEASE_PR}) || (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)`;
+// The event signal of the guard: release pull requests only.
+const RELEASE_ONLY_IF = {
+  'a38-pr-event.yml:event': `github.event_name == 'pull_request' && ${RELEASE_PR}`,
+};
+// Release source branch runs on every pull request into staging or main: it is
+// the required check that rejects a non-release pull request there; skipped, it
+// would count as passed.
+const RELEASE_FAIL_CLOSED = new Set(['release-source-branch.yml:release-source']);
+const TRUSTED_AUTHOR = `contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)`;
+const GATE_IF = `github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with Review session') || contains(github.event.comment.body, 'Erster Review mit Review session')) && ${TRUSTED_AUTHOR})`;
+const GUARD = 'a38-guard.yml:guard';
+const GUARD_IF = `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ${TRUSTED_AUTHOR}) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'a38 pr event' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))`;
+const GUARD_WORKFLOW_RUN = ['a38 pr event'];
+// The gate's dispatch command and head check, exactly.
+const GATE_DISPATCH = 'gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"';
+const GATE_HEAD_CHECK = 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ]; then';
+const GATE_PERMISSIONS = { actions: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
 
 const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 const fileOf = (key) => key.split(':')[0];
+const lightGroup = (file) =>
+  `light-${file.replace(/\.ya?ml$/, '')}-\${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.pull_request.number) || github.ref_name }}`;
+const sameList = (a, b) => JSON.stringify([...(a ?? [])].map(String).sort()) === JSON.stringify([...b].sort());
 
 function triggersOf(workflow) {
   // YAML 1.1 parsers read `on` as true; the yaml package reads 1.2, keep both.
@@ -133,6 +156,8 @@ function isDockerStep(step) {
 
 function kindOf(key) {
   if (LIGHT.has(key)) return 'light';
+  if (key === GATE) return 'gate';
+  if (CANCELLER_KEYS.has(key)) return 'canceller';
   if (CONTROL.has(key)) return 'control';
   if (DEPLOY.has(key)) return 'deploy';
   return null;
@@ -147,6 +172,10 @@ function labelNamesIn(expression) {
   return names;
 }
 
+function groupOf(concurrency) {
+  return typeof concurrency === 'string' ? concurrency : concurrency?.group;
+}
+
 function check(dir) {
   const problems = [];
   const fail = (rule, message) => problems.push(`${rule}) ${message}`);
@@ -155,32 +184,35 @@ function check(dir) {
     .filter((f) => /\.ya?ml$/.test(f))
     .sort();
   if (files.length === 0) fail('a', 'no workflow found');
-
+  const parsed = {};
   for (const file of files) {
     const text = fs.readFileSync(path.join(dir, file), 'utf8');
-    const workflow = YAML.parse(text) ?? {};
+    parsed[file] = { text, workflow: YAML.parse(text) ?? {} };
+  }
+
+  for (const file of files) {
+    const { text, workflow } = parsed[file];
     const triggers = triggersOf(workflow);
     const triggerNames = Object.keys(triggers);
     const automatic = triggerNames.filter((t) => !MANUAL_TRIGGERS.has(t));
-    const prTriggers = PR_TRIGGERS.filter((t) => t in triggers);
+    const prRelated = triggerNames.filter((t) => PR_RELATED.test(t));
     const jobs = workflow.jobs ?? {};
     const jobKeys = Object.keys(jobs).map((job) => `${file}:${job}`);
     const isControl = jobKeys.length > 0 && jobKeys.every((k) => CONTROL.has(k));
     const isDeploy = jobKeys.length > 0 && jobKeys.every((k) => DEPLOY.has(k));
+    const isLight = jobKeys.some((k) => LIGHT.has(k));
+    const isCanceller = file in CANCELLERS;
 
     // a) only listed jobs may start by themselves
     if (automatic.length > 0) {
       for (const key of jobKeys) {
-        if (!LIGHT.has(key) && !CONTROL.has(key) && !DEPLOY.has(key)) {
-          fail('a', `${key} is not light, control or deploy but starts on ${automatic.join(', ')}; a heavy suite is workflow_dispatch/workflow_call only`);
+        if (kindOf(key) === null) {
+          fail('a', `${key} is not light, gate, canceller, control or deploy but starts on ${automatic.join(', ')}; a heavy suite is workflow_dispatch/workflow_call only`);
         }
       }
     }
 
-    // b) no light, control or deploy job uses a service or a container;
-    //    Docker only where a deploy job builds its image (and not on pull
-    //    requests). No such job starts another workflow or calls a local
-    //    reusable workflow outside the light set.
+    // b) services, containers, Docker, browsers, workflow starts
     for (const [job, body] of Object.entries(jobs)) {
       const key = `${file}:${job}`;
       const kind = kindOf(key);
@@ -195,8 +227,8 @@ function check(dir) {
       }
       if (body.services) fail('b', `${key} is ${kind} but has services`);
       if (body.container) fail('b', `${key} is ${kind} but runs in a container`);
-      const dockerAllowed = kind === 'deploy' && prTriggers.length === 0;
-      if (typeof body.uses === 'string' && body.uses.startsWith('./') && !LIGHT_FILES.has(path.basename(body.uses))) {
+      const dockerAllowed = kind === 'deploy' && prRelated.length === 0;
+      if (typeof body.uses === 'string' && body.uses.startsWith('./') && !LIGHT_FILES.includes(path.basename(body.uses))) {
         fail('b', `${key} is ${kind} but calls the local workflow ${body.uses}, which is not light`);
       }
       for (const step of body.steps ?? []) {
@@ -206,15 +238,14 @@ function check(dir) {
           fail('b', `${key} is ${kind} but uses the local workflow ${step.uses}`);
         }
         const run = String(step.run ?? '');
-        if (START_WORKFLOW_COMMAND.test(run)) fail('b', `${key} is ${kind} but starts a workflow run (${label})`);
+        if (START_WORKFLOW_COMMAND.test(run) && kind !== 'gate') fail('b', `${key} is ${kind} but starts a workflow run (${label})`);
         if (/\/dispatches\b/.test(run) && !(kind === 'deploy' && DEPLOY_NOTIFY.test(run))) {
           fail('b', `${key} is ${kind} but sends a dispatch event (${label})`);
         }
       }
     }
 
-    // b) a control job builds and tests nothing: exactly its listed steps, no
-    //    build or test command and only the listed actions
+    // b) a control job builds and tests nothing
     for (const [job, body] of Object.entries(jobs)) {
       const key = `${file}:${job}`;
       if (!CONTROL.has(key)) continue;
@@ -234,27 +265,110 @@ function check(dir) {
       }
     }
 
-    // a) a light workflow starts only on pull_request (gated), push to the
-    //    long-lived branches, workflow_dispatch and workflow_call
-    const isLight = jobKeys.some((k) => LIGHT.has(k));
-    if (isLight && !isControl) {
-      for (const trigger of triggerNames) {
-        if (!LIGHT_TRIGGERS.has(trigger)) fail('a', `${file} is light but starts on ${trigger}`);
-      }
-      // CONTRIBUTING.md promises `gh workflow run <file> --ref <branch>` and a
-      // push run on the long-lived branches (the check of a release head).
-      if (!('workflow_dispatch' in triggers)) fail('a', `${file} is light but has no workflow_dispatch`);
-      if (!('push' in triggers)) fail('a', `${file} is light but has no push to a long-lived branch`);
-      if ('push' in triggers) {
-        const branches = triggers.push?.branches;
-        if (!Array.isArray(branches) || branches.length === 0) {
-          fail('a', `${file}: push must list its branches`);
-        } else {
-          const other = branches.filter((b) => !LONG_LIVED_BRANCHES.has(b));
-          if (other.length > 0) fail('a', `${file}: push branches ${other.join(', ')} are not develop, staging or main`);
+    // b) the gate checks out nothing, runs no pull request code and dispatches
+    //    exactly the light workflows with the pinned command and head check
+    if (file === GATE_FILE) {
+      const body = jobs.gate;
+      if (!body || jobKeys.length !== 1) {
+        fail('b', `${file} must have exactly the job gate`);
+      } else {
+        const steps = body.steps ?? [];
+        const names = steps.map((s) => s.name ?? s.uses ?? s.run);
+        if (JSON.stringify(names) !== JSON.stringify(GATE_STEPS)) fail('b', `${GATE} steps ${JSON.stringify(names)} differ from ${JSON.stringify(GATE_STEPS)}`);
+        if (body.uses) fail('b', `${GATE} calls the reusable workflow ${body.uses}`);
+        for (const step of steps) {
+          if (step.uses !== undefined) fail('b', `${GATE} uses ${step.uses}; it checks out and runs nothing`);
+          const run = String(step.run ?? '');
+          if (BUILD_OR_TEST_COMMAND.test(run)) fail('b', `${GATE} builds or tests`);
+          if (/\bgit\s+(clone|fetch|checkout)\b|\bgh\s+(pr\s+checkout|repo\s+clone)\b/.test(run)) fail('b', `${GATE} fetches code`);
+          const lines = run.split('\n').map((l) => l.trim());
+          const dispatches = lines.filter((l) => START_WORKFLOW_COMMAND.test(l));
+          if (dispatches.length !== 1 || dispatches[0] !== GATE_DISPATCH) {
+            fail('b', `${GATE} must start workflows only with: ${GATE_DISPATCH}`);
+          }
+          if (!lines.includes('for wf in $LIGHT_WORKFLOWS; do')) fail('b', `${GATE} must dispatch in a loop over LIGHT_WORKFLOWS`);
+          if (!lines.includes(GATE_HEAD_CHECK)) fail('b', `${GATE} must keep the head check: ${GATE_HEAD_CHECK}`);
+          if (/\/dispatches\b/.test(run)) fail('b', `${GATE} sends a dispatch event`);
+        }
+        const light = String(steps[0]?.env?.LIGHT_WORKFLOWS ?? '').split(/\s+/).filter(Boolean).sort();
+        if (JSON.stringify(light) !== JSON.stringify(LIGHT_FILES)) {
+          fail('b', `${GATE} LIGHT_WORKFLOWS ${JSON.stringify(light)} must be exactly the light workflows ${JSON.stringify(LIGHT_FILES)}`);
+        }
+        const permissions = workflow.permissions ?? {};
+        if (JSON.stringify(permissions) !== JSON.stringify(GATE_PERMISSIONS) || body.permissions) {
+          fail('b', `${file} permissions must be exactly ${JSON.stringify(GATE_PERMISSIONS)}`);
         }
       }
     }
+
+    // a) a light workflow starts only on push to the long-lived branches, the
+    //    release pull requests, workflow_dispatch (inputs pr and head) and
+    //    workflow_call
+    if (isLight) {
+      for (const trigger of triggerNames) {
+        if (!LIGHT_TRIGGERS.has(trigger)) fail('a', `${file} is light but starts on ${trigger}`);
+      }
+      const dispatch = triggers.workflow_dispatch;
+      if (!('workflow_dispatch' in triggers)) fail('a', `${file} is light but has no workflow_dispatch`);
+      else if (!dispatch?.inputs?.pr || !dispatch?.inputs?.head) fail('a', `${file}: workflow_dispatch must have the inputs pr and head`);
+      if (!('push' in triggers)) fail('a', `${file} is light but has no push to the long-lived branches`);
+      else if (!sameList(triggers.push?.branches, LONG_LIVED_BRANCHES) || triggers.push?.['branches-ignore'] || triggers.push?.tags) {
+        fail('a', `${file}: push must list exactly the branches develop, staging and main`);
+      }
+    }
+
+    // c) pull request related events: only the gate, the guard's marker
+    //    condition, release-pull-request-only jobs or skipped jobs
+    if (prRelated.length > 0) {
+      const releaseOnly =
+        prRelated.length === 1 &&
+        prRelated[0] === 'pull_request' &&
+        sameList(triggers.pull_request?.branches, RELEASE_BASES) &&
+        !triggers.pull_request?.['branches-ignore'];
+      for (const [job, body] of Object.entries(jobs)) {
+        const key = `${file}:${job}`;
+        const condition = body.if;
+        if (condition === false) continue;
+        const cond = normalise(condition ?? '');
+        if (key === GATE) {
+          const exactTriggers = sameList(triggerNames, ['issue_comment', 'workflow_dispatch']) && sameList(triggers.issue_comment?.types, ['created']);
+          if (cond !== normalise(GATE_IF) || !exactTriggers) {
+            fail('c', `${key} must have exactly the gate condition and the triggers issue_comment [created] and workflow_dispatch`);
+          }
+          continue;
+        }
+        if (key === GUARD) {
+          if (cond !== normalise(GUARD_IF)) fail('c', `${key} must have exactly the guard marker condition`);
+          if ('workflow_run' in triggers && !sameList(triggers.workflow_run?.workflows, GUARD_WORKFLOW_RUN)) {
+            fail('c', `${key}: workflow_run must name exactly ${JSON.stringify(GUARD_WORKFLOW_RUN)}`);
+          }
+          const pr = prRelated.filter((t) => t !== 'issue_comment' && t !== 'workflow_run');
+          if (pr.length > 0) fail('c', `${key} starts on ${pr.join(', ')}`);
+          continue;
+        }
+        if (!releaseOnly) {
+          fail('c', `${key} can take a runner on ${prRelated.join(', ')} of an ordinary pull request without the Review 1 gate`);
+          continue;
+        }
+        const expected = LIGHT.has(key) ? LIGHT_IF : RELEASE_ONLY_IF[key];
+        if (RELEASE_FAIL_CLOSED.has(key) && condition === undefined) continue;
+        if (expected === undefined || cond !== normalise(expected)) {
+          fail('c', `${key} runs on pull requests into staging or main without the exact release pull request gate`);
+        }
+      }
+      if (isLight) {
+        if (!sameList(triggers.pull_request?.types, LIGHT_PR_TYPES)) {
+          fail('c', `${file}: pull_request types must be exactly ${LIGHT_PR_TYPES.join(', ')} (no labeled, no ready_for_review)`);
+        }
+      }
+    }
+    // c) the light job condition is exact also without a pull_request trigger
+    for (const key of jobKeys) {
+      if (LIGHT.has(key) && normalise(jobs[key.split(':')[1]].if ?? '') !== normalise(LIGHT_IF)) {
+        fail('c', `${key} must have exactly the light job condition (push, release pull request, dispatch of the current head)`);
+      }
+    }
+    if (file === fileOf(GATE) && !('issue_comment' in triggers)) fail('c', `${file} must start on issue_comment`);
 
     // d) deploy and serialized control workflows never cancel a run
     if (isDeploy || SERIALIZED_CONTROL.has(file)) {
@@ -274,42 +388,30 @@ function check(dir) {
         fail('d', `${file} must keep the group ${SERIALIZED_GROUPS[file]} with cancel-in-progress: false`);
       }
     }
-
-    // c) pull request workflows: explicit types and the exact gate on every job
-    if (prTriggers.length > 0 && !isControl) {
-      for (const trigger of prTriggers) {
-        const types = triggers[trigger]?.types;
-        if (!Array.isArray(types) || types.length === 0) {
-          fail('c', `${file}: ${trigger} must list its types explicitly`);
-          continue;
-        }
-        const extra = types.filter((t) => !ALLOWED_PR_TYPES.includes(t));
-        if (extra.length > 0) fail('c', `${file}: ${trigger} types ${extra.join(', ')} are not allowed`);
-        const missing = ALLOWED_PR_TYPES.filter((t) => !types.includes(t));
-        if (missing.length > 0) fail('c', `${file}: ${trigger} types must include ${missing.join(', ')}`);
-      }
-      for (const [job, body] of Object.entries(jobs)) {
-        if (CONTROL.has(`${file}:${job}`)) continue;
-        if (normalise(body.if ?? '') !== normalise(GATE)) {
-          fail('c', `${file}:${job} lacks the draft/label gate of the CI start rule`);
-        }
-      }
-    }
-
-    // d) a newer commit cancels the older run: exactly one group per pull
-    //    request or pushed ref, also for control workflows
-    const needsGroup = (prTriggers.length > 0 || 'push' in triggers) && !isDeploy && !SERIALIZED_CONTROL.has(file);
-    if (needsGroup) {
+    // d) the light workflow and its canceller share the light group
+    if (isLight || isCanceller) {
+      const lightFile = isLight ? file : CANCELLERS[file];
       const concurrency = workflow.concurrency;
-      const group = typeof concurrency === 'string' ? concurrency : concurrency?.group;
-      const cancels = typeof concurrency === 'object' && concurrency?.['cancel-in-progress'] === true;
-      const expected = prTriggers.length > 0 ? PR_GROUP : PUSH_GROUP;
-      if (!group) {
-        fail('d', `${file} has no workflow concurrency group`);
-      } else if (normalise(group) !== expected) {
-        fail('d', `${file}: the concurrency group must be exactly ${expected}`);
+      if (groupOf(concurrency) !== lightGroup(lightFile) || concurrency?.['cancel-in-progress'] !== true) {
+        fail('d', `${file}: concurrency must be exactly group ${lightGroup(lightFile)} with cancel-in-progress: true`);
       }
-      if (!cancels) fail('d', `${file}: concurrency must have cancel-in-progress: true`);
+      if (isCanceller && parsed[lightFile] && groupOf(concurrency) !== groupOf(parsed[lightFile].workflow.concurrency)) {
+        fail('d', `${file}: the canceller group differs from the group of ${lightFile}`);
+      }
+    } else {
+      // d) other pull request or push workflows: one group per pull request
+      //    or ref, a newer commit cancels the older run
+      const prTriggers = triggerNames.filter((t) => t.startsWith('pull_request'));
+      const needsGroup = (prTriggers.length > 0 || 'push' in triggers) && !isDeploy && !SERIALIZED_CONTROL.has(file);
+      if (needsGroup) {
+        const concurrency = workflow.concurrency;
+        const group = groupOf(concurrency);
+        const cancels = typeof concurrency === 'object' && concurrency?.['cancel-in-progress'] === true;
+        const expected = prTriggers.length > 0 ? PR_GROUP : PUSH_GROUP;
+        if (!group) fail('d', `${file} has no workflow concurrency group`);
+        else if (normalise(group) !== expected) fail('d', `${file}: the concurrency group must be exactly ${expected}`);
+        if (!cancels) fail('d', `${file}: concurrency must have cancel-in-progress: true`);
+      }
     }
 
     // e) no schedule or workflow_run outside control, no label but `ci`
@@ -325,21 +427,269 @@ function check(dir) {
         }
       }
     }
+
+    // f) a required check name belongs only to its owner job; a skipped job
+    //    of that name would count as passed
+    for (const [job, body] of Object.entries(jobs)) {
+      const key = `${file}:${job}`;
+      const checkName = String(body.name ?? job);
+      for (const [required, owner] of Object.entries(REQUIRED_CHECK_OWNERS)) {
+        if (checkName.toLowerCase() === required.toLowerCase() && key !== owner) {
+          fail('f', `${key} carries the required check name '${required}' of ${owner}`);
+        }
+      }
+      if (body.if === false && checkName.toLowerCase() in Object.fromEntries(Object.keys(REQUIRED_CHECK_OWNERS).map((r) => [r.toLowerCase(), 1]))) {
+        fail('f', `${key} is skipped but carries a required check name`);
+      }
+    }
+
+    // g) a canceller runs on push to every other branch and only skips
+    if (isCanceller) {
+      if (!sameList(triggerNames, ['push']) || !sameList(triggers.push?.['branches-ignore'], LONG_LIVED_BRANCHES) || triggers.push?.branches || triggers.push?.tags) {
+        fail('g', `${file}: a canceller starts only on push with branches-ignore exactly develop, staging, main`);
+      }
+      if (jobKeys.length === 0) fail('g', `${file}: a canceller needs one skipped job`);
+      for (const [job, body] of Object.entries(jobs)) {
+        if (body.if !== false) fail('g', `${file}:${job} must be skipped (if: false) and take no runner`);
+        if (!CANCELLER_KEYS.has(`${file}:${job}`)) fail('g', `${file}:${job} is not the listed canceller job`);
+      }
+    }
   }
 
+  // g) every light workflow has exactly one canceller
+  for (const lightFile of LIGHT_FILES) {
+    const cancellers = Object.entries(CANCELLERS).filter(([, light]) => light === lightFile).map(([c]) => c);
+    if (cancellers.length !== 1 || !files.includes(cancellers[0])) fail('g', `${lightFile} needs exactly one canceller workflow`);
+  }
   // every listed workflow exists, so no list entry outlives its file
-  for (const key of [...LIGHT, ...CONTROL, ...DEPLOY]) {
+  for (const key of [...LIGHT, GATE, ...CANCELLER_KEYS, ...CONTROL, ...DEPLOY]) {
     if (!files.includes(fileOf(key))) fail('a', `${key} is listed but ${fileOf(key)} does not exist`);
   }
   return problems;
 }
 
-module.exports = { check, GATE, LIGHT, CONTROL, DEPLOY, SERIALIZED_CONTROL };
+// ---------------------------------------------------------------------------
+// The gate's shell, run against a fake `gh` in every case.
+
+const HEAD = 'a'.repeat(40);
+const OTHER = 'b'.repeat(40);
+const reviewBody = ({ head = HEAD, defects = 0, title = 'First review with Review session 0193', marker = true, extra = '' } = {}) =>
+  `${marker ? '<!-- A38-REVIEW:v1 -->\n' : ''}## ${title}\n\nNo defects.\n\n<details>\n\n\`\`\`json\n{"schema":"a38-review/v2","head":"${head}","defects":${defects}${extra}}\n\`\`\`\n</details>\n${marker ? '<!-- A38-REVIEW:v1 -->' : ''}`;
+const prJson = ({ state = 'open', draft = false, labels = [], repo = 'DFXswiss/front-api' } = {}) => ({
+  state,
+  draft,
+  head: { sha: HEAD, ref: 'feature-x', repo: repo === null ? null : { full_name: repo } },
+  labels: labels.map((name) => ({ name })),
+});
+const comment = (body, association = 'MEMBER') => ({ id: 77, body, author_association: association });
+const DISPATCH = `workflow run test.yml --repo DFXswiss/front-api --ref feature-x -f pr=5 -f head=${HEAD}`;
+
+const GATE_CASES = [
+  { name: 'review 1 of the head dispatches the light checks', pr: prJson(), comments: [comment(reviewBody())], dispatched: [DISPATCH] },
+  { name: 'the German title dispatches', pr: prJson(), comments: [comment(reviewBody({ title: 'Erster Review mit Review session 0193' }))], dispatched: [DISPATCH] },
+  { name: 'an older head dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ head: OTHER }))], dispatched: [] },
+  { name: 'defects dispatch nothing', pr: prJson(), comments: [comment(reviewBody({ defects: 1 }))], dispatched: [] },
+  { name: 'two heads dispatch nothing', pr: prJson(), comments: [comment(reviewBody({ extra: `,"x":{"head":"${OTHER}"}` }))], dispatched: [] },
+  { name: 'a second defects value dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ extra: ',"y":{"defects":2}' }))], dispatched: [] },
+  { name: 'a second-run title dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ title: 'Second review with Review session 0193' }))], dispatched: [] },
+  { name: 'no marker dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ marker: false }))], dispatched: [] },
+  { name: 'an untrusted author dispatches nothing', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR')], dispatched: [] },
+  { name: 'a draft without ci dispatches nothing', pr: prJson({ draft: true, labels: ['bug'] }), comments: [comment(reviewBody())], dispatched: [] },
+  { name: 'a draft with CI dispatches', pr: prJson({ draft: true, labels: ['CI'] }), comments: [comment(reviewBody())], dispatched: [DISPATCH] },
+  { name: 'a closed pull request dispatches nothing', pr: prJson({ state: 'closed' }), comments: [comment(reviewBody())], dispatched: [] },
+  { name: 'a fork dispatches nothing', pr: prJson({ repo: 'someone/front-api' }), comments: [comment(reviewBody())], dispatched: [] },
+  { name: 'a deleted fork dispatches nothing', pr: prJson({ repo: null }), comments: [comment(reviewBody())], dispatched: [] },
+  { name: 'a manual run finds the review among the comments', pr: prJson(), comments: [comment('hello'), comment(reviewBody())], manual: true, dispatched: [DISPATCH] },
+  { name: 'a manual run without a review dispatches nothing', pr: prJson(), comments: [comment('hello')], manual: true, dispatched: [] },
+  { name: 'a pull request number that is no number fails', pr: prJson(), comments: [], prNumber: '5;x', dispatched: [], exit: 1 },
+];
+
+function gateScript(dir) {
+  const workflow = YAML.parse(fs.readFileSync(path.join(dir, GATE_FILE), 'utf8'));
+  const step = workflow.jobs.gate.steps[0];
+  return { script: String(step.run), light: String(step.env.LIGHT_WORKFLOWS) };
+}
+
+const FAKE_GH = `#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = workflow ]; then echo "$*" >>"$FAKE_DIR/dispatch.log"; exit 0; fi
+if [ "$1" = api ]; then
+  case "$*" in
+    "api repos/DFXswiss/front-api/pulls/5") cat "$FAKE_DIR/pr.json" ;;
+    "api repos/DFXswiss/front-api/issues/comments/77") cat "$FAKE_DIR/comment.json" ;;
+    "api --paginate repos/DFXswiss/front-api/issues/5/comments") cat "$FAKE_DIR/comments.json" ;;
+    *) echo "unexpected gh $*" >&2; exit 2 ;;
+  esac
+  exit 0
+fi
+echo "unexpected gh $*" >&2
+exit 2
+`;
+
+function runGateCases(dir) {
+  const failures = [];
+  const { script, light } = gateScript(dir);
+  for (const c of GATE_CASES) {
+    const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-'));
+    fs.mkdirSync(path.join(fake, 'bin'));
+    fs.writeFileSync(path.join(fake, 'bin', 'gh'), FAKE_GH, { mode: 0o755 });
+    fs.writeFileSync(path.join(fake, 'pr.json'), JSON.stringify(c.pr));
+    fs.writeFileSync(path.join(fake, 'comment.json'), JSON.stringify(c.comments[c.comments.length - 1] ?? {}));
+    // the paginated answer comes as one array per page
+    fs.writeFileSync(path.join(fake, 'comments.json'), c.comments.map((x) => JSON.stringify([x])).join('\n'));
+    const result = spawnSync('bash', ['-c', script], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${path.join(fake, 'bin')}:${process.env.PATH}`,
+        FAKE_DIR: fake,
+        REPO: 'DFXswiss/front-api',
+        PR: c.prNumber ?? '5',
+        COMMENT_ID: c.manual ? '' : '77',
+        LIGHT_WORKFLOWS: light,
+      },
+    });
+    const log = fs.existsSync(path.join(fake, 'dispatch.log')) ? fs.readFileSync(path.join(fake, 'dispatch.log'), 'utf8').trim() : '';
+    const dispatched = log ? log.split('\n') : [];
+    const exit = c.exit ?? 0;
+    if (result.status !== exit) failures.push(`${c.name}: exit ${result.status}, expected ${exit} (${result.stderr.trim()})`);
+    if (JSON.stringify(dispatched) !== JSON.stringify(c.dispatched)) {
+      failures.push(`${c.name}: dispatched ${JSON.stringify(dispatched)}, expected ${JSON.stringify(c.dispatched)}`);
+    }
+    fs.rmSync(fake, { recursive: true, force: true });
+  }
+  return failures;
+}
+
+// ---------------------------------------------------------------------------
+// Mutation matrix: each mutation alone, applied to a copy of the workflows,
+// must make the check report its rule (`rule`) or a gate case fail (`gate`).
+
+const MUTATIONS = [
+  // light workflow test.yml
+  { id: 'light-labeled', file: 'test.yml', from: 'types: [opened, synchronize, reopened]', to: 'types: [opened, synchronize, reopened, labeled]', rule: 'c' },
+  { id: 'light-ready', file: 'test.yml', from: 'types: [opened, synchronize, reopened]', to: 'types: [opened, synchronize, reopened, ready_for_review]', rule: 'c' },
+  { id: 'light-ordinary-pr', file: 'test.yml', from: '    branches: [staging, main]\n', to: '', rule: 'c' },
+  { id: 'light-pr-develop', file: 'test.yml', from: '    branches: [staging, main]\n', to: '    branches: [staging, main, develop]\n', rule: 'c' },
+  { id: 'light-pr-target', file: 'test.yml', from: 'on:\n', to: 'on:\n  pull_request_target:\n    branches: [staging, main]\n', rule: 'c' },
+  { id: 'light-issue-comment', file: 'test.yml', from: 'on:\n', to: 'on:\n  issue_comment:\n    types: [created]\n', rule: 'c' },
+  { id: 'light-no-head-check', file: 'test.yml', from: "(github.event_name == 'workflow_dispatch' && inputs.head == github.sha)", to: "github.event_name == 'workflow_dispatch'", rule: 'c' },
+  { id: 'light-no-fork-check', file: 'test.yml', from: "|| (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ", to: "|| (github.event_name == 'pull_request' && ", rule: 'c' },
+  { id: 'light-any-head', file: 'test.yml', from: "github.event.pull_request.head.ref == 'develop'", to: "github.event.pull_request.head.ref != ''", rule: 'c' },
+  { id: 'light-no-head-input', file: 'test.yml', from: '      head:\n', to: '      sha:\n', rule: 'a' },
+  { id: 'light-no-dispatch', file: 'test.yml', from: '  workflow_dispatch:\n', to: '  workflow_call:\n', rule: 'a' },
+  { id: 'light-push-feature', file: 'test.yml', from: 'branches: [develop, staging, main]', to: 'branches: [develop, staging, main, feature]', rule: 'a' },
+  { id: 'light-group-per-pr', file: 'test.yml', from: 'group: light-test-', to: 'group: light-x-', rule: 'd' },
+  { id: 'light-no-cancel', file: 'test.yml', from: 'cancel-in-progress: true', to: 'cancel-in-progress: false', rule: 'd' },
+  { id: 'light-browser', file: 'test.yml', from: '      - run: npm ci --no-audit --no-fund\n', to: '      - run: npm ci --no-audit --no-fund\n      - run: npx playwright install\n', rule: 'b' },
+  { id: 'light-schedule', file: 'test.yml', from: 'on:\n', to: "on:\n  schedule:\n    - cron: '0 * * * *'\n", rule: 'e' },
+  { id: 'light-ci-full', file: 'test.yml', from: '# Light CI', to: '# ci:full Light CI', rule: 'e' },
+  { id: 'light-skipped-required', file: 'test.yml', from: '    if: >-\n', to: '    if: false\n    xif: >-\n', rule: 'f' },
+  // canceller
+  { id: 'canceller-group', file: 'cancel-light-test.yml', from: "|| github.ref_name }}", to: '|| github.ref }}', rule: 'd' },
+  { id: 'canceller-no-cancel', file: 'cancel-light-test.yml', from: 'cancel-in-progress: true', to: 'cancel-in-progress: false', rule: 'd' },
+  { id: 'canceller-runs', file: 'cancel-light-test.yml', from: '    if: false\n', to: '', rule: 'g' },
+  { id: 'canceller-required-name', file: 'cancel-light-test.yml', from: 'name: cancel older test run\n    if', to: 'name: test\n    if', rule: 'f' },
+  { id: 'canceller-branches', file: 'cancel-light-test.yml', from: 'branches-ignore: [develop, staging, main]', to: 'branches-ignore: [develop, main]', rule: 'g' },
+  { id: 'canceller-missing', file: 'cancel-light-test.yml', remove: true, rule: 'g' },
+  // gate
+  { id: 'gate-any-author', file: GATE_FILE, from: ` && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
+  { id: 'gate-no-marker', file: GATE_FILE, from: "contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && ", to: '', rule: 'c' },
+  { id: 'gate-no-title', file: GATE_FILE, from: " && (contains(github.event.comment.body, 'First review with Review session') || contains(github.event.comment.body, 'Erster Review mit Review session'))", to: '', rule: 'c' },
+  { id: 'gate-issues', file: GATE_FILE, from: 'github.event.issue.pull_request && ', to: '', rule: 'c' },
+  { id: 'gate-pull-request', file: GATE_FILE, from: 'on:\n', to: 'on:\n  pull_request:\n    branches: [staging, main]\n', rule: 'c' },
+  { id: 'gate-edited', file: GATE_FILE, from: 'types: [created]', to: 'types: [created, edited]', rule: 'c' },
+  { id: 'gate-no-head-input', file: GATE_FILE, from: ' -f head="$head_sha"', to: '', rule: 'b' },
+  { id: 'gate-head-check', file: GATE_FILE, from: 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ]; then', to: 'if [ "$defects" = "0" ]; then', rule: 'b' },
+  { id: 'gate-light-list', file: GATE_FILE, from: 'LIGHT_WORKFLOWS: test.yml', to: 'LIGHT_WORKFLOWS: test.yml heavy.yml', rule: 'b' },
+  { id: 'gate-checkout', file: GATE_FILE, from: '    steps:\n', to: '    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n', rule: 'b' },
+  { id: 'gate-write', file: GATE_FILE, from: '  contents: read\n', to: '  contents: write\n', rule: 'b' },
+  { id: 'gate-required-name', file: GATE_FILE, from: '    name: ci after review 1\n', to: '    name: test\n', rule: 'f' },
+  { id: 'gate-no-draft-check', file: GATE_FILE, from: 'if [ "$draft" = "true" ] && [ "$has_ci" != "true" ]; then', to: 'if false; then', gate: true },
+  { id: 'gate-label-case', file: GATE_FILE, from: '.name | ascii_downcase == "ci"', to: '.name == "ci"', gate: true },
+  { id: 'gate-no-state-check', file: GATE_FILE, from: 'if [ "$state" != "open" ]; then', to: 'if false; then', gate: true },
+  { id: 'gate-no-fork-check', file: GATE_FILE, from: 'if [ "$head_repo" != "$REPO" ]; then', to: 'if false; then', gate: true },
+  { id: 'gate-script-any-author', file: GATE_FILE, from: '(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and ', to: '', gate: true },
+  { id: 'gate-script-no-title', file: GATE_FILE, from: ' and ((.body | contains("First review with Review session")) or (.body | contains("Erster Review mit Review session")))', to: '', gate: true },
+  { id: 'gate-script-no-marker', file: GATE_FILE, from: ' and (.body | contains("<!-- A38-REVIEW:v1 -->"))', to: '', gate: true },
+  { id: 'gate-any-defects', file: GATE_FILE, from: '[ "$defects" = "0" ]', to: '[ -n "$defects" ]', gate: true },
+  { id: 'gate-first-head', file: GATE_FILE, from: "| grep -oE '[0-9a-f]{40}' | sort -u || true)", to: "| grep -oE '[0-9a-f]{40}' | head -n 1 || true)", gate: true },
+  { id: 'gate-pr-number', file: GATE_FILE, from: "'' | *[!0-9]*)", to: "'')", gate: true },
+  // event signal and guard
+  { id: 'event-ordinary-pr', file: 'a38-pr-event.yml', from: '    branches: [staging, main]\n', to: '', rule: 'c' },
+  { id: 'event-no-gate', file: 'a38-pr-event.yml', from: "    if: github.event_name == 'pull_request' && ", to: "    xif: github.event_name == 'pull_request' && ", rule: 'c' },
+  { id: 'event-comment', file: 'a38-pr-event.yml', from: 'on:\n', to: 'on:\n  issue_comment:\n    types: [created]\n', rule: 'c' },
+  { id: 'event-required-name', file: 'a38-pr-event.yml', from: '  event:\n', to: '  event:\n    name: Release source branch\n', rule: 'f' },
+  { id: 'guard-no-if', file: 'a38-guard.yml', from: '    if: >-\n', to: '    xif: >-\n', rule: 'c' },
+  { id: 'guard-any-author', file: 'a38-guard.yml', from: ` && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
+  { id: 'guard-any-comment', file: 'a38-guard.yml', from: "'<!-- DFX-LOCAL-CI:v1 -->'", to: "'<!--'", rule: 'c' },
+  { id: 'guard-any-run', file: 'a38-guard.yml', from: " && github.event.workflow_run.conclusion == 'success'", to: '', rule: 'c' },
+  { id: 'guard-follows-test', file: 'a38-guard.yml', from: 'workflows: ["a38 pr event"]', to: 'workflows: ["a38 pr event", "test"]', rule: 'c' },
+  { id: 'guard-pull-request', file: 'a38-guard.yml', from: 'on:\n', to: 'on:\n  pull_request_target:\n    types: [opened]\n', rule: 'c' },
+  // release source branch and other workflows
+  { id: 'release-source-ordinary-pr', file: 'release-source-branch.yml', from: '    branches:\n      - staging\n      - main\n', to: '', rule: 'c' },
+  { id: 'release-source-into-develop', file: 'release-source-branch.yml', from: '      - main\n', to: '      - main\n      - develop\n', rule: 'c' },
+  { id: 'new-pr-workflow', file: 'codeql.yml', add: 'name: codeql\non:\n  pull_request:\njobs:\n  analyze:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n', rule: 'a' },
+  { id: 'new-pr-workflow-c', file: 'notice.yml', add: "name: notice\non:\n  pull_request:\njobs:\n  notice:\n    if: github.event.pull_request.draft\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", rule: 'c' },
+  { id: 'new-workflow-run', file: 'review-bot.yml', add: 'name: review bot\non:\n  workflow_run:\n    workflows: [test]\n    types: [completed]\njobs:\n  bot:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n', rule: 'e' },
+  { id: 'deploy-cancels', file: 'front-api-stg.yaml', from: 'cancel-in-progress: false', to: 'cancel-in-progress: true', rule: 'd' },
+  { id: 'control-extra-step', file: 'auto-release-pr.yaml', from: '      - name: Open the missing release pull requests\n', to: '      - name: Extra\n        run: echo\n\n      - name: Open the missing release pull requests\n', rule: 'b' },
+];
+
+function applyMutation(source, target, m) {
+  fs.cpSync(source, target, { recursive: true });
+  const file = path.join(target, m.file);
+  if (m.remove) {
+    if (!fs.existsSync(file)) return `${m.file} does not exist`;
+    fs.rmSync(file);
+    return null;
+  }
+  if (m.add !== undefined) {
+    if (fs.existsSync(file)) return `${m.file} exists already`;
+    fs.writeFileSync(file, m.add);
+    return null;
+  }
+  const text = fs.readFileSync(file, 'utf8');
+  if (!text.includes(m.from)) return `'${m.from}' is not in ${m.file}`;
+  fs.writeFileSync(file, text.replace(m.from, m.to));
+  return null;
+}
+
+function runMutations(source) {
+  const failures = [];
+  const rows = [];
+  for (const m of MUTATIONS) {
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), `mut-${m.id}-`));
+    const error = applyMutation(source, target, m);
+    if (error) {
+      failures.push(`mutation ${m.id} not applied: ${error}`);
+    } else if (m.gate) {
+      const caught = runGateCases(target);
+      rows.push(`${m.id}: ${caught.length > 0 ? `gate case fails (${caught[0]})` : 'NOT CAUGHT'}`);
+      if (caught.length === 0) failures.push(`mutation ${m.id} makes no gate case fail`);
+    } else {
+      const problems = check(target);
+      const hit = problems.find((p) => p.startsWith(`${m.rule})`));
+      rows.push(`${m.id}: ${hit ?? `NOT CAUGHT by rule ${m.rule}`}`);
+      if (!hit) failures.push(`mutation ${m.id} is not caught by rule ${m.rule} (${problems.join('; ') || 'no problem'})`);
+    }
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+  return { failures, rows };
+}
+
+module.exports = { check, runGateCases, runMutations, MUTATIONS, GATE_IF, GUARD_IF, LIGHT_IF, LIGHT, CONTROL, DEPLOY, SERIALIZED_CONTROL };
 
 if (require.main === module) {
-  const problems = check(process.argv[2] ?? workflowDir);
+  const dir = process.argv[2] ?? workflowDir;
+  const problems = check(dir).map((p) => `ci_start_rule: ${p}`);
+  problems.push(...runGateCases(dir).map((p) => `ci_start_rule: gate case ${p}`));
+  if (problems.length === 0 && process.argv[2] === undefined) {
+    const { failures, rows } = runMutations(dir);
+    problems.push(...failures.map((p) => `ci_start_rule: ${p}`));
+    if (process.env.CI_START_RULE_MATRIX) for (const row of rows) console.log(row);
+  }
   if (problems.length > 0) {
-    for (const p of problems) console.error(`FAIL: ci_start_rule: ${p}`);
+    for (const p of problems) console.error(`FAIL: ${p}`);
     process.exit(1);
   }
   console.log('ok front-api ci start rule');

@@ -1,0 +1,100 @@
+name: ci after review 1
+
+# The CI start gate of this repository (CONTRIBUTING.md, CI start rule): no
+# ordinary pull request starts a run that takes a runner before a Review 1
+# comment names its current head. This workflow runs from the default branch
+# on a new issue comment; its job takes a runner only for a comment on a pull
+# request that carries the A38 review marker and a first-review title and whose
+# author is OWNER, MEMBER or COLLABORATOR (every other comment gives a skipped
+# job). It checks out nothing and runs no pull request code: it reads the pull
+# request and the comment with the API, and when the comment's JSON names the
+# current head with 0 defects, the pull request is open, its head is a branch of
+# this repository and (on a draft) it carries the label `ci`, it dispatches
+# every light workflow on the head branch with that head. A person can start it
+# by hand for a pull request (it then looks for such a comment among all
+# comments of the pull request).
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: string
+
+# Read the pull request and its comments, dispatch the light workflows.
+permissions:
+  actions: write
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  gate:
+    name: ci after review 1
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with Review session') || contains(github.event.comment.body, 'Erster Review mit Review session')) && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Dispatch the light checks of the reviewed head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number || inputs.pr }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          # Every light workflow of CONTRIBUTING.md (pinned by test/ci-start-rule.test.js).
+          LIGHT_WORKFLOWS: test.yml
+        run: |
+          set -euo pipefail
+          case "$PR" in
+            '' | *[!0-9]*)
+              echo "::error::'${PR}' is not a pull request number"
+              exit 1
+              ;;
+          esac
+          workdir=$(mktemp -d)
+          gh api "repos/${REPO}/pulls/${PR}" >"$workdir/pr.json"
+          state=$(jq -r '.state' "$workdir/pr.json")
+          draft=$(jq -r '.draft' "$workdir/pr.json")
+          head_sha=$(jq -r '.head.sha' "$workdir/pr.json")
+          head_ref=$(jq -r '.head.ref' "$workdir/pr.json")
+          head_repo=$(jq -r '.head.repo.full_name // ""' "$workdir/pr.json")
+          has_ci=$(jq -r 'any(.labels[]; .name | ascii_downcase == "ci")' "$workdir/pr.json")
+          if [ "$state" != "open" ]; then
+            echo "::notice::Pull request #${PR} is ${state}; nothing dispatched."
+            exit 0
+          fi
+          if [ "$head_repo" != "$REPO" ]; then
+            echo "::notice::Pull request #${PR} comes from ${head_repo:-a deleted repository}; a fork gets no dispatch, a person starts its CI (CONTRIBUTING.md, CI start rule)."
+            exit 0
+          fi
+          if [ -n "${COMMENT_ID}" ]; then
+            gh api "repos/${REPO}/issues/comments/${COMMENT_ID}" | jq '[.]' >"$workdir/comments.json"
+          else
+            gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []' >"$workdir/comments.json"
+          fi
+          found=""
+          while IFS= read -r body_json; do
+            body=$(jq -r '.' <<<"$body_json")
+            heads=$(grep -oE '"head"[[:space:]]*:[[:space:]]*"[0-9a-f]{40}"' <<<"$body" | grep -oE '[0-9a-f]{40}' | sort -u || true)
+            defects=$(grep -oE '"defects"[[:space:]]*:[[:space:]]*[0-9]+' <<<"$body" | grep -oE '[0-9]+$' | sort -u || true)
+            if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ]; then
+              found=yes
+              break
+            fi
+          done < <(jq -c '.[] | select((.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with Review session")) or (.body | contains("Erster Review mit Review session")))) | .body' "$workdir/comments.json")
+          if [ -z "$found" ]; then
+            echo "::notice::No Review 1 comment names the current head ${head_sha} of #${PR} with 0 defects; nothing dispatched."
+            exit 0
+          fi
+          if [ "$draft" = "true" ] && [ "$has_ci" != "true" ]; then
+            echo "::notice::Pull request #${PR} is a draft without the label ci; nothing dispatched. Set ci, then run this workflow by hand for #${PR}."
+            exit 0
+          fi
+          for wf in $LIGHT_WORKFLOWS; do
+            gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"
+            echo "Dispatched ${wf} on ${head_ref} for ${head_sha} (#${PR})."
+          done
