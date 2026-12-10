@@ -297,8 +297,8 @@ function checkForbiddenWords(text, allowedWords, line = null) {
 // The rules on the syntax tree. built: a file of the tsc output, where
 // require may appear only as a fixed, allowed call and the tsc helpers are
 // skipped; otherwise a source file, whose escaped strings also get the
-// internal names and forbidden words.
-function checkTree(file, text, root, built) {
+// internal names and the forbidden words except allowedWords.
+function checkTree(file, text, root, { built, allowedWords }) {
   const sourceFile = parse(file, text);
   const problems = [];
   const report = (arm, node, message) => problems.push({ arm, line: lineOfNode(sourceFile, node), text: message });
@@ -323,18 +323,13 @@ function checkTree(file, text, root, built) {
     reportAt('import', reference.pos, `references '${reference.fileName}'`);
   }
 
-  // In the build, a require call with one fixed name is checked above.
-  const fixedRequires = new Set(
-    specifiers.filter(({ node, specifier }) => isRequireCall(node) && specifier !== null).map(({ node }) => node.expression),
-  );
   const helpers = new Set(built ? sourceFile.statements.filter((statement) => isTscHelper(sourceFile, statement)) : []);
-  const allowedWords = built ? [] : allowedWordsOf(file);
 
   const visitName = (node, name) => {
     if (built && name === 'require') {
+      // The name of every require(...) call is checked above.
       const call = node.parent;
-      // A computed require(...) call is reported above already.
-      if (!fixedRequires.has(node) && !(call && isRequireCall(call) && call.expression === node)) {
+      if (!(isRequireCall(call) && call.expression === node)) {
         report('import', node, 'uses require other than as a call');
       }
     } else if (DYNAMIC_CODE_NAMES.has(name)) {
@@ -352,8 +347,8 @@ function checkTree(file, text, root, built) {
       }
       visitName(node, node.text);
     } else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-      // A template with an invalid escape has no decoded text.
-      const value = node.text ?? '';
+      // A tagged template with an invalid escape keeps its raw text here.
+      const value = node.text;
       if (DYNAMIC_CODE_NAMES.has(value)) report('dynamic_code', node, `names '${value}' in a string`);
       if (ENVIRONMENT_NAMES.has(value)) report('environment', node, `names '${value}' in a string (environment)`);
       const raw = text.slice(node.getStart(sourceFile), node.end);
@@ -380,8 +375,9 @@ function checkTree(file, text, root, built) {
 function checkFile({ file, root, link }, { built }) {
   if (link) return [{ arm: 'import', line: 1, text: 'is a symbolic link', file }];
   const text = fs.readFileSync(file, 'utf8');
-  const problems = checkTree(file, text, root, built);
-  if (!built) problems.push(...checkInternalNames(text), ...checkForbiddenWords(text, allowedWordsOf(file)));
+  const allowedWords = built ? [] : allowedWordsOf(file);
+  const problems = checkTree(file, text, root, { built, allowedWords });
+  if (!built) problems.push(...checkInternalNames(text), ...checkForbiddenWords(text, allowedWords));
   return problems.map((problem) => ({ ...problem, file }));
 }
 
