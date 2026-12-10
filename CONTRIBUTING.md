@@ -304,7 +304,7 @@ Missing any applicable item = changes requested.
   as `{id}` excluded); otherwise forwarded to `BACKEND_URL`. This process only
   answers what it can actually fill (`isLocallyFilledPath`); there is no
   forwarding list.
-- A GET/HEAD on a listed path is listed only without `Authorization` and
+- A GET/HEAD on a listed path is listed only without a non-empty `Authorization` and
   without a query string. An `Authorization` header that is empty or holds
   only whitespace counts as absent (owner decision: the app's SDK sends an
   empty header for visitors without a session); a non-empty `Authorization`
