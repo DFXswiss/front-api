@@ -13,6 +13,7 @@
 #   the standard document is not copied into this repo no_copy
 #   hosted runners, job time limits, pinned actions    ci_workflows
 #   CI start rule: light, control, deploy, gate, groups ci_start_rule
+#   docs and workflows name no private repository     public_hygiene
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
@@ -280,7 +281,7 @@ This holds for drafts and for pull requests that are not drafts. The label `ci` 
 A new commit voids it until a Review 1 comment names the new head.
 2. After that comment only the light checks start by themselves; a draft also needs the label `ci`
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a person's explicit order). No suite is deleted; each stays runnable by hand.
-4. A newer commit cancels everything of the older one at once (the light group below). The deploy workflows keep their serialization.
+4. A newer commit cancels everything of the older one at once (the light group below). No deploy run is cancelled: `front-api STG` queues in its group `front-api-stg`; `front-api DEV` and `front-api PRD` have no group.
 No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
 The cancellers have four limits, each described with the canceller below: (1) a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller; (2) a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end; (3) a skip instruction in a commit message (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, or the trailer `skip-checks: true`/`skip-checks:true`) skips the cancellers of that commit, in the head commit of a pull request the close canceller too; (4) a branch created before this rule has no canceller and the old group until `develop` is merged into it once.
 5. Two exceptions, and no other:
@@ -417,6 +418,75 @@ if grep -Eiq 'names? no pull request|queues per head and' "$contrib" "$repo_root
   fail "ci_start_rule: no text may say a dispatched run names no pull request, or that the guard queues per head only"
 fi
 grep -Fq '    # (workflow_run, release pull requests only), else the pull request number' "$wf" || fail "ci_start_rule: the guard comment must state its queue key"
+# The deploy workflows as they are: only front-api STG has a group (never
+# cancelled); DEV and PRD have none.
+grep -Fq '| runs on a push to its branch and by hand; `STG` queues in its group `front-api-stg`; `DEV` and `PRD` have no group; none is cancelled |' "$contrib" || fail "ci_start_rule: the deploy row must say STG queues in front-api-stg and DEV and PRD have no group"
+grep -Fxq '  group: front-api-stg' "$repo_root/.github/workflows/front-api-stg.yaml" || fail "ci_start_rule: front-api-stg.yaml must keep its group front-api-stg"
+for file in front-api-dev.yaml front-api-prd.yaml; do
+  if grep -Eq '^[[:space:]]*concurrency:' "$repo_root/.github/workflows/$file"; then
+    fail "ci_start_rule: ${file} has a concurrency group; the deploy row and item 4 say it has none"
+  fi
+done
+if grep -Fq 'serialized, never cancelled' "$contrib" || grep -Fq 'The deploy workflows keep their serialization.' "$contrib"; then
+  fail "ci_start_rule: CONTRIBUTING must not call every deploy workflow serialized (only front-api STG has a group)"
+fi
+# public_hygiene: no doc or workflow names a private repository of the
+# organisation (CONTRIBUTING.md, Public repository hygiene). The list holds
+# only SHA-256 hashes of the lower-case owner/name of each private repository
+# and of the organisation that has only private repositories, so this check
+# names none of them; add the hash of a new private repository here.
+private_names=$(cd "$repo_root" && node -e '
+  const fs = require("fs");
+  const path = require("path");
+  const crypto = require("crypto");
+  const hashes = new Set([
+    "022e33925dc00e768cf9dc3fb86ff0471a9044b512471c67e559125a6b1652f4", "0990a75cb8705db54e0de51d57ad77ada38c915377d56ee8e5cd05c90f60932a",
+    "0cc140ab241804636a8d523974b9473b14bd4a51f93671a269c3ff1422654371", "1285123abe289653fc22764408fb8331a55c637b0a05c5b61ee91284b00ca3bc",
+    "12a241a742e83fa6a376676d6761342c124b00d5ce27b9295afd0c8c4754fe0b", "2bfacf4bcecae7e59a779a2965db4bbe9bcb22465dab7d0fa82340233d420600",
+    "2e8c5387efba70cddd24b347a597f4a38c18ec2fdb4221a897d14d61e685de76", "311865436706dff04efe9be29087fa4ab3e40de440bdb69b71318fc1f37f3707",
+    "39668859198e001f810211f2f8c6018175fc337e59b5fe7af4b9c0461d73b4d8", "39a334465ef65569a0c228d8636f7ed9c8afc90867a4f1b78397370baf27d779",
+    "3ae9ad5f8cde5b3d446bbf0a5441a8fdb47d4cca296404265d2e40a881eb30dc", "445590ccceaa93733b05773628dd5cc2c64adaa72d22d17732951a62e65e435e",
+    "51d68bd7f8bca4eb1fc16bddc77454bd56efafb0c4662c48e5930da3bb90ea07", "524c92fed80e9a34276dd4508e3777910a82336e03978929a2207362f3fc9ffb",
+    "532f1c937914ca9db73e4198b2b3b2c885bd851ff250dcad663727ea59961d97", "5d73fbd82694d891a7797eea03742544b20780786bcd24b6d7ee13ea0965deea",
+    "66679114b28e87ae7775353548bfc359ee09997b48803d7966152237b970f453", "79ac820b7dbc9322f345b0ff5a3c040454a4c80ba0eee38a8b3975c08051a0e7",
+    "80f00d5c41d43c6efd7a50212222f22dfe68b01da0c39ff817a0c8afb0e95321", "856b10ed7dca96644042f0373712b51926396a2d8ce49235b616aa04ca8eb684",
+    "8eaf89dfcbe098243a6996703d57d8b77699393cb23f1e28fc5a39458144cf90", "90c882f4b4bb511795e14e6a580a89a4b1ea5ab0df0963e3ee3e6a368a777473",
+    "9f546390ee2f7104829407a413bc87bc8d16d77d283418a2a6cffbd05a622926", "aa3cb800ac8e8522029301b9885592be7c43373a28c7fac1d343714f7c40f1ab",
+    "e394f767c5ef7f7e2c10192ac90344cc9f76b9b1803014ad40bfe31d20a1bbe8", "ec15500dec0069ba8d26c439cbcf3167a0b1fdf2bcaf453013d44e174c326a4e",
+    "f16866287a1edb961e2cc6c782f7e482e28ec6efad0347ed4bc83d10aa84ebe9", "f9645c2e18d97bdc7821a95fb8c7c35ecaa3e8865a2d52cd5570aeb1eb31d25a",
+    "fb626cec3ae95d44e3a95ab26d6e6f89652c5ca424ca3961a2c59f640bd7228f",
+    "d772e4562928368516c0a24938250635b4f055fdffb147ad21765e11912996dc",
+  ]);
+  const sha = (s) => crypto.createHash("sha256").update(s.toLowerCase()).digest("hex");
+  const files = ["CONTRIBUTING.md", "REVIEW.md", "README.md"];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else files.push(p);
+    }
+  };
+  walk(".github");
+  const out = [];
+  for (const f of files) {
+    if (!fs.existsSync(f)) continue;
+    const lines = fs.readFileSync(f, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      // every word, and every pair of words joined by one slash (owner/name,
+      // also inside a URL such as github.com/<owner>/<name>.git)
+      const words = [...line.matchAll(/[A-Za-z0-9_.-]+/g)].map((m) => ({ text: m[0].replace(/\.git$/, "").replace(/[.]+$/, ""), start: m.index, end: m.index + m[0].length }));
+      words.forEach((w, k) => {
+        if (hashes.has(sha(w.text))) out.push(`${f}:${i + 1}`);
+        const next = words[k + 1];
+        if (next && line[w.end] === "/" && next.start === w.end + 1 && hashes.has(sha(`${w.text}/${next.text}`))) out.push(`${f}:${i + 1}`);
+      });
+      // the bare name of the private API repository in a review reference
+      if (/\bbackend (Review|review|exhaustive|pass|repository|repo|pull request|PR)\b/.test(line)) out.push(`${f}:${i + 1}`);
+    });
+  }
+  process.stdout.write([...new Set(out)].join(" "));
+')
+[ -z "$private_names" ] || fail "public_hygiene: a private repository of the organisation is named at ${private_names}"
 # The workflow table states the present, not a change ("new", "unchanged").
 if grep -Eq '^\| `.*\| (new;|new \||unchanged)' "$contrib"; then
   fail "ci_start_rule: the CONTRIBUTING workflow table must describe each workflow as it is, not as new or unchanged"
