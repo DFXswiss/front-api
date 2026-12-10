@@ -93,10 +93,16 @@ this repository keep such code out; the check catches what a review may
 overlook.
 
 The check parses every file of `src` and every `*.js` file of the built `dist`
-with the TypeScript parser and judges the syntax tree, so spacing, comments,
-string concatenation and escapes cannot hide what a rule looks for: names and
-string values are compared by their decoded text, and an identifier written
-with a `\u` escape is itself a violation. A file fails when it
+with the TypeScript parser and judges the syntax tree, so spacing, comments
+and escapes cannot hide a name or a single string literal: names and string
+values are compared by their decoded text, and an identifier written with a
+`\u` escape is itself a violation. The check does not evaluate expressions: a
+string assembled from parts (`+`, `join`, the parts of a template literal) or
+the source of a regular expression literal is not seen by the rules that
+compare string values, so the internal-name and forbidden-word rules miss a
+name assembled that way; code review covers those. Using an assembled name
+for module, global or environment access still needs a computed key
+(`a['constr' + 'uctor']`), which the check refuses. A file fails when it
 
 - imports anything except `typeorm`, `bignumber.js` and relative paths that
   stay inside the scanned directory (`src` for a file of `src`, `dist` for a
