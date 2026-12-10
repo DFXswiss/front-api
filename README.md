@@ -81,9 +81,14 @@ it. A path is a database route only while all three hold:
 2. `SQL_HOST` is set (with `SQL_PORT`, `SQL_DB`, `SQL_USERNAME`,
    `SQL_PASSWORD`, optional `SQL_SSL=true`; an incomplete set stops the boot);
 3. `FRONT_API_DB_ROUTES` names the path. `FRONT_API_DB_ROUTES` is a comma
-   list of exact paths, for example `/v1/country,/v1/language`. Unset or empty
-   names none. Entries other than `/v1/country` and `/v1/language` are
-   ignored and named in the boot log line `db routes: ...`.
+   list of exact paths; the value for this stage is
+   `/v1/country,/v1/language`. Unset or empty names none. Entries other than
+   `/v1/country` and `/v1/language` are ignored and named in the boot log line
+   `db routes: ...`.
+
+This stage switches only `/v1/country` and `/v1/language`. `/v1/asset` and
+`/v1/fiat` follow in a later step, each after its own shadow comparison; their
+mappers stay in `@dfx.swiss/api-core` until then.
 
 `FRONT_API_DB_ROUTES` can only narrow what the feature allows: it switches a
 route off (back to the cache) without a pull request, but it never switches a
