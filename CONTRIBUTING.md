@@ -130,7 +130,9 @@ workflow. `test` can also be started that way
 
 Control workflows build and test nothing and keep running by themselves:
 `a38 pr event`, `dfx pr guard`, `Release source branch` and `Auto Release PR`.
-Deploy workflows: `front-api DEV`, `front-api STG` and `front-api PRD`.
+Deploy workflows: `front-api DEV`, `front-api STG`, `front-api PRD` and
+`core publish` (the core package to npmjs on a push to `main` that changes
+`packages/core`; no group, never cancelled).
 
 How a pull request gets its checks: a draft runs nothing until Review 1 is
 done and a person or agent sets the label `ci`; then `test` runs, the guard
