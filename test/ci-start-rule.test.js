@@ -383,9 +383,8 @@ const GUARD_WORKFLOW_RUN = ['a38 pr event'];
 // inputs only when that file declares them (a branch created before the gate
 // has the old workflow without inputs).
 const GATE_READ = 'if ! gh api "repos/${REPO}/contents/.github/workflows/${wf}?ref=${head_sha}" >"$workdir/wf.json" 2>"$workdir/wf.err"; then';
-const GATE_INPUTS_CHECK = 'if awk "$inputs_awk" "$workdir/wf.yml"; then';
+const GATE_SKIP_CHECK = 'if ! awk "$inputs_awk" "$workdir/wf.yml"; then';
 const GATE_DISPATCH = 'gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"';
-const GATE_FALLBACK = 'gh workflow run "$wf" --repo "$REPO" --ref "$head_ref"';
 // The light workflow of develop before the gate (test/fixtures): its job runs
 // on a dispatch without inputs.
 const BEFORE_GATE_FIXTURE = path.join(__dirname, 'fixtures', 'test-yml-before-gate.yml');
@@ -686,8 +685,8 @@ function check(dir) {
           if (/\bgit\s+(clone|fetch|checkout)\b|\bgh\s+(pr\s+checkout|repo\s+clone)\b/.test(run)) fail('b', `${GATE} fetches code`);
           const lines = run.split('\n').map((l) => l.trim());
           const dispatches = lines.filter((l) => START_WORKFLOW_COMMAND.test(l));
-          if (JSON.stringify(dispatches) !== JSON.stringify([GATE_DISPATCH, GATE_FALLBACK]) || !lines.includes(GATE_READ) || !lines.includes(GATE_INPUTS_CHECK)) {
-            fail('b', `${GATE} must read the workflow at the head (${GATE_READ}), check its inputs (${GATE_INPUTS_CHECK}) and start workflows only with: ${GATE_DISPATCH} or ${GATE_FALLBACK}`);
+          if (JSON.stringify(dispatches) !== JSON.stringify([GATE_DISPATCH]) || !lines.includes(GATE_READ) || !lines.includes(GATE_SKIP_CHECK)) {
+            fail('b', `${GATE} must read the workflow at the head (${GATE_READ}), skip a file without the inputs (${GATE_SKIP_CHECK}) and start workflows only with: ${GATE_DISPATCH} (never without inputs)`);
           }
           if (!lines.includes('for wf in $LIGHT_WORKFLOWS; do')) fail('b', `${GATE} must dispatch in a loop over LIGHT_WORKFLOWS`);
           if (!lines.includes(GATE_HEAD_CHECK)) fail('b', `${GATE} must keep the head check: ${GATE_HEAD_CHECK}`);
@@ -941,7 +940,6 @@ const PERM = {
   customRead: { permission: 'read', role_name: 'write' },
 };
 const DISPATCH = `workflow run test.yml --repo DFXswiss/front-api --ref feature-x -f pr=5 -f head=${HEAD}`;
-const DISPATCH_OLD = 'workflow run test.yml --repo DFXswiss/front-api --ref feature-x';
 
 const GATE_CASES = [
   { name: 'review 1 of the head dispatches the light checks', pr: prJson(), comments: [comment(reviewBody())], dispatched: [DISPATCH] },
@@ -979,11 +977,11 @@ const GATE_CASES = [
   { name: 'a manual run finds the review among the comments', pr: prJson(), comments: [comment('hello'), comment(reviewBody())], manual: true, dispatched: [DISPATCH] },
   { name: 'a manual run without a review dispatches nothing', pr: prJson(), comments: [comment('hello')], manual: true, dispatched: [] },
   { name: 'a pull request number that is no number fails', pr: prJson(), comments: [], prNumber: '5;x', dispatched: [], exit: 1 },
-  { name: 'a branch with the develop light workflow before the gate gets one dispatch without inputs and a notice', pr: prJson(), comments: [comment(reviewBody())], wf: 'before-gate', dispatched: [DISPATCH_OLD], stdout: /::notice::feature-x predates the gate/ },
-  { name: 'a workflow with only the input pr gets a dispatch without inputs', pr: prJson(), comments: [comment(reviewBody())], wf: 'pr-only', dispatched: [DISPATCH_OLD] },
-  { name: 'a workflow that names head only outside workflow_dispatch gets a dispatch without inputs', pr: prJson(), comments: [comment(reviewBody())], wf: 'head-elsewhere', dispatched: [DISPATCH_OLD] },
-  { name: 'a workflow without workflow_dispatch is skipped with a notice', pr: prJson(), comments: [comment(reviewBody())], wf: 'no-dispatch', dispatched: [], stdout: /::notice::test\.yml on feature-x at a+ has no workflow_dispatch/ },
-  { name: 'a branch without the workflow file is skipped with a notice', pr: prJson(), comments: [comment(reviewBody())], wf: 'missing', dispatched: [], stdout: /::notice::feature-x has no \.github\/workflows\/test\.yml/ },
+  { name: 'a branch with the develop light workflow before the gate is skipped with the remedy (no dispatch without inputs)', pr: prJson(), comments: [comment(reviewBody())], wf: 'before-gate', dispatched: [], stdout: /::notice::test\.yml on feature-x at a+ declares no workflow_dispatch inputs pr and head .*take develop into the branch once, then post Review 1 for the new head/ },
+  { name: 'a workflow with only the input pr is skipped with the remedy', pr: prJson(), comments: [comment(reviewBody())], wf: 'pr-only', dispatched: [], stdout: /take develop into the branch once, then post Review 1 for the new head/ },
+  { name: 'a workflow that names head only outside workflow_dispatch is skipped with the remedy', pr: prJson(), comments: [comment(reviewBody())], wf: 'head-elsewhere', dispatched: [], stdout: /take develop into the branch once, then post Review 1 for the new head/ },
+  { name: 'a workflow without workflow_dispatch is skipped with the remedy', pr: prJson(), comments: [comment(reviewBody())], wf: 'no-dispatch', dispatched: [], stdout: /::notice::test\.yml on feature-x at a+ declares no workflow_dispatch inputs pr and head .*take develop into the branch once, then post Review 1 for the new head/ },
+  { name: 'a branch without the workflow file is skipped with the remedy', pr: prJson(), comments: [comment(reviewBody())], wf: 'missing', dispatched: [], stdout: /::notice::feature-x has no \.github\/workflows\/test\.yml.*take develop into the branch once, then post Review 1 for the new head/ },
   { name: 'a failed read of the workflow fails the gate', pr: prJson(), comments: [comment(reviewBody())], wf: 'read-error', dispatched: [], exit: 1 },
   { name: 'a refused dispatch fails the gate', pr: prJson(), comments: [comment(reviewBody())], fake: 'down', dispatched: [], exit: 1 },
 ];
@@ -1235,18 +1233,18 @@ const MUTATIONS = [
   { id: 'gate-pull-request', file: GATE_FILE, from: 'on:\n', to: 'on:\n  pull_request:\n    branches: [staging, main]\n', rule: 'c' },
   { id: 'gate-edited', file: GATE_FILE, from: 'types: [created]', to: 'types: [created, edited]', rule: 'c' },
   { id: 'gate-no-head-input', file: GATE_FILE, from: ' -f head="$head_sha"', to: '', rule: 'b' },
-  { id: 'gate-always-inputs', file: GATE_FILE, from: 'if awk "$inputs_awk" "$workdir/wf.yml"; then', to: 'if true; then', gate: true },
-  { id: 'gate-never-inputs', file: GATE_FILE, from: 'if awk "$inputs_awk" "$workdir/wf.yml"; then', to: 'if false; then', gate: true },
-  { id: 'gate-inputs-check-pin', file: GATE_FILE, from: 'if awk "$inputs_awk" "$workdir/wf.yml"; then', to: 'if awk "$inputs_awk" "$workdir/wf.json"; then', rule: 'b' },
-  { id: 'gate-inputs-pr-only', file: GATE_FILE, from: 'END { exit !(pr && head) }', to: 'END { exit !(pr) }', gate: true },
+  { id: 'gate-always-inputs', file: GATE_FILE, from: 'if ! awk "$inputs_awk" "$workdir/wf.yml"; then', to: 'if false; then', gate: true },
+  { id: 'gate-never-inputs', file: GATE_FILE, from: 'if ! awk "$inputs_awk" "$workdir/wf.yml"; then', to: 'if true; then', gate: true },
+    { id: 'gate-inputs-pr-only', file: GATE_FILE, from: 'END { exit !(pr && head) }', to: 'END { exit !(pr) }', gate: true },
   { id: 'gate-inputs-any-block', file: GATE_FILE, from: 'NF && in_wd && ind <= wd_ind { in_wd = 0 } ', to: '', gate: true },
-  { id: 'gate-no-dispatch-skip', file: GATE_FILE, from: `if ! grep -Eq '^[^#]*\\bworkflow_dispatch\\b' "$workdir/wf.yml"; then`, to: 'if false; then', gate: true },
-  { id: 'gate-dispatch-in-comment', file: GATE_FILE, from: `'^[^#]*\\bworkflow_dispatch\\b'`, to: `'workflow_dispatch'`, gate: true },
   { id: 'gate-missing-fails', file: GATE_FILE, from: `if grep -q 'HTTP 404' "$workdir/wf.err"; then`, to: 'if false; then', gate: true },
   { id: 'gate-read-error-skips', file: GATE_FILE, from: `if grep -q 'HTTP 404' "$workdir/wf.err"; then`, to: 'if true; then', gate: true },
   { id: 'gate-read-ref', file: GATE_FILE, from: '?ref=${head_sha}', to: '?ref=${head_ref}', rule: 'b' },
-  { id: 'gate-fallback-ref', file: GATE_FILE, from: '              gh workflow run "$wf" --repo "$REPO" --ref "$head_ref"\n', to: '              gh workflow run "$wf" --repo "$REPO" --ref develop\n', rule: 'b' },
-  { id: 'gate-fallback-no-notice', file: GATE_FILE, from: 'echo "::notice::${head_ref} predates the gate', to: 'echo "${head_ref} predates the gate', gate: true },
+  { id: 'gate-fallback-dispatch-back', file: GATE_FILE, from: '              continue\n            fi\n            gh workflow run', to: '              gh workflow run "$wf" --repo "$REPO" --ref "$head_ref"\n              continue\n            fi\n            gh workflow run', rule: 'b' },
+  { id: 'gate-fallback-dispatch-back-gate', file: GATE_FILE, from: '              continue\n            fi\n            gh workflow run', to: '              gh workflow run "$wf" --repo "$REPO" --ref "$head_ref"\n              continue\n            fi\n            gh workflow run', gate: true },
+  { id: 'gate-skip-check-pin', file: GATE_FILE, from: 'if ! awk "$inputs_awk" "$workdir/wf.yml"; then', to: 'if ! awk "$inputs_awk" "$workdir/wf.json"; then', rule: 'b' },
+  { id: 'gate-no-remedy', file: GATE_FILE, from: 'then post Review 1 for the new head (CONTRIBUTING.md', to: 'then wait (CONTRIBUTING.md', gate: true },
+  { id: 'gate-skip-no-notice', file: GATE_FILE, from: 'echo "::notice::${wf} on ${head_ref} at ${head_sha} declares no', to: 'echo "${wf} on ${head_ref} at ${head_sha} declares no', gate: true },
   { id: 'gate-swallow-error', file: GATE_FILE, from: '              cat "$workdir/wf.err" >&2\n              exit 1\n', to: '              cat "$workdir/wf.err" >&2\n', gate: true },
   // the develop light workflow before the gate (test/fixtures)
   { id: 'fixture-job-skips-dispatch', fixture: true, from: "    if: github.event_name != 'pull_request' || ", to: "    if: github.event_name == 'pull_request' && " },
@@ -1624,9 +1622,10 @@ function runConditionCases(dir) {
 
 // The light workflow of develop before the gate, which branches created before
 // it still carry: it has workflow_dispatch without the inputs pr and head, and
-// its one job runs on a dispatch (the first part of its condition,
-// `github.event_name != 'pull_request'`, is true there). The gate dispatches
-// it without inputs.
+// its one job would run on a dispatch (the first part of its condition,
+// `github.event_name != 'pull_request'`, is true there) without the head check
+// and in an old group, which is why the gate skips it (no dispatch without
+// inputs).
 function checkBeforeGateFixture(text) {
   const problems = [];
   const workflow = YAML.parse(text) ?? {};

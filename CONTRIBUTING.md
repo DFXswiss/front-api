@@ -134,24 +134,12 @@ When the branch moved between the gate's check and the dispatch (`inputs.head` i
 This costs seconds of a runner only in that race; the newer commit needs its own Review 1 comment.
 
 Before each dispatch the gate reads the light workflow file as the head has
-it (`gh api repos/<repo>/contents/.github/workflows/<file>?ref=<head sha>`),
-because a branch created before the gate still has the old light workflow,
-without the inputs `pr` and `head`, and GitHub refuses inputs a workflow does
-not declare (HTTP 422). It dispatches with `-f pr -f head` only when the
-`workflow_dispatch` block of that file declares both inputs; otherwise it
-dispatches without inputs and logs a notice that the branch predates the gate. The old
-light workflow of `develop` runs its job on a dispatch without inputs (its
-condition starts with `github.event_name != 'pull_request' ||`;
-`test/fixtures/test-yml-before-gate.yml` pins that file). A file without
-`workflow_dispatch`, or no file at the head, is skipped with a notice; any
-other failure to read the file or to dispatch fails the gate run. No merge of
-`develop` into such a branch is needed.
+it (`gh api repos/<repo>/contents/.github/workflows/<file>?ref=<head sha>`).
+The gate dispatches only a light workflow file whose `workflow_dispatch` declares the inputs `pr` and `head`, always with them; it never dispatches without inputs, because an older light workflow would run without the head check and in an old group that no newer commit cancels.
+Any other file (an older one without these inputs, one without `workflow_dispatch`, or no file at the head) is skipped with the notice to take `develop` into the branch once, then post Review 1 for the new head; any other failure to read the file or to dispatch fails the gate run.
 
-Old branches and required checks: on a branch created from `develop` before
-the gate, no required workflow is skipped. Its pull request events use the
-workflows of the merge with `develop` (no run before Review 1), and the gate
-dispatches its old `test`, whose job runs on that dispatch. Only a branch whose light workflow at the head has no `workflow_dispatch` (or no light workflow at all) never gets the required check `test`: the gate skips it with a notice.
-For such a branch the owner's order is to take `develop` into it once (a merge of `develop`); after that the gate dispatches as usual.
+Old branches and required checks: a branch created from `develop` before the gate has the old light workflow without these inputs, so the gate skips it and the required check `test` does not run on that branch. Its pull request events use the workflows of the merge with `develop` (no run before Review 1).
+For such a branch the owner's order is to take `develop` into it once (a merge of `develop`), then post Review 1 for the new head; after that the gate dispatches as usual.
 
 **How to start CI on a pull request:**
 

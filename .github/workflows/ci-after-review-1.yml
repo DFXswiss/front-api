@@ -19,7 +19,11 @@ name: ci after review 1
 # head with 0 defects and is no second run (no lane conformity-b or logic-b,
 # no blocks_merge), the pull request is open, its head is a branch of
 # this repository and (on a draft) it carries the label `ci`, it dispatches
-# every light workflow on the head branch with that head. A person can start it
+# every light workflow on the head branch with that head. It dispatches only a
+# light workflow file that, at the head, declares the workflow_dispatch inputs
+# pr and head; any other file (no inputs, no workflow_dispatch, missing) is
+# skipped with the notice to take develop once, then post Review 1 for the new
+# head. It never dispatches without inputs. A person can start it
 # by hand for a pull request (it then looks for such a comment among all
 # comments of the pull request).
 on:
@@ -125,28 +129,25 @@ jobs:
           # shellcheck disable=SC2016
           inputs_awk='/^[[:space:]]*#/ { next } { match($0, /^[[:space:]]*/); ind = RLENGTH } NF && in_wd && ind <= wd_ind { in_wd = 0 } in_wd && $1 == "pr:" { pr = 1 } in_wd && $1 == "head:" { head = 1 } /^[[:space:]]*workflow_dispatch:/ { in_wd = 1; wd_ind = ind } END { exit !(pr && head) }'
           for wf in $LIGHT_WORKFLOWS; do
-            # Read the light workflow as the head has it: a branch created
-            # before this gate has the old one, without inputs.
+            # Read the light workflow as the head has it. Only a file whose
+            # workflow_dispatch declares the inputs pr and head is dispatched
+            # (it carries the head check and the light group); any other file
+            # (an older one without these inputs, one without
+            # workflow_dispatch, or none) is skipped with the remedy.
+            remedy="take develop into the branch once, then post Review 1 for the new head (CONTRIBUTING.md, CI start rule)"
             if ! gh api "repos/${REPO}/contents/.github/workflows/${wf}?ref=${head_sha}" >"$workdir/wf.json" 2>"$workdir/wf.err"; then
               if grep -q 'HTTP 404' "$workdir/wf.err"; then
-                echo "::notice::${head_ref} has no .github/workflows/${wf} at ${head_sha}; ${wf} not dispatched. Take develop into the branch once (CONTRIBUTING.md, CI start rule)."
+                echo "::notice::${head_ref} has no .github/workflows/${wf} at ${head_sha}; ${wf} not dispatched: ${remedy}."
                 continue
               fi
               cat "$workdir/wf.err" >&2
               exit 1
             fi
             jq -r '.content' "$workdir/wf.json" | base64 -d >"$workdir/wf.yml"
-            if ! grep -Eq '^[^#]*\bworkflow_dispatch\b' "$workdir/wf.yml"; then
-              echo "::notice::${wf} on ${head_ref} at ${head_sha} has no workflow_dispatch; not dispatched. Take develop into the branch once (CONTRIBUTING.md, CI start rule)."
+            if ! awk "$inputs_awk" "$workdir/wf.yml"; then
+              echo "::notice::${wf} on ${head_ref} at ${head_sha} declares no workflow_dispatch inputs pr and head (the branch predates the gate); not dispatched: ${remedy}."
               continue
             fi
-            if awk "$inputs_awk" "$workdir/wf.yml"; then
-              gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"
-              echo "Dispatched ${wf} on ${head_ref} for ${head_sha} (#${PR})."
-            else
-              # The old light workflow runs its job on workflow_dispatch.
-              echo "::notice::${head_ref} predates the gate: its ${wf} declares no inputs pr and head; dispatched it without inputs."
-              gh workflow run "$wf" --repo "$REPO" --ref "$head_ref"
-              echo "Dispatched ${wf} on ${head_ref} without inputs (#${PR})."
-            fi
+            gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"
+            echo "Dispatched ${wf} on ${head_ref} for ${head_sha} (#${PR})."
           done

@@ -284,8 +284,6 @@ grep -Fq 'When the branch moved between the gate'"'"'s check and the dispatch (`
 grep -Fq 'This costs seconds of a runner only in that race; the newer commit needs its own Review 1 comment.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the cost of the race"
 grep -Fq 'That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the exact keys of the first step"
 # Old branches: when the required check would never run, and the remedy.
-grep -Fq 'Only a branch whose light workflow at the head has no `workflow_dispatch` (or no light workflow at all) never gets the required check `test`: the gate skips it with a notice.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say when an old branch never gets the required check"
-grep -Fq "For such a branch the owner's order is to take \`develop\` into it once (a merge of \`develop\`); after that the gate dispatches as usual." "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the remedy for such an old branch"
 # The rule is stated without decision dates.
 ci_sections=$(awk '/^### CI start rule$/ { on = 1 } /^## Git & PRs$/ { on = 0 } on' "$contrib")
 if grep -Eq '20[0-9]{2}-[0-9]{2}-[0-9]{2}' <<<"$ci_sections"; then
@@ -312,11 +310,14 @@ grep -Fq 'gh workflow run ci-after-review-1.yml -f pr=<number>' "$contrib" || fa
 # for the reversed order; no labeled trigger and no schedule replace it.
 grep -Fq 'The order is binding on a draft: set the label `ci` first, then post the Review 1 comment.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the binding order label ci, then Review 1"
 grep -Fq 'If the order was reversed, a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<number>`) or posts the Review 1 comment again.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the remedy for the reversed order"
-# A branch created before the gate: one dispatch without inputs after HTTP 422.
-grep -Fq 'dispatches without inputs and logs a notice that the branch predates the gate' "$contrib" || fail "ci_start_rule: CONTRIBUTING must document the dispatch fallback for branches that predate the gate"
+# Only files with the inputs pr and head are dispatched; never without inputs.
+grep -Fq 'The gate dispatches only a light workflow file whose `workflow_dispatch` declares the inputs `pr` and `head`, always with them; it never dispatches without inputs' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the gate never dispatches without inputs"
+grep -Fq 'is skipped with the notice to take `develop` into the branch once, then post Review 1 for the new head' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the remedy notice for a skipped file"
+grep -Fq "For such a branch the owner's order is to take \`develop\` into it once (a merge of \`develop\`), then post Review 1 for the new head" "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the remedy for an old branch"
+if grep -Fq 'dispatches without inputs and logs' "$contrib"; then
+  fail "ci_start_rule: CONTRIBUTING must not describe a dispatch without inputs"
+fi
 grep -Fq '(`gh api repos/<repo>/contents/.github/workflows/<file>?ref=<head sha>`)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the gate reads the light workflow at the head"
-grep -Fq '`workflow_dispatch`, or no file at the head, is skipped with a notice' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say a workflow without workflow_dispatch is skipped"
-grep -Fq '`develop` into such a branch is needed.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say that no develop merge is needed for an old branch"
 grep -Fq 'gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual light command"
 if grep -E '^  group:.*github\.sha' "$test_wf"; then
   fail "ci_workflows: test.yml: a group per commit never cancels the run of an older commit"
