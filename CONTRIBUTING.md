@@ -104,9 +104,9 @@ repository:
    pull-request CI workflow has one concurrency group per pull request with
    `cancel-in-progress: true`, and a newer push to `develop`, `staging` or
    `main` cancels the older run of that branch. The deploy workflows
-   (`front-api DEV`, `front-api STG`, `front-api PRD`) are never cancelled:
-   `front-api STG` queues in its group `front-api-stg`
-   (`cancel-in-progress: false`), DEV and PRD have no group. The control
+   (`front-api DEV`, `front-api STG`, `front-api PRD`, `core publish`) are
+   never cancelled: `front-api STG` queues in its group `front-api-stg`
+   (`cancel-in-progress: false`), DEV, PRD and `core publish` have no group. The control
    workflows `dfx pr guard` and `Auto Release PR` are serialized by design
    (`cancel-in-progress: false`).
 
