@@ -80,8 +80,14 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   `test` run starts no guard run (the guard's `workflow_run` names only the
   event signal, the owner's lean-CI rule of 2026-12-09): the sweep at minutes
   17 and 47 of each hour picks it up.
-- A push to `staging` starts `test` (3, a group of its own), `front-api STG`
-  (2, may queue: 2 + 2) and `Auto Release PR`.
+- A push to `staging` starts `test` (3; a newer push to the same branch
+  cancels the older run), `front-api STG` (2, may queue: 2 + 2) and `Auto
+  Release PR`.
+- `test`, `a38 pr event` and `Release source branch` have one concurrency
+  group per workflow and pull request or branch, never per commit, with
+  `cancel-in-progress: true`: a newer commit cancels every run of the older
+  one, and the run of the head is never cancelled. The deploy workflows and
+  `Auto Release PR` never cancel a run.
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4).
 - After a published image, the image jobs notify the deployment environment
@@ -95,10 +101,11 @@ their `pull_request` runs are created and held for approval: a person clicks
 "Approve workflows to run" on the release pull request before the merge,
 which is a human decision anyway.
 
-A slow job is made faster, not given a higher limit. Each push to a branch
-has a `test` group of its own (branch and commit), so push runs do not queue,
-also when one commit reaches `develop` and `main`. Arm `ci_workflows` pins
-the exact limit of every job.
+A slow job is made faster, not given a higher limit. Each pushed branch has
+a `test` group of its own (never one per commit): a newer push to the same
+branch cancels the older run, and one commit that reaches `develop` and
+`main` runs once per branch. Arm `ci_workflows` pins the exact limit of every
+job and these groups.
 
 The job that runs pull request code (`test`) reads no secret, gets a
 read-only token (`contents: read`) and checks out without persisted
