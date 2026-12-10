@@ -90,6 +90,7 @@ workflow of this repository:
 4. A newer commit cancels everything of the older one at once (the light
    group below). The deploy workflows keep their serialization.
    No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
+   Limits GitHub sets (see the canceller below): a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller, and a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end.
 5. Two exceptions, and no other:
    - The release pull requests `develop` → `staging` and `staging` → `main`,
      opened by the release automation from this repository's own branches.
@@ -207,7 +208,7 @@ Each workflow and its decision:
 |---|---|---|
 | `test` (`test.yml`), light | only by the gate (`workflow_dispatch` of the head), and on the release pull requests | no `pull_request` trigger for ordinary pull requests; `pull_request` only into `staging` and `main`, and its job checks the release head; push to `develop`, `staging`, `main`; no `labeled` trigger |
 | `ci after review 1` (`ci-after-review-1.yml`), gate | on a Review 1 comment (job skipped for every other comment) | new; dispatches the light workflows, only for a pull request into `develop` |
-| `cancel older test run` (`cancel-light-test.yml`), canceller | on the close of a pull request, and on a push to other branches; its job is always skipped (no runner) | new; enters the light group so a newer commit or the close cancels the light run |
+| `cancel older test run` (`cancel-light-test.yml`), canceller | on the close of a pull request, and on a push to other branches; its job is always skipped (no runner) | new; enters the light group so a newer commit or the close cancels the light run (not while a pull request has a merge conflict: GitHub then starts no `pull_request` run) |
 | `a38 pr event` (`a38-pr-event.yml`), control | release pull requests only | `pull_request` only into `staging` and `main`, and its job checks the release head; its first step repeats that check case-sensitively and fails a case-variant head (seconds, no checkout, no guard run follows); an ordinary pull request into `develop` gets no run |
 | `dfx pr guard` (`a38-guard.yml`), control | comments with a marker it consumes, of a human poster with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR` or of the platform App `dfx-agent[bot]` (user type `Bot`, any association); the successful event signal of a release pull request | job `if:` skips every other comment and every other `workflow_run`; its job-level concurrency keeps a skipped run out of the queue; schedule and dispatch stay |
 | `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | unchanged: it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception submitted to the owner for confirmation); an ordinary pull request into `develop` never starts it |
@@ -260,10 +261,12 @@ request by its number (so a fork branch named like a branch of this
 repository never cancels its runs). A pull request whose head is `develop`, `staging` or `main` is keyed by its number as well (`branch-pr:<number>`), so its close never cancels the push run of that branch.
 The pull request keys (`release-pr:<number>`, `fork-pr:<number>`, `branch-pr:<number>`) use `:`, which Git forbids in branch names, so no branch shares a group with a pull request.
 GitHub compares concurrency group names without case: branches whose names differ only in case share one light group and cancel each other's runs, so no two branch names may differ only in case, and no branch may be a case variant of `develop`, `staging` or `main` (for example `Develop`), whose runs would share the group of that long-lived branch.
-Exception: a pull request that GitHub reports as conflicting starts no `pull_request` run, so closing it does not fire the canceller; its light run is then cancelled only by a push to its branch or by a newer dispatch of `test` on that branch (both use the branch's group). The group:
+Exception: a pull request that GitHub reports as conflicting starts no `pull_request` run, so closing it does not fire the canceller; its light run is then cancelled only by a push to its branch or by a newer dispatch of `test` on that branch (both use the branch's group).
+Exception for release pull requests: GitHub starts no `pull_request` run while a pull request has a merge conflict, so when a newer commit on `develop` or `staging` leaves a release pull request conflicted, no `synchronize` run joins its groups (`test` in `release-pr:<number>`, `a38 pr event` and `Release source branch` per pull request); the older runs go on to their end, and their check runs stay on the old head, where they count for nothing on the new one. The release pull request gets its runs again once the conflict is resolved.
+The group:
 `light-test-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr:{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr:{0}', github.event.pull_request.number) || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr:{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}`
 with `cancel-in-progress: true`. Its canceller (`cancel-light-test.yml`)
-runs on `push` with `branches-ignore: [develop, staging, main]` and on `pull_request` with `types: [closed]`, so a newer commit and the close of a pull request both cancel its light run; it has exactly
+runs on `push` with `branches-ignore: [develop, staging, main]` and on `pull_request` with `types: [closed]`, so a newer commit and the close of a pull request both cancel its light run (within the two conflict limits above); it has exactly
 the same group with `cancel-in-progress: true` and one job skipped by
 `if: false`, whose name is no required check name (a skipped required check
 counts as passed). A new light workflow is added to the gate's
@@ -335,7 +338,7 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   request); `a38 pr event` and `Release source branch` have one group per
   workflow and pull request; all with `cancel-in-progress: true`: a newer
   commit cancels every run of the older one, and the run of the head is
-  never cancelled. The deploy workflows and `Auto Release PR` never cancel a
+  never cancelled, except while a pull request has a merge conflict: GitHub then starts no `pull_request` run, so the older runs of a conflicted release pull request go on to their end (see the canceller limits above). The deploy workflows and `Auto Release PR` never cancel a
   run; the guard queues per head and never cancels.
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4); the canceller 1 (always

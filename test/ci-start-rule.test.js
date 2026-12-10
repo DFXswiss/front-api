@@ -1036,7 +1036,10 @@ function check(dir) {
       }
     } else {
       // d) other pull request or push workflows: one group per pull request
-      //    or ref, a newer commit cancels the older run
+      //    or ref, a newer commit cancels the older run (not while a pull
+      //    request has a merge conflict: GitHub then starts no pull_request
+      //    run, so the older run of a conflicted release pull request ends on
+      //    its own; CONTRIBUTING.md, the canceller limits)
       const prTriggers = triggerNames.filter((t) => t.startsWith('pull_request'));
       const needsGroup = (prTriggers.length > 0 || 'push' in triggers) && !isDeploy && !SERIALIZED_CONTROL.has(file);
       if (needsGroup) {

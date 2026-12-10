@@ -207,7 +207,9 @@ for file in "${workflows[@]}"; do
 done
 grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
 # A newer commit cancels every run of the older one, for pull_request and push:
-# one group per workflow and pull request or branch, never per commit.
+# one group per workflow and pull request or branch, never per commit. Limit:
+# GitHub starts no pull_request run while a pull request has a merge conflict,
+# so the older runs of a conflicted release pull request go on to their end.
 for file in "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_root/.github/workflows/release-source-branch.yml"; do
   base=$(basename "$file")
   grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older run"
@@ -252,8 +254,18 @@ A new commit voids it until a Review 1 comment names the new head.
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a person's explicit order). No suite is deleted; each stays runnable by hand.
 4. A newer commit cancels everything of the older one at once (the light group below). The deploy workflows keep their serialization.
 No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
+Limits GitHub sets (see the canceller below): a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller, and a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end.
 5. Two exceptions, and no other:
 - The release pull requests `develop` → `staging` and `staging` → `main`, opened by the release automation from this repository's own branches. By the rules of this repository they get no review comments, so they keep their light checks automatically, with no Review 1 comment and no label.
+SENTENCES
+while IFS= read -r sentence; do
+  [ -n "$sentence" ] || continue
+  grep -Fq -- "$sentence" <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must state the conflicted release pull request limit: ${sentence}"
+done <<'SENTENCES'
+Exception for release pull requests: GitHub starts no `pull_request` run while a pull request has a merge conflict, so when a newer commit on `develop` or `staging` leaves a release pull request conflicted, no `synchronize` run joins its groups (`test` in `release-pr:<number>`, `a38 pr event` and `Release source branch` per pull request); the older runs go on to their end, and their check runs stay on the old head, where they count for nothing on the new one.
+never cancelled, except while a pull request has a merge conflict: GitHub then starts no `pull_request` run, so the older runs of a conflicted release pull request go on to their end
+so a newer commit or the close cancels the light run (not while a pull request has a merge conflict: GitHub then starts no `pull_request` run)
+so a newer commit and the close of a pull request both cancel its light run (within the two conflict limits above)
 SENTENCES
 while IFS= read -r sentence; do
   [ -n "$sentence" ] || continue
