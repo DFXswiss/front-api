@@ -44,9 +44,12 @@ when the head is this repository's `staging`, and each only as the automatic
 release PR. A manually opened PR into `staging` or `main` is fail — that part
 is a reviewer check, not CI. Job `Release source branch` enforces only that
 the head is the previous branch of the release path in this repository (not a
-fork), and for `main` that `staging` carries no non-merge commit outside
-`main` and `develop`. It cannot tell an automatic release PR from a manual
-one.
+fork), for `main` that `staging` carries no non-merge commit outside
+`main` and `develop`, and that head and base have exactly one merge base
+(for `main` also: no `main` commit outside `staging` but its release merges;
+`scripts/release-ancestry.sh`). It cannot tell an automatic release PR from a
+manual one. GitHub starts no run of it while it reports the pull request as
+conflicting; the failing `Auto Release PR` run is the signal then.
 
 ## 4. Mergeable, no conflicts
 

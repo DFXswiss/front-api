@@ -146,8 +146,12 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   release merge of `staging`. GitHub judges a pull request against one merge
   base; with two (for example after `staging` was recreated from `main` while
   releases still went `develop` -> `main`) it may report a conflict for content
-  that merges cleanly (DFXswiss/app#1854). `auto-release-pr.yaml` runs the same
-  script before it handles a pair and fails loudly when it does not hold. The
+  that merges cleanly (DFXswiss/app#1854). GitHub starts no `pull_request`
+  run while it reports a pull request as conflicting, so in that state the
+  check has no run (a missing required check blocks the merge; it does not
+  pass). The signal then is `auto-release-pr.yaml`: it runs the same script
+  on every push to `develop` or `staging`, before it handles a pair, and its
+  run fails loudly when the script does not hold. The
   repair the script prints is a merge commit built locally (`git merge
   origin/main` on a branch of `staging`, merged into `staging` through a pull
   request), because a pull request between the two branches on GitHub shows
