@@ -37,7 +37,9 @@
 //      bases and types, crons, workflow_run sources, manual input names)
 //      differs from TRIGGER_ALLOWLIST, an unlisted workflow starts other than
 //      by hand, or any workflow uses status, check_suite, check_run,
-//      merge_group, pull_request_target or pull_request_review(_comment).
+//      merge_group, pull_request_target or pull_request_review(_comment);
+//   i) a whole-file-pinned control workflow (gate, canceller, guard, a38 pr
+//      event, release source branch) differs from its pinned content hash.
 // A new heavy suite is a workflow with `on: workflow_dispatch` (and
 // workflow_call) only; it needs no entry here.
 //
@@ -398,6 +400,7 @@ const GATE_RUN = [
   "head_sha=$(jq -r '.head.sha' \"$workdir/pr.json\")",
   "head_ref=$(jq -r '.head.ref' \"$workdir/pr.json\")",
   "head_repo=$(jq -r '.head.repo.full_name // \"\"' \"$workdir/pr.json\")",
+  "base_ref=$(jq -r '.base.ref' \"$workdir/pr.json\")",
   "has_ci=$(jq -r 'any(.labels[]; .name | ascii_downcase == \"ci\")' \"$workdir/pr.json\")",
   "if [ \"$state\" != \"open\" ]; then",
   "  echo \"::notice::Pull request #${PR} is ${state}; nothing dispatched.\"",
@@ -405,6 +408,13 @@ const GATE_RUN = [
   "fi",
   "if [ \"$head_repo\" != \"$REPO\" ]; then",
   "  echo \"::notice::Pull request #${PR} comes from ${head_repo:-a deleted repository}; a fork gets no dispatch; a person takes the change over by a reviewed new commit (CONTRIBUTING.md, CI start rule).\"",
+  "  exit 0",
+  "fi",
+  "# Only pull requests into develop: the light group of a dispatch is",
+  "# the head branch, and only for base develop does the close of the",
+  "# pull request use that group and cancel the run.",
+  "if [ \"$base_ref\" != \"develop\" ]; then",
+  "  echo \"::notice::Pull request #${PR} targets ${base_ref}, not develop; the gate dispatches light checks only for pull requests into develop (CONTRIBUTING.md, CI start rule).\"",
   "  exit 0",
   "fi",
   "if [ -n \"${COMMENT_ID}\" ]; then",
@@ -544,6 +554,18 @@ function canonicalTriggers(triggers) {
 const MANUAL_TRIGGERS_FOR_SHAPE = new Set(['workflow_dispatch', 'workflow_call']);
 
 const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
+// i) The stable control workflow files, pinned as whole files: the SHA-256 of
+//    their content with whitespace normalised. Any change, also of a comment,
+//    needs a visible update of this table in the same pull request. test.yml
+//    keeps its structural checks instead.
+const FILE_PINS = {
+  'ci-after-review-1.yml': '0be1bb6d3822dbc7f12173be13015ceaf210f4db7b9551bf6cbbb296d846c268',
+  'cancel-light-test.yml': '921c3c25c7d82c04d09ac83a7cfdee9a2932e89f50e6e1599cabbf8dc2867cad',
+  'a38-guard.yml': '91e098fd554095b1ce424e157e3377b89fec19b22687f64cc1af95e61bf4b52e',
+  'a38-pr-event.yml': 'cd70de7573294d5b9e214482ff4ed246cfcc07efa5fe9b051e876947d7d8b8e0',
+  'release-source-branch.yml': '803904692506a04ef821aa87932937d87d54b1ac881a26f3aa89f04609e355eb',
+};
+const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
 // A condition value as written: without ${{ it is an expression; with ${{ it
 // must be exactly ${{ ... }}, nothing before or after (not even a space or the
 // newline of a block scalar) and no further ${{ or }} inside.
@@ -991,6 +1013,14 @@ function check(dir) {
     const cancellers = Object.entries(CANCELLERS).filter(([, light]) => light === lightFile).map(([c]) => c);
     if (cancellers.length !== 1 || !files.includes(cancellers[0])) fail('g', `${lightFile} needs exactly one canceller workflow`);
   }
+  // i) the pinned control files, as whole files
+  for (const [pinned, hash] of Object.entries(FILE_PINS)) {
+    if (!files.includes(pinned)) {
+      fail('i', `${pinned} is pinned as a whole file but does not exist`);
+    } else if (contentHash(parsed[pinned].text) !== hash) {
+      fail('i', `${pinned} differs from its pinned content (normalised SHA-256 ${contentHash(parsed[pinned].text)}, pinned ${hash}); a change needs a visible update of FILE_PINS`);
+    }
+  }
   // h) every allowlisted workflow exists
   for (const listed of Object.keys(TRIGGER_ALLOWLIST)) {
     if (!files.includes(listed)) fail('h', `${listed} is in the trigger allowlist but does not exist`);
@@ -1009,9 +1039,10 @@ const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
 const reviewBody = ({ head = HEAD, defects = 0, title = 'First review with Review session 0193', marker = true, extra = '' } = {}) =>
   `${marker ? '<!-- A38-REVIEW:v1 -->\n' : ''}## ${title}\n\nNo defects.\n\n<details>\n\n\`\`\`json\n{"schema":"a38-review/v2","head":"${head}","defects":${defects}${extra}}\n\`\`\`\n</details>\n${marker ? '<!-- A38-REVIEW:v1 -->' : ''}`;
-const prJson = ({ state = 'open', draft = false, labels = [], repo = 'DFXswiss/front-api' } = {}) => ({
+const prJson = ({ state = 'open', draft = false, labels = [], repo = 'DFXswiss/front-api', base = 'develop' } = {}) => ({
   state,
   draft,
+  base: { ref: base },
   head: { sha: HEAD, ref: 'feature-x', repo: repo === null ? null : { full_name: repo } },
   labels: labels.map((name) => ({ name })),
 });
@@ -1060,6 +1091,9 @@ const GATE_CASES = [
   { name: 'a manual run skips a review without permission and finds one with it', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR', 'carol'), comment(reviewBody())], perms: { carol: PERM.read, alice: PERM.write }, manual: true, dispatched: [DISPATCH] },
   { name: 'a draft without ci dispatches nothing', pr: prJson({ draft: true, labels: ['bug'] }), comments: [comment(reviewBody())], dispatched: [] },
   { name: 'a draft with CI dispatches', pr: prJson({ draft: true, labels: ['CI'] }), comments: [comment(reviewBody())], dispatched: [DISPATCH] },
+  { name: 'a stacked pull request into a feature base dispatches nothing', pr: prJson({ base: 'feature-base' }), comments: [comment(reviewBody())], dispatched: [], stdout: /targets feature-base, not develop/ },
+  { name: 'a pull request into staging dispatches nothing', pr: prJson({ base: 'staging' }), comments: [comment(reviewBody())], dispatched: [], stdout: /targets staging, not develop/ },
+  { name: 'a pull request into main dispatches nothing', pr: prJson({ base: 'main' }), comments: [comment(reviewBody())], dispatched: [] },
   { name: 'a closed pull request dispatches nothing', pr: prJson({ state: 'closed' }), comments: [comment(reviewBody())], dispatched: [] },
   { name: 'a fork dispatches nothing', pr: prJson({ repo: 'someone/front-api' }), comments: [comment(reviewBody())], dispatched: [] },
   { name: 'a deleted fork dispatches nothing', pr: prJson({ repo: null }), comments: [comment(reviewBody())], dispatched: [] },
@@ -1270,6 +1304,16 @@ const MUTATIONS = [
   { id: 'light-head-step-if-padded', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: '      - name: Require the dispatched head to be the branch head\n        if: " ${{ true }}"\n', rule: 'c' },
   // the light job depends on nothing
   { id: 'light-job-needs', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    needs: [lint]\n', rule: 'b' },
+  // the gate dispatches only for pull requests into develop
+  { id: 'gate-any-base', file: GATE_FILE, from: 'if [ "$base_ref" != "develop" ]; then', to: 'if false; then', gate: true },
+  { id: 'gate-base-staging-too', file: GATE_FILE, from: 'if [ "$base_ref" != "develop" ]; then', to: 'if [ "$base_ref" != "develop" ] && [ "$base_ref" != "staging" ]; then', gate: true },
+  { id: 'gate-any-base-static', file: GATE_FILE, from: 'if [ "$base_ref" != "develop" ]; then', to: 'if false; then', rule: 'b' },
+  // i) one change per whole-file-pinned control workflow (even a comment)
+  { id: 'pin-gate-file', file: GATE_FILE, from: 'name: ci after review 1\n', to: 'name: ci after review 1\n# changed\n', rule: 'i' },
+  { id: 'pin-canceller-file', file: 'cancel-light-test.yml', from: 'name: cancel older test run\n', to: 'name: cancel older test run\n# changed\n', rule: 'i' },
+  { id: 'pin-guard-file', file: 'a38-guard.yml', from: 'name: dfx pr guard\n', to: 'name: dfx pr guard\n# changed\n', rule: 'i' },
+  { id: 'pin-event-file', file: 'a38-pr-event.yml', from: 'name: a38 pr event\n', to: 'name: a38 pr event\n# changed\n', rule: 'i' },
+  { id: 'pin-release-source-file', file: 'release-source-branch.yml', from: 'name: Release source branch\n', to: 'name: Release source branch\n# changed\n', rule: 'i' },
   // partial-check bypasses (app exhaustive pass 14): the whole gate run text is pinned
   { id: 'gate-light-list-append', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          LIGHT_WORKFLOWS+=" heavy.yml"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
   { id: 'gate-api-rerun-f', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh api "repos/${REPO}/actions/runs/1/rerun" -f x=1\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },

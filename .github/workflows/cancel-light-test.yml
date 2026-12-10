@@ -2,9 +2,12 @@ name: cancel older test run
 
 # Canceller of the light workflow test.yml (CONTRIBUTING.md, CI start rule): a
 # push to a branch other than develop, staging and main, and the close of a
-# pull request, enter the concurrency group of test.yml for that branch (or
-# release pull request) with cancel-in-progress, so a newer commit or the
-# close cancels the light run at once. Its only job is skipped by `if: false`
+# pull request, enter the concurrency group of test.yml for that branch (or,
+# for a pull request of a fork, into a base other than develop or with head
+# develop, staging or main, the key of its number) with cancel-in-progress, so
+# a newer commit or the close cancels the light run at once. The gate
+# dispatches only for pull requests into develop, whose close uses the branch
+# group. Its only job is skipped by `if: false`
 # and takes no runner. Its name is no required check name (a skipped required
 # check counts as passed).
 on:
