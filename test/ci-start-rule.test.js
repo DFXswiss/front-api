@@ -440,6 +440,16 @@ const GATE_RUN = [
   "  echo \"::notice::Pull request #${PR} targets ${base_ref}, not develop; the gate dispatches light checks only for pull requests into develop (CONTRIBUTING.md, CI start rule).\"",
   "  exit 0",
   "fi",
+  "# No back-merge: a head develop, staging or main (in any case, as",
+  "# GitHub compares group names without case) would run in the push",
+  "# group of that branch, which the close of the pull request",
+  "# (branch-pr:<n>) does not cancel.",
+  "case \"${head_ref,,}\" in",
+  "  develop | staging | main)",
+  "    echo \"::notice::Pull request #${PR} has the head ${head_ref}; the gate dispatches no light checks for a head develop, staging or main (CONTRIBUTING.md, CI start rule).\"",
+  "    exit 0",
+  "    ;;",
+  "esac",
   "if [ -n \"${COMMENT_ID}\" ]; then",
   "  gh api \"repos/${REPO}/issues/comments/${COMMENT_ID}\" | jq '[.]' >\"$workdir/comments.json\"",
   "else",
@@ -582,7 +592,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    needs a visible update of this table in the same pull request. test.yml
 //    keeps its structural checks instead.
 const FILE_PINS = {
-  'ci-after-review-1.yml': 'c1ebf33a3875ed50aabfa1baa11e4cbfa391b62cd13bd2c4b5d12b8ab968a800',
+  'ci-after-review-1.yml': 'dd900fe1d4786a699264ac277aa6d52cb4bc9c456878d1ab785d451f1befd888',
   'cancel-light-test.yml': '921c3c25c7d82c04d09ac83a7cfdee9a2932e89f50e6e1599cabbf8dc2867cad',
   'a38-guard.yml': '91e098fd554095b1ce424e157e3377b89fec19b22687f64cc1af95e61bf4b52e',
   'a38-pr-event.yml': 'cd70de7573294d5b9e214482ff4ed246cfcc07efa5fe9b051e876947d7d8b8e0',
@@ -1069,11 +1079,11 @@ const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
 const reviewBody = ({ head = HEAD, defects = 0, title = 'First review with Review session 0193', marker = true, extra = '' } = {}) =>
   `${marker ? '<!-- A38-REVIEW:v1 -->\n' : ''}## ${title}\n\nNo defects.\n\n<details>\n\n\`\`\`json\n{"schema":"a38-review/v2","head":"${head}","defects":${defects}${extra}}\n\`\`\`\n</details>\n${marker ? '<!-- A38-REVIEW:v1 -->' : ''}`;
-const prJson = ({ state = 'open', draft = false, labels = [], repo = 'DFXswiss/front-api', base = 'develop' } = {}) => ({
+const prJson = ({ state = 'open', draft = false, labels = [], repo = 'DFXswiss/front-api', base = 'develop', ref = 'feature-x' } = {}) => ({
   state,
   draft,
   base: { ref: base },
-  head: { sha: HEAD, ref: 'feature-x', repo: repo === null ? null : { full_name: repo } },
+  head: { sha: HEAD, ref, repo: repo === null ? null : { full_name: repo } },
   labels: labels.map((name) => ({ name })),
 });
 const comment = (body, association = 'MEMBER', login = 'alice', type = 'User') => ({ id: 77, body, author_association: association, user: { login, type } });
@@ -1124,6 +1134,12 @@ const GATE_CASES = [
   { name: 'a stacked pull request into a feature base dispatches nothing', pr: prJson({ base: 'feature-base' }), comments: [comment(reviewBody())], dispatched: [], stdout: /targets feature-base, not develop/ },
   { name: 'a pull request into staging dispatches nothing', pr: prJson({ base: 'staging' }), comments: [comment(reviewBody())], dispatched: [], stdout: /targets staging, not develop/ },
   { name: 'a pull request into main dispatches nothing', pr: prJson({ base: 'main' }), comments: [comment(reviewBody())], dispatched: [] },
+  { name: 'a back-merge with head develop dispatches nothing', pr: prJson({ ref: 'develop' }), comments: [comment(reviewBody())], dispatched: [], stdout: /::notice::Pull request #5 has the head develop; the gate dispatches no light checks for a head develop, staging or main/ },
+  { name: 'a back-merge with head staging dispatches nothing', pr: prJson({ ref: 'staging' }), comments: [comment(reviewBody())], dispatched: [], stdout: /has the head staging;/ },
+  { name: 'a back-merge with head main dispatches nothing', pr: prJson({ ref: 'main' }), comments: [comment(reviewBody())], dispatched: [], stdout: /has the head main;/ },
+  { name: 'a head Staging (case variant) dispatches nothing', pr: prJson({ ref: 'Staging' }), comments: [comment(reviewBody())], dispatched: [], stdout: /has the head Staging;/ },
+  { name: 'a head DEVELOP (case variant) dispatches nothing', pr: prJson({ ref: 'DEVELOP' }), comments: [comment(reviewBody())], dispatched: [], stdout: /has the head DEVELOP;/ },
+  { name: 'a head named develop-fix dispatches', pr: prJson({ ref: 'develop-fix' }), comments: [comment(reviewBody())], dispatched: [DISPATCH.replace('--ref feature-x', '--ref develop-fix')] },
   { name: 'a closed pull request dispatches nothing', pr: prJson({ state: 'closed' }), comments: [comment(reviewBody())], dispatched: [] },
   { name: 'a fork dispatches nothing', pr: prJson({ repo: 'someone/front-api' }), comments: [comment(reviewBody())], dispatched: [] },
   { name: 'a deleted fork dispatches nothing', pr: prJson({ repo: null }), comments: [comment(reviewBody())], dispatched: [] },
@@ -1335,6 +1351,13 @@ const MUTATIONS = [
   { id: 'cond-light-pr-this-repo-from-head', file: 'test.yml', from: 'THIS_REPO: ${{ github.repository }}', to: 'THIS_REPO: ${{ github.event.pull_request.head.repo.full_name }}', cond: true },
   { id: 'light-pr-this-repo-from-head', file: 'test.yml', from: 'THIS_REPO: ${{ github.repository }}', to: 'THIS_REPO: ${{ github.event.pull_request.head.repo.full_name }}', rule: 'b' },
   { id: 'cond-light-pr-no-exit', file: 'test.yml', from: "branch names are case-sensitive).\"\n                exit 1\n", to: "branch names are case-sensitive).\"\n", cond: true },
+  // the gate refuses a back-merge head develop, staging or main, in any case
+  { id: 'gate-back-merge-allowed', file: GATE_FILE, from: '            develop | staging | main)\n', to: '            never)\n', gate: true },
+  { id: 'gate-back-merge-allowed-static', file: GATE_FILE, from: '            develop | staging | main)\n', to: '            never)\n', rule: 'b' },
+  { id: 'gate-back-merge-case-sensitive', file: GATE_FILE, from: 'case "${head_ref,,}" in', to: 'case "${head_ref}" in', gate: true },
+  { id: 'gate-back-merge-develop-only', file: GATE_FILE, from: '            develop | staging | main)\n', to: '            develop)\n', gate: true },
+  { id: 'gate-back-merge-prefix', file: GATE_FILE, from: '            develop | staging | main)\n', to: '            develop* | staging* | main*)\n', gate: true },
+  { id: 'gate-back-merge-no-notice', file: GATE_FILE, from: 'echo "::notice::Pull request #${PR} has the head ${head_ref};', to: 'echo "Pull request #${PR} has the head ${head_ref};', gate: true },
   // the gate: permissions {} on the workflow, the minimal set on its job, no expression in its script
   { id: 'gate-workflow-permissions', file: GATE_FILE, from: 'permissions: {}\n', to: 'permissions:\n  actions: write\n', rule: 'b' },
   { id: 'gate-job-permissions-missing', file: GATE_FILE, from: '    permissions:\n      actions: write\n      contents: read\n      issues: read\n      pull-requests: read\n', to: '', rule: 'b' },

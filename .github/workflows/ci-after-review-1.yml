@@ -95,6 +95,16 @@ jobs:
             echo "::notice::Pull request #${PR} targets ${base_ref}, not develop; the gate dispatches light checks only for pull requests into develop (CONTRIBUTING.md, CI start rule)."
             exit 0
           fi
+          # No back-merge: a head develop, staging or main (in any case, as
+          # GitHub compares group names without case) would run in the push
+          # group of that branch, which the close of the pull request
+          # (branch-pr:<n>) does not cancel.
+          case "${head_ref,,}" in
+            develop | staging | main)
+              echo "::notice::Pull request #${PR} has the head ${head_ref}; the gate dispatches no light checks for a head develop, staging or main (CONTRIBUTING.md, CI start rule)."
+              exit 0
+              ;;
+          esac
           if [ -n "${COMMENT_ID}" ]; then
             gh api "repos/${REPO}/issues/comments/${COMMENT_ID}" | jq '[.]' >"$workdir/comments.json"
           else
