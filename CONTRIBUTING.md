@@ -101,10 +101,11 @@ their `pull_request` runs are created and held for approval: a person clicks
 "Approve workflows to run" on the release pull request before the merge,
 which is a human decision anyway.
 
-A slow job is made faster, not given a higher limit. Each push to a branch
-has a `test` group of its own (branch and commit), so push runs do not queue,
-also when one commit reaches `develop` and `main`. Arm `ci_workflows` pins
-the exact limit of every job.
+A slow job is made faster, not given a higher limit. Each pushed branch has
+a `test` group of its own (never one per commit): a newer push to the same
+branch cancels the older run, and one commit that reaches `develop` and
+`main` runs once per branch. Arm `ci_workflows` pins the exact limit of every
+job and these groups.
 
 The job that runs pull request code (`test`) reads no secret, gets a
 read-only token (`contents: read`) and checks out without persisted
