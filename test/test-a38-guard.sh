@@ -134,6 +134,15 @@ grep -Fq '"enabled": true' "$guard_cfg" || fail "pr_guard: enabled missing"
 grep -Fq '".github/workflows/test.yml"' "$guard_cfg" || fail "pr_guard: test workflow missing"
 grep -Fq '".github/workflows/a38-guard.yml"' "$guard_cfg" || fail "pr_guard: guard workflow missing"
 grep -Fq '".github/workflows/a38-pr-event.yml"' "$guard_cfg" || fail "pr_guard: event signal missing from ignored_workflows"
+# The gate and the canceller are no checks the guard waits for: both must be
+# in lifecycle.ignored_workflows (parsed, not only named somewhere).
+for ignored in .github/workflows/ci-after-review-1.yml .github/workflows/cancel-light-test.yml; do
+  node -e '
+    const cfg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const list = (cfg.lifecycle && cfg.lifecycle.ignored_workflows) || [];
+    process.exit(list.includes(process.argv[2]) ? 0 : 1);
+  ' "$guard_cfg" "$ignored" || fail "pr_guard: ${ignored} missing from lifecycle.ignored_workflows"
+done
 grep -Fq '"test"' "$guard_cfg" || fail "pr_guard: required check test missing"
 for login in davidleomay TaprootFreak TaprootFreakAI Danswar davidleomayAI Daniel-DFX; do
   grep -Fq "\"${login}\"" "$guard_cfg" || fail "pr_guard: ${login} missing from one_review_authors"
@@ -206,7 +215,7 @@ for file in "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_root/.github/
 done
 # The light workflow and its canceller share one group per head branch (or
 # release pull request): a push to the branch cancels the older light run.
-light_group="  group: light-test-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}"
+light_group="  group: light-test-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number) || contains(fromJSON('[\"develop\",\"staging\",\"main\"]'), github.head_ref) && format('branch-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}"
 for file in "$test_wf" "$repo_root/.github/workflows/cancel-light-test.yml"; do
   base=$(basename "$file")
   grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older light run"

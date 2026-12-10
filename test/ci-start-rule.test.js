@@ -164,6 +164,12 @@ const GATE_SELECT = `done < <(jq -c '.[] | select((.author_association == "OWNER
 const GATE_PERMISSION = `permission=$(gh api "repos/\${REPO}/collaborators/\${login}/permission" --jq '[.permission, .role_name] | map(select(. == "admin" or . == "maintain" or . == "write")) | length')`;
 const GATE_PERMISSION_CHECK = 'if [ "$permission" -gt 0 ]; then';
 const GATE_PERMISSIONS = { actions: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
+// The guard queues at job level (a skipped comment run never enters the
+// queue), one group per head and one for the sweep, never cancelled.
+const GUARD_GROUP =
+  "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.event.issue.number || github.event.inputs.pr || github.run_id) }}";
+// Exact workflow permissions: the light job reads only, the canceller has none.
+const EXACT_PERMISSIONS = { 'test.yml': { contents: 'read' }, 'cancel-light-test.yml': {} };
 
 // h) The complete trigger set of every workflow, with its filters (push
 //    branches, pull request bases and types, crons, workflow_run sources) and
@@ -222,7 +228,7 @@ const MANUAL_TRIGGERS_FOR_SHAPE = new Set(['workflow_dispatch', 'workflow_call']
 const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 const fileOf = (key) => key.split(':')[0];
 const lightGroup = (file) =>
-  `light-${file.replace(/\.ya?ml$/, '')}-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}`;
+  `light-${file.replace(/\.ya?ml$/, '')}-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number) || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}`;
 const sameList = (a, b) => JSON.stringify([...(a ?? [])].map(String).sort()) === JSON.stringify([...b].sort());
 
 function triggersOf(workflow) {
@@ -490,6 +496,23 @@ function check(dir) {
     }
     if (file === fileOf(GATE) && !('issue_comment' in triggers)) fail('c', `${file} must start on issue_comment`);
 
+    // d) the guard's job-level queue, exactly; no workflow-level group
+    if (`${file}:guard` === GUARD) {
+      const guard = jobs.guard ?? {};
+      if (workflow.concurrency !== undefined) fail('d', `${file} must have no workflow-level concurrency (a skipped comment run would replace a waiting guard run)`);
+      if (guard.concurrency?.group !== GUARD_GROUP || guard.concurrency?.['cancel-in-progress'] !== false) {
+        fail('d', `${GUARD} must keep exactly the job-level group ${GUARD_GROUP} with cancel-in-progress: false`);
+      }
+    }
+    // b) exact permissions of the light workflow and its canceller
+    if (file in EXACT_PERMISSIONS) {
+      if (JSON.stringify(workflow.permissions) !== JSON.stringify(EXACT_PERMISSIONS[file])) {
+        fail('b', `${file} permissions must be exactly ${JSON.stringify(EXACT_PERMISSIONS[file])}`);
+      }
+      for (const [job, body] of Object.entries(jobs)) {
+        if (body.permissions !== undefined) fail('b', `${file}:${job} must not set job permissions`);
+      }
+    }
     // d) deploy and serialized control workflows never cancel a run
     if (isDeploy || SERIALIZED_CONTROL.has(file)) {
       const concurrency = workflow.concurrency;
@@ -892,6 +915,17 @@ const MUTATIONS = [
   { id: 'cond-light-head-step-skips-dispatch', file: 'test.yml', from: '[ "$EVENT_NAME" = "workflow_dispatch" ] &&', to: '[ "$EVENT_NAME" = "push" ] &&', cond: true },
   { id: 'cond-group-no-fork-key', both: true, from: "github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || ", to: '', cond: true },
   { id: 'cond-group-no-head-ref', both: true, from: ' || github.head_ref || github.ref_name }}', to: ' || github.ref_name }}', cond: true },
+  // the guard's job-level queue and the exact permissions
+  { id: 'guard-workflow-concurrency', file: 'a38-guard.yml', from: '\npermissions:\n', to: '\nconcurrency:\n  group: a38-pr-guard\n  cancel-in-progress: false\n\npermissions:\n', rule: 'd' },
+  { id: 'guard-group-per-repo', file: 'a38-guard.yml', from: "format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.event.issue.number", to: "format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.repository", rule: 'd' },
+  { id: 'guard-no-queue', file: 'a38-guard.yml', from: '    concurrency:\n      group:', to: '    xconcurrency:\n      group:', rule: 'd' },
+  { id: 'guard-cancels', file: 'a38-guard.yml', from: '      cancel-in-progress: false', to: '      cancel-in-progress: true', rule: 'd' },
+  { id: 'light-permissions-write', file: 'test.yml', from: 'permissions:\n  contents: read\n', to: 'permissions:\n  contents: write\n', rule: 'b' },
+  { id: 'light-permissions-extra', file: 'test.yml', from: 'permissions:\n  contents: read\n', to: 'permissions:\n  contents: read\n  actions: write\n', rule: 'b' },
+  { id: 'light-job-permissions', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    permissions: write-all\n', rule: 'b' },
+  { id: 'canceller-permissions', file: 'cancel-light-test.yml', from: 'permissions: {}', to: 'permissions:\n  contents: read', rule: 'b' },
+  { id: 'cond-group-long-lived-head-by-branch', both: true, from: ` || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr-{0}', github.event.pull_request.number)`, to: '', cond: true },
+  { id: 'cond-group-long-lived-head-partial', both: true, from: `fromJSON('["develop","staging","main"]')`, to: `fromJSON('["develop"]')`, cond: true },
   { id: 'cond-group-release-by-branch', both: true, from: "github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)", to: "github.base_ref == 'never'", cond: true },
   // h) complete trigger sets
   { id: 'trig-status', file: 'test.yml', from: 'on:\n', to: 'on:\n  status:\n', rule: 'h' },
@@ -1125,6 +1159,10 @@ const GROUP_CASES = [
   ['close of the release pull request (not the develop push group)', prEvent('closed', { base: 'staging', head: 'develop', number: 9 }), 'light-test-release-pr-9'],
   ['close of a fork pull request whose branch is named develop', prEvent('closed', { head: 'develop', repo: 'someone/front-api', number: 11 }), 'light-test-fork-pr-11'],
   ['close of a pull request of a deleted fork', prEvent('closed', { head: 'feature-x', repo: null, number: 12 }), 'light-test-fork-pr-12'],
+  ['close of a pull request main -> develop (not the main push group)', prEvent('closed', { base: 'develop', head: 'main', number: 13 }), 'light-test-branch-pr-13'],
+  ['close of a pull request staging -> develop (not the staging push group)', prEvent('closed', { base: 'develop', head: 'staging', number: 14 }), 'light-test-branch-pr-14'],
+  ['close of a pull request develop -> develop-based branch (not the develop push group)', prEvent('closed', { base: 'feature-base', head: 'develop', number: 15 }), 'light-test-release-pr-15'],
+  ['push to main', pushEvent('main'), 'light-test-main'],
 ].map(([name, context, expected]) => ({ name, context, expected }));
 
 function runConditionCases(dir) {

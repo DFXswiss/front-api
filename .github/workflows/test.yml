@@ -30,10 +30,12 @@ permissions:
   contents: read
 
 concurrency:
-  # One group per head branch (dispatch and push) or release pull request: a
-  # newer commit cancels the run of the older one at once (cancel-light-test.yml
-  # enters the same group on every push to another branch).
-  group: light-test-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}
+  # One group per head branch (dispatch, push, close of its pull request): a
+  # newer commit or the close cancels the run at once (cancel-light-test.yml
+  # enters the same group). A pull request of a fork, into another base than
+  # develop, or whose head is develop, staging or main is keyed by its number,
+  # so it never enters the push group of a long-lived branch.
+  group: light-test-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number) || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
