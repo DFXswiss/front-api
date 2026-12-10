@@ -26,7 +26,7 @@
 #   versioned feature configuration selected at boot  feature_config
 #   shared core package suite (test/core-suite.sh)    core_package
 #   master data from the database behind dbMasterData and FRONT_API_DB_ROUTES  db_routes
-#   database routes against a real Postgres (CI service)  db_routes_pg
+#   database routes against a real Postgres (heavy suite db-routes-pg.yml)  db_routes_pg
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -370,9 +370,15 @@ grep -Fq "const PREFIXES = ['/v1/asset', '/v1/fiat', '/v1/country', '/v1/languag
 grep -Fq "'/swagger-json'" "$shadow_js" || fail "db_routes: the shadow comparison must read the nested paths from the upstream swagger snapshot"
 grep -Fq 'test/shadow/' "$repo_root/CONTRIBUTING.md" || fail "db_routes: CONTRIBUTING must document the shadow tooling exclude"
 if grep -q 'test' "$repo_root/Dockerfile"; then fail "db_routes: the image must not contain test/ (shadow tooling)"; fi
-# db_routes_pg: the CI job has a Postgres service and runs the integration test.
-grep -Fq 'image: postgres:17' "$wf" || fail "db_routes_pg: test.yml must start a postgres:17 service"
-grep -Fq 'TEST_SQL_HOST: 127.0.0.1' "$wf" || fail "db_routes_pg: test.yml must point the integration test at the service"
+# db_routes_pg: the heavy suite db-routes-pg.yml has a Postgres service and
+# runs the integration test; it starts only by hand (CI start rule), and the
+# light job test.yml has no service.
+pg_wf="$repo_root/.github/workflows/db-routes-pg.yml"
+test -f "$pg_wf" || fail "db_routes_pg: .github/workflows/db-routes-pg.yml missing"
+grep -Fq 'image: postgres:17' "$pg_wf" || fail "db_routes_pg: db-routes-pg.yml must start a postgres:17 service"
+grep -Fq 'TEST_SQL_HOST: 127.0.0.1' "$pg_wf" || fail "db_routes_pg: db-routes-pg.yml must point the integration test at the service"
+grep -Fq 'run: bash test/test-server.sh' "$pg_wf" || fail "db_routes_pg: db-routes-pg.yml must run test/test-server.sh"
+if grep -Eq '^\s+(services|container):' "$wf"; then fail "db_routes_pg: the light job test.yml must not start a service"; fi
 test -f "$repo_root/test/db-routes.pg.test.js" || fail "db_routes_pg: test/db-routes.pg.test.js missing"
 # The image builds and contains the core package the process loads.
 grep -Fxq 'COPY packages/core ./packages/core' "$repo_root/Dockerfile" || fail "db_routes: the image build must build packages/core"
@@ -395,10 +401,8 @@ npx c8 --clean=false --reporter=none node test/db-routes.test.js || fail "db_rou
 
 if [ -n "${TEST_SQL_HOST:-}" ]; then
   npx c8 --clean=false --reporter=none node test/db-routes.pg.test.js || fail "db_routes_pg: node test/db-routes.pg.test.js failed"
-elif [ "${CI:-}" = "true" ]; then
-  fail "db_routes_pg: CI must run the Postgres integration test (TEST_SQL_HOST unset)"
 else
-  echo "skip db_routes_pg: TEST_SQL_HOST unset (CI runs it against its postgres service)"
+  echo "skip db_routes_pg: TEST_SQL_HOST unset (the heavy suite db-routes-pg.yml runs it by hand against its postgres service)"
 fi
 
 npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"

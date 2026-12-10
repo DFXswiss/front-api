@@ -51,7 +51,7 @@ allowlist), `bash test/test-release-source-branch.sh`,
 `bash test/test-release-environments.sh`.
 The job has `timeout-minutes: 3` (see "CI runs" for the chain limits), and
 every other job that starts by itself has a limit under 10 minutes, except the all-open sweep of the A38 guard
-(45 minutes, set by the pinned guard template; it is no test). This repository has no heavy suite of its own; the full-stack E2E of
+(45 minutes, set by the pinned guard template; it is no test). This repository's only heavy suite is `db routes pg` (by hand, see "CI start rule"); the full-stack E2E of
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
@@ -82,11 +82,15 @@ with the six commands above. It is named `core-suite.sh`, not `test-*.sh`,
 because it is no command of its own in that list; run it alone with
 `bash test/core-suite.sh`.
 
-The job `test` starts a `postgres:17` service and sets `TEST_SQL_HOST` and the other
-`TEST_SQL_*` variables, so `bash test/test-server.sh` also runs
-`test/db-routes.pg.test.js` (arm `db_routes_pg`) against a real Postgres. A
-local run without `TEST_SQL_HOST` skips that one test with a notice; with
-`CI=true` and no `TEST_SQL_HOST` it fails. For a local run start a throw-away
+The light job `test` starts no service (CI start rule), so its
+`bash test/test-server.sh` skips `test/db-routes.pg.test.js` (arm
+`db_routes_pg`) with a notice, as does every run without `TEST_SQL_HOST`. The
+heavy suite `db routes pg` (`.github/workflows/db-routes-pg.yml`, only
+`workflow_dispatch`) starts a `postgres:17` service, sets `TEST_SQL_HOST` and
+the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
+then also runs that test against a real Postgres; start it by hand with
+`gh workflow run db-routes-pg.yml --ref <branch>` before a change of the
+database routes is merged. For a local run start a throw-away
 Postgres, for example
 `docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
 set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
@@ -140,7 +144,9 @@ and 3, and on a push to `develop`, `staging` and `main`):
   service container, database, browser or Docker build. It has a limit of 3
   minutes and takes about 1 to 1.5 minutes.
 
-Heavy suites of this repository: none. The full-stack E2E of the product runs
+Heavy suites of this repository: `db routes pg`
+(`.github/workflows/db-routes-pg.yml`), the Postgres integration test of the
+database routes (`test/db-routes.pg.test.js`), only by hand. The full-stack E2E of the product runs
 by hand in the public app repository (its CONTRIBUTING.md, "Tests on
 demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
 `workflow_call` if another manual workflow reuses it) only, with
@@ -152,7 +158,9 @@ workflow. `test` can also be started that way
 
 Control workflows build and test nothing and keep running by themselves:
 `a38 pr event`, `dfx pr guard`, `Release source branch` and `Auto Release PR`.
-Deploy workflows: `front-api DEV`, `front-api STG` and `front-api PRD`.
+Deploy workflows: `front-api DEV`, `front-api STG`, `front-api PRD` and
+`core publish` (the core package to npmjs on a push to `main` that changes
+`packages/core`; no group, never cancelled).
 
 How a pull request gets its checks: a draft runs nothing until Review 1 is
 done and a person or agent sets the label `ci`; then `test` runs, the guard

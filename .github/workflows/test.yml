@@ -4,7 +4,8 @@ name: test
 # process, no service container, database, browser or Docker build. A
 # draft pull request without the label `ci` starts no job; the label `ci` or a
 # pull request that is not a draft starts this light check. No label starts a
-# heavy suite; this repository has none of its own.
+# heavy suite; the one heavy suite of this repository, `db routes pg`
+# (db-routes-pg.yml, the Postgres integration test), starts only by hand.
 on:
   pull_request:
     # No ready_for_review: leaving draft starts nothing (CONTRIBUTING.md, CI start rule).
@@ -29,26 +30,6 @@ jobs:
     # A lean check. The guard does not follow this run (no workflow_run);
     # 3 + 3 + 3 minutes stays under ten in any order.
     timeout-minutes: 3
-    # A throw-away Postgres for the integration test of the database routes
-    # (test/db-routes.pg.test.js, arm db_routes_pg of test/test-server.sh).
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 2s
-          --health-timeout 2s
-          --health-retries 30
-    env:
-      TEST_SQL_HOST: 127.0.0.1
-      TEST_SQL_PORT: "5432"
-      TEST_SQL_USERNAME: postgres
-      TEST_SQL_PASSWORD: postgres
-      TEST_SQL_DB: postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

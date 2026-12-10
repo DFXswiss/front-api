@@ -86,6 +86,10 @@ const DEPLOY = new Set([
   'front-api-dev.yaml:build-and-push',
   'front-api-stg.yaml:build-and-push',
   'front-api-prd.yaml:build-and-push',
+  // The core package publish (#50): on a push to main that changes
+  // packages/core, build then publish to npmjs; never cancelled.
+  'core-publish.yaml:build',
+  'core-publish.yaml:publish',
 ]);
 // Control workflows serialized by design (cancel-in-progress: false), exempt
 // from rule d: the guard queues its events per head and sweeps alone; the

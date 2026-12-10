@@ -223,6 +223,7 @@ expected_limits=(
   "front-api-prd.yaml|4"
   "auto-release-pr.yaml|4"
   "core-publish.yaml|4"
+  "db-routes-pg.yml|5"
 )
 for file in "${workflows[@]}"; do
   base=$(basename "$file")
