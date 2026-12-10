@@ -125,13 +125,17 @@ const RELEASE_ONLY_IF = {
 // would count as passed.
 const RELEASE_FAIL_CLOSED = new Set(['release-source-branch.yml:release-source']);
 const TRUSTED_AUTHOR = `contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)`;
-const GATE_IF = `github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with Review session') || contains(github.event.comment.body, 'Erster Review mit Review session')) && ${TRUSTED_AUTHOR})`;
+const GATE_IF = `github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && ${TRUSTED_AUTHOR})`;
 const GUARD = 'a38-guard.yml:guard';
 const GUARD_IF = `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ${TRUSTED_AUTHOR}) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'a38 pr event' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))`;
 const GUARD_WORKFLOW_RUN = ['a38 pr event'];
 // The gate's dispatch command and head check, exactly.
 const GATE_DISPATCH = 'gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"';
-const GATE_HEAD_CHECK = 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ]; then';
+const GATE_HEAD_CHECK = 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ] && [ "$second_run" = "0" ]; then';
+// A second run (lanes conformity-b/logic-b, blocks_merge) is no Review 1.
+const GATE_SECOND_RUN = `second_run=$(grep -cE '"id"[[:space:]]*:[[:space:]]*"(conformity|logic)-b"|"blocks_merge"[[:space:]]*:' <<<"$body" || true)`;
+// The comments the script considers: trusted author, marker, first-review title of any reviewer.
+const GATE_SELECT = `done < <(jq -c '.[] | select((.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))) | .body' "$workdir/comments.json")`;
 const GATE_PERMISSIONS = { actions: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
 
 const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
@@ -288,6 +292,8 @@ function check(dir) {
           }
           if (!lines.includes('for wf in $LIGHT_WORKFLOWS; do')) fail('b', `${GATE} must dispatch in a loop over LIGHT_WORKFLOWS`);
           if (!lines.includes(GATE_HEAD_CHECK)) fail('b', `${GATE} must keep the head check: ${GATE_HEAD_CHECK}`);
+          if (!lines.includes(GATE_SECOND_RUN)) fail('b', `${GATE} must keep the second-run check: ${GATE_SECOND_RUN}`);
+          if (!lines.includes(GATE_SELECT)) fail('b', `${GATE} must select comments exactly with: ${GATE_SELECT}`);
           if (/\/dispatches\b/.test(run)) fail('b', `${GATE} sends a dispatch event`);
         }
         const light = String(steps[0]?.env?.LIGHT_WORKFLOWS ?? '').split(/\s+/).filter(Boolean).sort();
@@ -491,6 +497,11 @@ const GATE_CASES = [
   { name: 'defects dispatch nothing', pr: prJson(), comments: [comment(reviewBody({ defects: 1 }))], dispatched: [] },
   { name: 'two heads dispatch nothing', pr: prJson(), comments: [comment(reviewBody({ extra: `,"x":{"head":"${OTHER}"}` }))], dispatched: [] },
   { name: 'a second defects value dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ extra: ',"y":{"defects":2}' }))], dispatched: [] },
+  { name: 'a local review run titled with its reviewer dispatches', pr: prJson(), comments: [comment(reviewBody({ title: 'First review with Example Model 4.7' }))], dispatched: [DISPATCH] },
+  { name: 'a local German review run titled with its reviewer dispatches', pr: prJson(), comments: [comment(reviewBody({ title: 'Erster Review mit Example Model 4.7' }))], dispatched: [DISPATCH] },
+  { name: 'first-run lanes dispatch', pr: prJson(), comments: [comment(reviewBody({ extra: ',"lanes":[{"id":"conformity-a"},{"id":"logic-a"}]' }))], dispatched: [DISPATCH] },
+  { name: 'second-run lanes dispatch nothing', pr: prJson(), comments: [comment(reviewBody({ extra: ',"lanes":[{"id":"conformity-b"},{"id": "logic-b"}]' }))], dispatched: [] },
+  { name: 'blocks_merge (second run) dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ extra: ',"blocks_merge":false' }))], dispatched: [] },
   { name: 'a second-run title dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ title: 'Second review with Review session 0193' }))], dispatched: [] },
   { name: 'no marker dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ marker: false }))], dispatched: [] },
   { name: 'an untrusted author dispatches nothing', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR')], dispatched: [] },
@@ -594,12 +605,17 @@ const MUTATIONS = [
   // gate
   { id: 'gate-any-author', file: GATE_FILE, from: ` && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
   { id: 'gate-no-marker', file: GATE_FILE, from: "contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && ", to: '', rule: 'c' },
-  { id: 'gate-no-title', file: GATE_FILE, from: " && (contains(github.event.comment.body, 'First review with Review session') || contains(github.event.comment.body, 'Erster Review mit Review session'))", to: '', rule: 'c' },
+  { id: 'gate-no-title', file: GATE_FILE, from: " && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit '))", to: '', rule: 'c' },
   { id: 'gate-issues', file: GATE_FILE, from: 'github.event.issue.pull_request && ', to: '', rule: 'c' },
   { id: 'gate-pull-request', file: GATE_FILE, from: 'on:\n', to: 'on:\n  pull_request:\n    branches: [staging, main]\n', rule: 'c' },
   { id: 'gate-edited', file: GATE_FILE, from: 'types: [created]', to: 'types: [created, edited]', rule: 'c' },
   { id: 'gate-no-head-input', file: GATE_FILE, from: ' -f head="$head_sha"', to: '', rule: 'b' },
-  { id: 'gate-head-check', file: GATE_FILE, from: 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ]; then', to: 'if [ "$defects" = "0" ]; then', rule: 'b' },
+  { id: 'gate-head-check', file: GATE_FILE, from: 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ]', to: 'if [ "$defects" = "0" ]', rule: 'b' },
+  { id: 'gate-second-run-pin', file: GATE_FILE, from: ' && [ "$second_run" = "0" ]; then', to: '; then', rule: 'b' },
+  { id: 'gate-second-run-lanes', file: GATE_FILE, from: '"id"[[:space:]]*:[[:space:]]*"(conformity|logic)-b"|', to: '', gate: true },
+  { id: 'gate-second-run-blocks', file: GATE_FILE, from: '|"blocks_merge"[[:space:]]*:', to: '', gate: true },
+  { id: 'gate-title-platform-only', file: GATE_FILE, from: "contains(github.event.comment.body, 'First review with ')", to: "contains(github.event.comment.body, 'First review with Review session')", rule: 'c' },
+  { id: 'gate-script-platform-only', file: GATE_FILE, from: '(.body | contains("First review with "))', to: '(.body | contains("First review with Review session"))', gate: true },
   { id: 'gate-light-list', file: GATE_FILE, from: 'LIGHT_WORKFLOWS: test.yml', to: 'LIGHT_WORKFLOWS: test.yml heavy.yml', rule: 'b' },
   { id: 'gate-checkout', file: GATE_FILE, from: '    steps:\n', to: '    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n', rule: 'b' },
   { id: 'gate-write', file: GATE_FILE, from: '  contents: read\n', to: '  contents: write\n', rule: 'b' },
@@ -609,7 +625,7 @@ const MUTATIONS = [
   { id: 'gate-no-state-check', file: GATE_FILE, from: 'if [ "$state" != "open" ]; then', to: 'if false; then', gate: true },
   { id: 'gate-no-fork-check', file: GATE_FILE, from: 'if [ "$head_repo" != "$REPO" ]; then', to: 'if false; then', gate: true },
   { id: 'gate-script-any-author', file: GATE_FILE, from: '(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and ', to: '', gate: true },
-  { id: 'gate-script-no-title', file: GATE_FILE, from: ' and ((.body | contains("First review with Review session")) or (.body | contains("Erster Review mit Review session")))', to: '', gate: true },
+  { id: 'gate-script-no-title', file: GATE_FILE, from: ' and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))', to: '', gate: true },
   { id: 'gate-script-no-marker', file: GATE_FILE, from: ' and (.body | contains("<!-- A38-REVIEW:v1 -->"))', to: '', gate: true },
   { id: 'gate-any-defects', file: GATE_FILE, from: '[ "$defects" = "0" ]', to: '[ -n "$defects" ]', gate: true },
   { id: 'gate-first-head', file: GATE_FILE, from: "| grep -oE '[0-9a-f]{40}' | sort -u || true)", to: "| grep -oE '[0-9a-f]{40}' | head -n 1 || true)", gate: true },

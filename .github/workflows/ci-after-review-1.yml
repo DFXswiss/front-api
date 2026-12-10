@@ -4,11 +4,14 @@ name: ci after review 1
 # ordinary pull request starts a run that takes a runner before a Review 1
 # comment names its current head. This workflow runs from the default branch
 # on a new issue comment; its job takes a runner only for a comment on a pull
-# request that carries the A38 review marker and a first-review title and whose
-# author is OWNER, MEMBER or COLLABORATOR (every other comment gives a skipped
-# job). It checks out nothing and runs no pull request code: it reads the pull
-# request and the comment with the API, and when the comment's JSON names the
-# current head with 0 defects, the pull request is open, its head is a branch of
+# request that carries the A38 review marker and a first-review title of any
+# reviewer (`First review with ` / `Erster Review mit `: a local review run
+# names its reviewer, the platform `Review session <ID>`) and whose author is
+# OWNER, MEMBER or COLLABORATOR (every other comment gives a skipped job). It
+# checks out nothing and runs no pull request code: it reads the pull request
+# and the comment with the API, and when the comment's JSON names the current
+# head with 0 defects and is no second run (no lane conformity-b or logic-b,
+# no blocks_merge), the pull request is open, its head is a branch of
 # this repository and (on a draft) it carries the label `ci`, it dispatches
 # every light workflow on the head branch with that head. A person can start it
 # by hand for a pull request (it then looks for such a comment among all
@@ -35,7 +38,7 @@ jobs:
     name: ci after review 1
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with Review session') || contains(github.event.comment.body, 'Erster Review mit Review session')) && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -81,11 +84,13 @@ jobs:
             body=$(jq -r '.' <<<"$body_json")
             heads=$(grep -oE '"head"[[:space:]]*:[[:space:]]*"[0-9a-f]{40}"' <<<"$body" | grep -oE '[0-9a-f]{40}' | sort -u || true)
             defects=$(grep -oE '"defects"[[:space:]]*:[[:space:]]*[0-9]+' <<<"$body" | grep -oE '[0-9]+$' | sort -u || true)
-            if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ]; then
+            # A second run (lanes conformity-b/logic-b, blocks_merge) is no Review 1.
+            second_run=$(grep -cE '"id"[[:space:]]*:[[:space:]]*"(conformity|logic)-b"|"blocks_merge"[[:space:]]*:' <<<"$body" || true)
+            if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ] && [ "$second_run" = "0" ]; then
               found=yes
               break
             fi
-          done < <(jq -c '.[] | select((.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with Review session")) or (.body | contains("Erster Review mit Review session")))) | .body' "$workdir/comments.json")
+          done < <(jq -c '.[] | select((.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))) | .body' "$workdir/comments.json")
           if [ -z "$found" ]; then
             echo "::notice::No Review 1 comment names the current head ${head_sha} of #${PR} with 0 defects; nothing dispatched."
             exit 0

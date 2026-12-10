@@ -95,19 +95,25 @@ workflow of this repository:
 
 A Review 1 comment for the head is an issue comment on the pull request by
 an author whose association is `OWNER`, `MEMBER` or `COLLABORATOR`, that
-holds `<!-- A38-REVIEW:v1 -->`, the visible title `First review with Review
-session` (or `Erster Review mit Review session`), and in its JSON
-`"head":"<40-hex>"` equal to the current head SHA of the pull request and
-`"defects":0` (exactly one head value and no other defects value).
+holds `<!-- A38-REVIEW:v1 -->`, a first-review title of any reviewer, and in
+its JSON `"head":"<40-hex>"` equal to the current head SHA of the pull
+request and `"defects":0` (exactly one head value and no other defects
+value), and whose JSON is no second run. Every Review 1 comment the A38 guard
+counts qualifies, not only those of the platform: the title starts with
+`First review with ` or `Erster Review mit ` followed by the reviewer; a local
+review run names its reviewer (for example a model name), the platform names
+`Review session <ID>`. A second run is a JSON with a lane `conformity-b` or
+`logic-b` or the key `blocks_merge` (the guard's second-run fields).
 
 **The gate** is the workflow `ci after review 1`
 (`.github/workflows/ci-after-review-1.yml`). It runs from the default branch
 on every new issue comment, but its one job takes a runner only for a
-comment on a pull request that holds `<!-- A38-REVIEW:v1 -->` and a
-first-review title and whose author is `OWNER`, `MEMBER` or `COLLABORATOR`;
-every other comment gives a skipped job (no runner). The job checks out
+comment on a pull request that holds `<!-- A38-REVIEW:v1 -->` and the title
+prefix `First review with ` or `Erster Review mit ` (any reviewer) and whose
+author is `OWNER`, `MEMBER` or `COLLABORATOR`; every other comment gives a
+skipped job (no runner). The job checks out
 nothing and runs no pull request code: with `gh api` it reads the pull
-request and the comment and checks that the comment's JSON names the current
+request and the comment, rejects a second run, and checks that the comment's JSON names the current
 head with 0 defects, that the pull request is open, that its head is a branch
 of this repository and, on a draft, that it carries the label `ci`. Then it
 starts every light workflow on the head branch with
@@ -221,7 +227,7 @@ required check name, the control steps and actions, the deploy and
 serialized control groups, and the earlier rules (no service, container,
 Docker, browser or workflow start outside the gate and the deploy notice; no
 schedule or `workflow_run` outside control; no label other than `ci`). It
-also runs the gate's shell against a fake `gh` (17 cases) and proves every
+also runs the gate's shell against a fake `gh` (22 cases) and proves every
 rule with a mutation matrix: each mutation alone, on a copy of the
 workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new

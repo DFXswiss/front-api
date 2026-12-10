@@ -228,6 +228,8 @@ grep -Fq 'A pull request held Ready whose newest `test` check is skipped must no
 grep -Fxq '    types: [opened, synchronize, reopened]' "$test_wf" || fail "ci_start_rule: test.yml pull_request types must be exactly opened, synchronize, reopened"
 grep -Fxq '    branches: [staging, main]' "$test_wf" || fail "ci_start_rule: test.yml runs on pull requests only into staging and main"
 grep -Fq 'No CI before Review 1.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state no CI before Review 1"
+grep -Fq 'counts qualifies, not only those of the platform: the title starts with' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the gate accepts every Review 1 comment the guard counts"
+grep -Fq 'prefix `First review with ` or `Erster Review mit ` (any reviewer)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the title prefixes of the gate"
 grep -Fq 'gh workflow run ci-after-review-1.yml --ref develop -f pr=<number>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual gate command"
 grep -Fq 'gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual light command"
 if grep -E '^  group:.*github\.sha' "$test_wf"; then
