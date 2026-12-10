@@ -176,7 +176,7 @@ For such a branch the owner's order is to take `develop` into it once (a merge o
 `develop`; only the comment runs of the review process below. The one CI run is the second, narrow exception of
 item 5: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds; limit 5).
 A push to a
-feature branch starts `cancel older test run`, whose only job is skipped
+feature branch and the close of a pull request start `cancel older test run`, whose only job is skipped
 (`if: false`, no runner). Not pull request runs: the push runs on
 `develop`, `staging` and `main` (`test` about 1 to 1.5 minutes, limit 3;
 `front-api DEV` and `front-api PRD` limit 4, `front-api STG` limit 2;
@@ -199,7 +199,7 @@ Each workflow and its decision:
 |---|---|---|
 | `test` (`test.yml`), light | only by the gate (`workflow_dispatch` of the head), and on the release pull requests | no `pull_request` trigger for ordinary pull requests; `pull_request` only into `staging` and `main`, and its job checks the release head; push to `develop`, `staging`, `main`; no `labeled` trigger |
 | `ci after review 1` (`ci-after-review-1.yml`), gate | on a Review 1 comment (job skipped for every other comment) | new; dispatches the light workflows |
-| `cancel older test run` (`cancel-light-test.yml`), canceller | never (push to other branches, job skipped) | new; enters the light group so a newer commit cancels the older light run |
+| `cancel older test run` (`cancel-light-test.yml`), canceller | on the close of a pull request, and on a push to other branches; its job is always skipped (no runner) | new; enters the light group so a newer commit or the close cancels the light run |
 | `a38 pr event` (`a38-pr-event.yml`), control | release pull requests only | `pull_request` only into `staging` and `main`, and its job checks the release head; an ordinary pull request gets no run |
 | `dfx pr guard` (`a38-guard.yml`), control | comments with a marker it consumes by `OWNER`/`MEMBER`/`COLLABORATOR`; the event signal of a release pull request | job `if:` skips every other comment and every other `workflow_run`; its job-level concurrency keeps a skipped run out of the queue; schedule and dispatch stay |
 | `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | unchanged: it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (owner decision); an ordinary pull request into `develop` never starts it |
@@ -216,9 +216,11 @@ Light checks of this repository:
 Heavy suites of this repository: none. The full-stack E2E of the product runs
 by hand in the public app repository (its CONTRIBUTING.md, "Tests on
 demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
-`workflow_call` if another manual workflow reuses it) only, with
-`concurrency: group: ${{ github.workflow }}-${{ github.ref }}` and
-`cancel-in-progress: true`; it is started with
+`workflow_call` if another manual workflow reuses it) only, with a
+branch-keyed group (`concurrency: group: ${{ github.workflow }}-${{ github.ref }}`,
+`cancel-in-progress: true`) and a runner-free canceller like
+`cancel-light-test.yml` (push and `pull_request` closed, one skipped job,
+never a required check name); it is started with
 `gh workflow run <file> --ref <branch>` or in Actions → the workflow → Run
 workflow.
 
@@ -230,10 +232,12 @@ main]` and the types `opened, synchronize, reopened` only (no `labeled`, no
 branches, for a release pull request (base `staging` with head `develop`, or
 base `main` with head `staging`, head repository this repository) and for a
 dispatch whose `inputs.head` equals `github.sha`. Its group is one string
-per head branch, the release pull request keyed by its number:
-`light-test-${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.pull_request.number) || github.ref_name }}`
+per head branch, a release pull request keyed by its number and a fork pull
+request by its number (so a fork branch named like a branch of this
+repository never cancels its runs):
+`light-test-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}`
 with `cancel-in-progress: true`. Its canceller (`cancel-light-test.yml`)
-runs on `push` with `branches-ignore: [develop, staging, main]`, has exactly
+runs on `push` with `branches-ignore: [develop, staging, main]` and on `pull_request` with `types: [closed]`, so a newer commit and the close of a pull request both cancel its light run; it has exactly
 the same group with `cancel-in-progress: true` and one job skipped by
 `if: false`, whose name is no required check name (a skipped required check
 counts as passed). A new light workflow is added to the gate's
@@ -265,7 +269,14 @@ pins the complete trigger set of every workflow in an allowlist (push
 branches, pull request bases and types, crons, `workflow_run` sources, input
 names); an unlisted workflow may start only by hand, and no workflow may use
 `status`, `check_suite`, `check_run`, `merge_group`, `pull_request_target` or
-`pull_request_review`. It also runs the gate's shell against a fake `gh` (29 cases), checks the fixture of the light workflow before the gate, and proves every
+`pull_request_review`. It pins that the gate has no concurrency group (a
+skipped run of an ordinary comment must never replace a waiting gate run).
+It evaluates the job conditions of the gate, the guard, `test` and
+`a38 pr event` against sample events (for example a review comment with the
+spaced `"defects": 0` gives a skipped gate job), and the light group of
+`test.yml` and its canceller (a push, a dispatch and the close of the pull
+request of one branch share one group; a release pull request and a fork
+pull request have their own). It also runs the gate's shell against a fake `gh` (29 cases), checks the fixture of the light workflow before the gate, and proves every
 rule with a mutation matrix: each mutation alone, on a copy of the
 workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new

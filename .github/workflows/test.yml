@@ -33,7 +33,7 @@ concurrency:
   # One group per head branch (dispatch and push) or release pull request: a
   # newer commit cancels the run of the older one at once (cancel-light-test.yml
   # enters the same group on every push to another branch).
-  group: light-test-${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.pull_request.number) || github.ref_name }}
+  group: light-test-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:

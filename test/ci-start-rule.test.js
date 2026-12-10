@@ -164,7 +164,7 @@ const TRIGGER_ALLOWLIST = {
     pull_request: { branches: ['staging', 'main'], types: ['opened', 'synchronize', 'reopened'] },
     workflow_dispatch: { inputs: ['pr', 'head'] },
   },
-  'cancel-light-test.yml': { push: { 'branches-ignore': ['develop', 'staging', 'main'] } },
+  'cancel-light-test.yml': { push: { 'branches-ignore': ['develop', 'staging', 'main'] }, pull_request: { types: ['closed'] } },
   'ci-after-review-1.yml': { issue_comment: { types: ['created'] }, workflow_dispatch: { inputs: ['pr'] } },
   'a38-pr-event.yml': {
     pull_request: { branches: ['staging', 'main'], types: ['opened', 'reopened', 'synchronize', 'edited', 'ready_for_review'] },
@@ -211,7 +211,7 @@ const MANUAL_TRIGGERS_FOR_SHAPE = new Set(['workflow_dispatch', 'workflow_call']
 const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 const fileOf = (key) => key.split(':')[0];
 const lightGroup = (file) =>
-  `light-${file.replace(/\.ya?ml$/, '')}-\${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.pull_request.number) || github.ref_name }}`;
+  `light-${file.replace(/\.ya?ml$/, '')}-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}`;
 const sameList = (a, b) => JSON.stringify([...(a ?? [])].map(String).sort()) === JSON.stringify([...b].sort());
 
 function triggersOf(workflow) {
@@ -382,6 +382,11 @@ function check(dir) {
         if (JSON.stringify(light) !== JSON.stringify(LIGHT_FILES)) {
           fail('b', `${GATE} LIGHT_WORKFLOWS ${JSON.stringify(light)} must be exactly the light workflows ${JSON.stringify(LIGHT_FILES)}`);
         }
+        // No concurrency group: a skipped run of an ordinary comment would
+        // otherwise replace a waiting gate run of a Review 1 comment.
+        if (workflow.concurrency !== undefined || body.concurrency !== undefined) {
+          fail('b', `${file} must have no concurrency group (workflow or job)`);
+        }
         const permissions = workflow.permissions ?? {};
         if (JSON.stringify(permissions) !== JSON.stringify(GATE_PERMISSIONS) || body.permissions) {
           fail('b', `${file} permissions must be exactly ${JSON.stringify(GATE_PERMISSIONS)}`);
@@ -533,8 +538,16 @@ function check(dir) {
 
     // g) a canceller runs on push to every other branch and only skips
     if (isCanceller) {
-      if (!sameList(triggerNames, ['push']) || !sameList(triggers.push?.['branches-ignore'], LONG_LIVED_BRANCHES) || triggers.push?.branches || triggers.push?.tags) {
-        fail('g', `${file}: a canceller starts only on push with branches-ignore exactly develop, staging, main`);
+      const closeOnly =
+        sameList(triggers.pull_request?.types, ['closed']) && !triggers.pull_request?.branches && !triggers.pull_request?.['branches-ignore'];
+      if (
+        !sameList(triggerNames, ['push', 'pull_request']) ||
+        !sameList(triggers.push?.['branches-ignore'], LONG_LIVED_BRANCHES) ||
+        triggers.push?.branches ||
+        triggers.push?.tags ||
+        !closeOnly
+      ) {
+        fail('g', `${file}: a canceller starts only on push with branches-ignore exactly develop, staging, main and on pull_request of type closed (every base)`);
       }
       if (jobKeys.length === 0) fail('g', `${file}: a canceller needs one skipped job`);
       for (const [job, body] of Object.entries(jobs)) {
@@ -801,6 +814,20 @@ const MUTATIONS = [
   { id: 'new-pr-workflow', file: 'codeql.yml', add: 'name: codeql\non:\n  pull_request:\njobs:\n  analyze:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n', rule: 'a' },
   { id: 'new-pr-workflow-c', file: 'notice.yml', add: "name: notice\non:\n  pull_request:\njobs:\n  notice:\n    if: github.event.pull_request.draft\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", rule: 'c' },
   { id: 'new-workflow-run', file: 'review-bot.yml', add: 'name: review bot\non:\n  workflow_run:\n    workflows: [test]\n    types: [completed]\njobs:\n  bot:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n', rule: 'e' },
+  // the canceller covers the close of a pull request; the gate has no group
+  { id: 'canceller-no-close', file: 'cancel-light-test.yml', from: '  pull_request:\n    types: [closed]\n', to: '', rule: 'g' },
+  { id: 'canceller-close-develop-only', file: 'cancel-light-test.yml', from: '    types: [closed]\n', to: '    branches: [develop]\n    types: [closed]\n', rule: 'g' },
+  { id: 'canceller-more-types', file: 'cancel-light-test.yml', from: 'types: [closed]', to: 'types: [closed, opened]', rule: 'g' },
+  { id: 'gate-concurrency', file: GATE_FILE, from: '\njobs:\n', to: '\nconcurrency:\n  group: ci-after-review-1-${{ github.event.issue.number }}\n  cancel-in-progress: true\n\njobs:\n', rule: 'b' },
+  { id: 'gate-job-concurrency', file: GATE_FILE, from: '    timeout-minutes: 2\n', to: '    timeout-minutes: 2\n    concurrency: gate\n', rule: 'b' },
+  // behaviour of the conditions and of the light group (evaluated)
+  { id: 'cond-gate-spaced-defects', file: GATE_FILE, from: `'"defects":0'`, to: `'"defects"'`, cond: true },
+  { id: 'cond-gate-any-title', file: GATE_FILE, from: "contains(github.event.comment.body, 'First review with ')", to: "contains(github.event.comment.body, 'review')", cond: true },
+  { id: 'cond-guard-any-association', file: 'a38-guard.yml', from: `, github.event.comment.author_association))`, to: `, 'MEMBER'))`, cond: true },
+  { id: 'cond-light-dispatch-any-head', file: 'test.yml', from: '(github.event_name == \'workflow_dispatch\' && inputs.head == github.sha)', to: "(github.event_name == 'workflow_dispatch')", cond: true },
+  { id: 'cond-group-no-fork-key', both: true, from: "github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || ", to: '', cond: true },
+  { id: 'cond-group-no-head-ref', both: true, from: ' || github.head_ref || github.ref_name }}', to: ' || github.ref_name }}', cond: true },
+  { id: 'cond-group-release-by-branch', both: true, from: "github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)", to: "github.base_ref == 'never'", cond: true },
   // h) complete trigger sets
   { id: 'trig-status', file: 'test.yml', from: 'on:\n', to: 'on:\n  status:\n', rule: 'h' },
   { id: 'trig-merge-group', file: 'test.yml', from: 'on:\n', to: 'on:\n  merge_group:\n', rule: 'h' },
@@ -818,6 +845,248 @@ const MUTATIONS = [
   { id: 'deploy-cancels', file: 'front-api-stg.yaml', from: 'cancel-in-progress: false', to: 'cancel-in-progress: true', rule: 'd' },
   { id: 'control-extra-step', file: 'auto-release-pr.yaml', from: '      - name: Open the missing release pull requests\n', to: '      - name: Extra\n        run: echo\n\n      - name: Open the missing release pull requests\n', rule: 'b' },
 ];
+
+// ---------------------------------------------------------------------------
+// A small evaluator of GitHub expressions (literals, property paths, ==, !=,
+// !, &&, ||, parentheses, contains, format, fromJSON), to run the job
+// conditions and the light group key of the workflow files against events.
+// Like GitHub: string comparison and contains ignore case, && and || return
+// an operand, '' / 0 / null / false are falsy.
+
+function tokenize(text) {
+  const tokens = [];
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (/\s/.test(c)) {
+      i += 1;
+    } else if (c === "'") {
+      let value = '';
+      i += 1;
+      for (;;) {
+        if (i >= text.length) throw new Error('unterminated string');
+        if (text[i] === "'" && text[i + 1] === "'") {
+          value += "'";
+          i += 2;
+        } else if (text[i] === "'") {
+          i += 1;
+          break;
+        } else {
+          value += text[i];
+          i += 1;
+        }
+      }
+      tokens.push({ type: 'string', value });
+    } else if (['==', '!=', '&&', '||'].includes(text.slice(i, i + 2))) {
+      tokens.push({ type: 'op', value: text.slice(i, i + 2) });
+      i += 2;
+    } else if ('!(),'.includes(c)) {
+      tokens.push({ type: 'op', value: c });
+      i += 1;
+    } else {
+      const m = /^[A-Za-z_][A-Za-z0-9_.*-]*|^[0-9]+/.exec(text.slice(i));
+      if (!m) throw new Error(`unexpected '${c}' in ${text}`);
+      tokens.push({ type: 'word', value: m[0] });
+      i += m[0].length;
+    }
+  }
+  return tokens;
+}
+
+function evaluate(text, context) {
+  const tokens = tokenize(text);
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const take = (value) => {
+    const t = tokens[pos];
+    if (value !== undefined && (!t || t.value !== value)) throw new Error(`expected ${value} in ${text}`);
+    pos += 1;
+    return t;
+  };
+  const truthy = (v) => !(v === '' || v === 0 || v === null || v === undefined || v === false);
+  const equal = (a, b) => (typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : (a ?? null) === (b ?? null));
+  const resolve = (pathText) => {
+    if (pathText === 'true') return true;
+    if (pathText === 'false') return false;
+    if (pathText === 'null') return null;
+    if (/^[0-9]+$/.test(pathText)) return Number(pathText);
+    let value = context;
+    for (const part of pathText.split('.')) value = value === null || value === undefined ? undefined : value[part];
+    return value === undefined ? null : value;
+  };
+  const call = (name, args) => {
+    if (name === 'contains') {
+      const [hay, needle] = args;
+      if (Array.isArray(hay)) return hay.some((x) => equal(x, needle));
+      return String(hay ?? '').toLowerCase().includes(String(needle ?? '').toLowerCase());
+    }
+    if (name === 'format') return String(args[0]).replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n) + 1] ?? ''));
+    if (name === 'fromJSON') return JSON.parse(args[0]);
+    throw new Error(`unknown function ${name}`);
+  };
+  function primary() {
+    const t = take();
+    if (!t) throw new Error(`unexpected end of ${text}`);
+    if (t.type === 'string') return t.value;
+    if (t.value === '(') {
+      const v = or();
+      take(')');
+      return v;
+    }
+    if (t.value === '!') return !truthy(primary());
+    if (t.type === 'word' && peek()?.value === '(') {
+      take('(');
+      const args = [];
+      if (peek()?.value !== ')') {
+        args.push(or());
+        while (peek()?.value === ',') {
+          take(',');
+          args.push(or());
+        }
+      }
+      take(')');
+      return call(t.value, args);
+    }
+    if (t.type === 'word') return resolve(t.value);
+    throw new Error(`unexpected ${t.value} in ${text}`);
+  }
+  function comparison() {
+    let v = primary();
+    while (peek()?.value === '==' || peek()?.value === '!=') {
+      const op = take().value;
+      const r = primary();
+      v = op === '==' ? equal(v, r) : !equal(v, r);
+    }
+    return v;
+  }
+  function and() {
+    let v = comparison();
+    while (peek()?.value === '&&') {
+      take();
+      const r = comparison();
+      v = truthy(v) ? r : v;
+    }
+    return v;
+  }
+  function or() {
+    let v = and();
+    while (peek()?.value === '||') {
+      take();
+      const r = and();
+      v = truthy(v) ? v : r;
+    }
+    return v;
+  }
+  const result = or();
+  if (pos !== tokens.length) throw new Error(`trailing tokens in ${text}`);
+  return result;
+}
+
+// Interpolate ${{ }} in a string such as a concurrency group.
+const interpolate = (text, context) => String(text).replace(/\$\{\{([\s\S]*?)\}\}/g, (_, e) => String(evaluate(e, context) ?? ''));
+
+const REPO = 'DFXswiss/front-api';
+const commentEvent = (body, association = 'MEMBER', onPullRequest = true) => ({
+  github: {
+    event_name: 'issue_comment',
+    repository: REPO,
+    event: { issue: onPullRequest ? { number: 5, pull_request: { url: 'x' } } : { number: 5 }, comment: { body, author_association: association } },
+  },
+});
+const prEvent = (action, { base = 'develop', head = 'feature-x', repo = REPO, number = 7 } = {}) => ({
+  github: {
+    event_name: 'pull_request',
+    repository: REPO,
+    base_ref: base,
+    head_ref: head,
+    ref_name: `${number}/merge`,
+    sha: OTHER,
+    event: { action, number, pull_request: { number, base: { ref: base }, head: { ref: head, repo: repo === null ? null : { full_name: repo } } } },
+  },
+});
+const pushEvent = (branch) => ({ github: { event_name: 'push', repository: REPO, ref: `refs/heads/${branch}`, ref_name: branch, head_ref: '', sha: HEAD, event: {} } });
+const dispatchEvent = (branch, head) => ({
+  github: { event_name: 'workflow_dispatch', repository: REPO, ref: `refs/heads/${branch}`, ref_name: branch, head_ref: '', sha: HEAD, event: {} },
+  inputs: { pr: '5', head },
+});
+const workflowRunEvent = (name, conclusion, headBranch = 'develop', event = 'pull_request') => ({
+  github: { event_name: 'workflow_run', repository: REPO, event: { workflow_run: { name, event, conclusion, head_branch: headBranch, head_repository: { full_name: REPO } } } },
+});
+
+// [workflow file, job, case name, context, expected truthiness of the job if:]
+const CONDITION_CASES = [
+  [GATE_FILE, 'gate', 'Review 1 with compact "defects":0 runs', commentEvent(reviewBody())],
+  [GATE_FILE, 'gate', 'spaced "defects": 0 is skipped', commentEvent(reviewBody().replace('"defects":0', '"defects": 0')), false],
+  [GATE_FILE, 'gate', 'defects 1 is skipped', commentEvent(reviewBody({ defects: 1 })), false],
+  [GATE_FILE, 'gate', 'German title runs', commentEvent(reviewBody({ title: 'Erster Review mit Example Model 4.7' }))],
+  [GATE_FILE, 'gate', 'second-run title is skipped', commentEvent(reviewBody({ title: 'Second review with Review session 1' })), false],
+  [GATE_FILE, 'gate', 'no marker is skipped', commentEvent(reviewBody({ marker: false })), false],
+  [GATE_FILE, 'gate', 'a CONTRIBUTOR is skipped', commentEvent(reviewBody(), 'CONTRIBUTOR'), false],
+  [GATE_FILE, 'gate', 'an issue is skipped', commentEvent(reviewBody(), 'MEMBER', false), false],
+  [GATE_FILE, 'gate', 'a plain comment is skipped', commentEvent('looks good'), false],
+  [GATE_FILE, 'gate', 'a manual run runs', { github: { event_name: 'workflow_dispatch' }, inputs: { pr: '5' } }],
+  ['a38-guard.yml', 'guard', 'a Review 1 comment runs the guard', commentEvent(reviewBody())],
+  ['a38-guard.yml', 'guard', 'a local report runs the guard', commentEvent('<!-- DFX-LOCAL-CI:v1 --> report')],
+  ['a38-guard.yml', 'guard', "the guard's own comment is skipped", commentEvent('<!-- PR-GUARD:A38:v1 --> hi', 'NONE'), false],
+  ['a38-guard.yml', 'guard', 'a plain comment is skipped', commentEvent('thanks'), false],
+  ['a38-guard.yml', 'guard', 'an untrusted report is skipped', commentEvent('<!-- DFX-LOCAL-CI:v1 -->', 'CONTRIBUTOR'), false],
+  ['a38-guard.yml', 'guard', 'the release signal runs', workflowRunEvent('a38 pr event', 'success')],
+  ['a38-guard.yml', 'guard', 'a skipped signal is skipped', workflowRunEvent('a38 pr event', 'skipped'), false],
+  ['a38-guard.yml', 'guard', 'a signal of a feature head is skipped', workflowRunEvent('a38 pr event', 'success', 'feature-x'), false],
+  ['a38-guard.yml', 'guard', 'the sweep runs', { github: { event_name: 'schedule' } }],
+  ['test.yml', 'test', 'push to develop runs', pushEvent('develop')],
+  ['test.yml', 'test', 'push to a feature branch is skipped', pushEvent('feature-x'), false],
+  ['test.yml', 'test', 'dispatch of the head runs', dispatchEvent('feature-x', HEAD)],
+  ['test.yml', 'test', 'dispatch of an older head is skipped', dispatchEvent('feature-x', OTHER), false],
+  ['test.yml', 'test', 'dispatch without head is skipped', dispatchEvent('feature-x', ''), false],
+  ['test.yml', 'test', 'release pull request develop -> staging runs', prEvent('opened', { base: 'staging', head: 'develop' })],
+  ['test.yml', 'test', 'release pull request staging -> main runs', prEvent('synchronize', { base: 'main', head: 'staging' })],
+  ['test.yml', 'test', 'feature -> staging is skipped', prEvent('opened', { base: 'staging', head: 'feature-x' }), false],
+  ['test.yml', 'test', 'a fork develop -> staging is skipped', prEvent('opened', { base: 'staging', head: 'develop', repo: 'someone/front-api' }), false],
+  ['a38-pr-event.yml', 'event', 'release pull request runs the signal', prEvent('opened', { base: 'staging', head: 'develop' })],
+  ['a38-pr-event.yml', 'event', 'feature -> main is skipped', prEvent('opened', { base: 'main', head: 'feature-x' }), false],
+].map(([file, job, name, context, expected = true]) => ({ file, job, name, context, expected }));
+
+// [case name, context, expected group of test.yml and cancel-light-test.yml]
+const GROUP_CASES = [
+  ['push to a feature branch', pushEvent('feature-x'), 'light-test-feature-x'],
+  ['dispatch on that branch (same group: the push cancels it)', dispatchEvent('feature-x', HEAD), 'light-test-feature-x'],
+  ['close of its pull request into develop (same group: the close cancels it)', prEvent('closed', { head: 'feature-x' }), 'light-test-feature-x'],
+  ['push to develop', pushEvent('develop'), 'light-test-develop'],
+  ['release pull request', prEvent('synchronize', { base: 'staging', head: 'develop', number: 9 }), 'light-test-release-pr-9'],
+  ['close of the release pull request (not the develop push group)', prEvent('closed', { base: 'staging', head: 'develop', number: 9 }), 'light-test-release-pr-9'],
+  ['close of a fork pull request whose branch is named develop', prEvent('closed', { head: 'develop', repo: 'someone/front-api', number: 11 }), 'light-test-fork-pr-11'],
+  ['close of a pull request of a deleted fork', prEvent('closed', { head: 'feature-x', repo: null, number: 12 }), 'light-test-fork-pr-12'],
+].map(([name, context, expected]) => ({ name, context, expected }));
+
+function runConditionCases(dir) {
+  const failures = [];
+  const read = (file) => YAML.parse(fs.readFileSync(path.join(dir, file), 'utf8')) ?? {};
+  for (const c of CONDITION_CASES) {
+    try {
+      const condition = read(c.file).jobs?.[c.job]?.if;
+      let runs = condition !== false;
+      if (typeof condition === 'string') {
+        const value = evaluate(condition, c.context);
+        runs = !(value === '' || value === 0 || value === null || value === undefined || value === false);
+      }
+      if (runs !== c.expected) failures.push(`${c.file}:${c.job} ${c.name}: ${runs ? 'runs' : 'skipped'}, expected ${c.expected ? 'runs' : 'skipped'}`);
+    } catch (error) {
+      failures.push(`${c.file}:${c.job} ${c.name}: ${error.message}`);
+    }
+  }
+  for (const file of [...LIGHT_FILES, ...Object.keys(CANCELLERS)]) {
+    for (const c of GROUP_CASES) {
+      try {
+        const group = interpolate(groupOf(read(file).concurrency), c.context);
+        if (group !== c.expected) failures.push(`${file} group for ${c.name}: ${group}, expected ${c.expected}`);
+      } catch (error) {
+        failures.push(`${file} group for ${c.name}: ${error.message}`);
+      }
+    }
+  }
+  return failures;
+}
 
 // The light workflow of develop before the gate, which branches created before
 // it still carry: it has workflow_dispatch without the inputs pr and head, and
@@ -841,6 +1110,16 @@ function checkBeforeGateFixture(text) {
 
 function applyMutation(source, target, m) {
   fs.cpSync(source, target, { recursive: true });
+  if (m.both) {
+    // the same change in the light workflow and its canceller (their groups stay equal)
+    for (const name of [...LIGHT_FILES, ...Object.keys(CANCELLERS)]) {
+      const p = path.join(target, name);
+      const text = fs.readFileSync(p, 'utf8');
+      if (!text.includes(m.from)) return `'${m.from}' is not in ${name}`;
+      fs.writeFileSync(p, text.replace(m.from, m.to));
+    }
+    return null;
+  }
   const file = path.join(target, m.file);
   if (m.remove) {
     if (!fs.existsSync(file)) return `${m.file} does not exist`;
@@ -877,6 +1156,10 @@ function runMutations(source) {
     const error = applyMutation(source, target, m);
     if (error) {
       failures.push(`mutation ${m.id} not applied: ${error}`);
+    } else if (m.cond) {
+      const caught = runConditionCases(target);
+      rows.push(`${m.id}: ${caught.length > 0 ? `condition case fails (${caught[0]})` : 'NOT CAUGHT'}`);
+      if (caught.length === 0) failures.push(`mutation ${m.id} makes no condition or group case fail`);
     } else if (m.gate) {
       const caught = runGateCases(target);
       rows.push(`${m.id}: ${caught.length > 0 ? `gate case fails (${caught[0]})` : 'NOT CAUGHT'}`);
@@ -898,6 +1181,7 @@ if (require.main === module) {
   const dir = process.argv[2] ?? workflowDir;
   const problems = check(dir).map((p) => `ci_start_rule: ${p}`);
   problems.push(...runGateCases(dir).map((p) => `ci_start_rule: gate case ${p}`));
+  problems.push(...runConditionCases(dir).map((p) => `ci_start_rule: condition case ${p}`));
   problems.push(...checkBeforeGateFixture(fs.readFileSync(BEFORE_GATE_FIXTURE, 'utf8')).map((p) => `ci_start_rule: ${p}`));
   if (problems.length === 0 && process.argv[2] === undefined) {
     const { failures, rows } = runMutations(dir);

@@ -206,7 +206,7 @@ for file in "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_root/.github/
 done
 # The light workflow and its canceller share one group per head branch (or
 # release pull request): a push to the branch cancels the older light run.
-light_group="  group: light-test-\${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.pull_request.number) || github.ref_name }}"
+light_group="  group: light-test-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}"
 for file in "$test_wf" "$repo_root/.github/workflows/cancel-light-test.yml"; do
   base=$(basename "$file")
   grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older light run"
