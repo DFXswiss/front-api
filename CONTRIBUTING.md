@@ -342,7 +342,8 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   workflow and pull request; all with `cancel-in-progress: true`: a newer
   commit cancels every run of the older one, and the run of the head is
   never cancelled, except while a pull request has a merge conflict: GitHub then starts no `pull_request` run, so the older runs of a conflicted release pull request go on to their end (see the canceller limits above). The deploy workflows and `Auto Release PR` never cancel a
-  run; the guard queues per head and never cancels.
+  run; the guard queues and never cancels.
+- The guard's queue key is the head SHA of the `a38 pr event` run on `workflow_run` (release pull requests only), else the pull request number of the comment or of the dispatch input `pr`, else the run ID; the sweep has a queue of its own. The guard does not read `workflow_run.pull_requests`: GitHub fills that list with the open pull requests whose head branch matches the run's branch, whatever the event, so a dispatched light run of an open pull request of this repository names that pull request there too; the guard follows no light run.
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4); the canceller 1 (always
   skipped).

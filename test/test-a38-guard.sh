@@ -229,6 +229,34 @@ if [ ! -d "$repo_root/node_modules/yaml" ]; then
   (cd "$repo_root" && npm ci --no-audit --no-fund) || fail "ci_start_rule: npm ci failed"
 fi
 node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/ci-start-rule.test.js failed"
+# manifest: every job of every workflow (the gate and the canceller included)
+# is in jobs or exclusions of .github/a38.json, every entry names an existing
+# job, and no reason states the old start rule (a draft, a label, every pull
+# request).
+manifest_problems=$(cd "$repo_root" && node -e '
+  const fs = require("fs");
+  const YAML = require("yaml");
+  const m = JSON.parse(fs.readFileSync(".github/a38.json", "utf8"));
+  const listed = [...m.jobs, ...m.exclusions].map((e) => `${e.workflow}:${e.job}`);
+  const actual = [];
+  for (const f of fs.readdirSync(".github/workflows").filter((x) => /\.ya?ml$/.test(x))) {
+    const wf = YAML.parse(fs.readFileSync(`.github/workflows/${f}`, "utf8")) || {};
+    for (const job of Object.keys(wf.jobs || {})) actual.push(`.github/workflows/${f}:${job}`);
+  }
+  const out = [];
+  for (const k of actual) if (!listed.includes(k)) out.push(`job ${k} is neither in jobs nor in exclusions`);
+  for (const k of listed) if (!actual.includes(k)) out.push(`entry ${k} names no existing job`);
+  if (new Set(listed).size !== listed.length) out.push("a job is listed twice");
+  for (const e of m.exclusions) {
+    if (!e.reason || /\bdraft\b|\blabel\b|every pull request|any pull request event/i.test(e.reason)) out.push(`exclusion ${e.workflow}:${e.job} has no reason or states the old start rule: ${e.reason}`);
+  }
+  process.stdout.write(out.join("\n"));
+')
+[ -z "$manifest_problems" ] || fail "manifest: ${manifest_problems}"
+manifest_flat=$(tr -s '[:space:]' ' ' <"$manifest")
+grep -Fq 'Signals the events of the release pull requests develop -> staging and staging -> main to the dfx pr guard through workflow_run; its first step fails any other head' <<<"$manifest_flat" || fail "manifest: the a38 pr event exclusion must name the release pull requests only"
+grep -Fq 'on a push to a branch other than develop, staging and main and on the close of a pull request it enters the light group of test with cancel-in-progress, so the older light run is cancelled within the limits in CONTRIBUTING.md' <<<"$manifest_flat" || fail "manifest: the canceller exclusion must name the push, the close and the limits"
+grep -Fq 'after a Review 1 comment for the current head of an open pull request into develop from this repository it dispatches the light workflow test with the inputs pr and head' <<<"$manifest_flat" || fail "manifest: the gate exclusion must state what the gate dispatches"
 grep -Fq '### CI start rule' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the CI start rule"
 # A pull request held Ready by hand on the skipped draft run is not merged
 # (the guard's write hold; REVIEW.md item 2).
@@ -371,6 +399,14 @@ Exception for branches created before this rule: their own commits carry the old
 A run started there by hand runs in that old group, which neither the light group nor the canceller enters, so until that merge a newer commit or the close cancels no such run (the gate dispatches nothing for such a branch).
 Skip instructions in commit messages and branches created before this rule are two more limits of the cancellers (see the canceller below).
 SENTENCES
+# The guard's queue key, and that a dispatched light run of an open pull
+# request does name it in workflow_run.pull_requests (the guard reads neither).
+grep -Fq 'The guard'"'"'s queue key is the head SHA of the `a38 pr event` run on `workflow_run` (release pull requests only), else the pull request number of the comment or of the dispatch input `pr`, else the run ID; the sweep has a queue of its own.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the guard's queue key"
+grep -Fq 'GitHub fills that list with the open pull requests whose head branch matches the run'"'"'s branch, whatever the event, so a dispatched light run of an open pull request of this repository names that pull request there too' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say a dispatched run names its open pull request in workflow_run.pull_requests"
+if grep -Eiq 'names? no pull request|queues per head and' "$contrib" "$repo_root"/.github/workflows/*.yml; then
+  fail "ci_start_rule: no text may say a dispatched run names no pull request, or that the guard queues per head only"
+fi
+grep -Fq '    # (workflow_run, release pull requests only), else the pull request number' "$wf" || fail "ci_start_rule: the guard comment must state its queue key"
 # The workflow table states the present, not a change ("new", "unchanged").
 if grep -Eq '^\| `.*\| (new;|new \||unchanged)' "$contrib"; then
   fail "ci_start_rule: the CONTRIBUTING workflow table must describe each workflow as it is, not as new or unchanged"

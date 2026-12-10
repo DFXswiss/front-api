@@ -551,7 +551,11 @@ const BEFORE_GATE_IF =
   "github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')";
 const GATE_PERMISSIONS = { actions: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
 // The guard queues at job level (a skipped comment run never enters the
-// queue), one group per head and one for the sweep, never cancelled.
+// queue), one group per key and one for the sweep, never cancelled. The key
+// is the head SHA of the a38 pr event run, else the pull request number of
+// the comment or of the dispatch input pr, else the run ID; the guard does not
+// read workflow_run.pull_requests (GitHub fills it with the open pull requests
+// whose head branch matches, also for a dispatched run).
 const GUARD_GROUP =
   "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.event.issue.number || github.event.inputs.pr || github.run_id) }}";
 // Exact workflow permissions: the light job reads only, the canceller has none.
@@ -619,7 +623,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 const FILE_PINS = {
   'ci-after-review-1.yml': '44836f6f0d2754ac5b9376d098a9640046e0de4483fd6191d396f10bb4727728',
   'cancel-light-test.yml': '1c942f3c0fee849f41a14bedf4d79e0a1efc017e2936611e7950f91e12917e94',
-  'a38-guard.yml': '397fa83f5b3ad9fd1fac90c51a649b247879d4def94b4c6465e36e9ca1b1aadd',
+  'a38-guard.yml': '6ecc6878a78c30f57c9bd7a539a72d70d091b35b2970023260fb3e5bd999b132',
   'a38-pr-event.yml': 'f76289892d8d1dbb301ae582ae09213a7b85dcb87c7db778204b850b164afdbb',
   'release-source-branch.yml': '44e2391aa67fca539fb7d0f5e771a65273f118b9b50fb9b95b2128fd2d9ec068',
 };
