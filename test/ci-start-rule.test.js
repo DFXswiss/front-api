@@ -199,15 +199,6 @@ const EXPRESSION_CASES = [
   ["fromJSON('[1]') == 1", false],
   ["!(fromJSON('[1]') == 1)", true],
 ];
-const FAILED_STEP_RUNS = [
-  "always() && 1 == '1'",
-  'always() && null == 0',
-  'always() && false == 0',
-  "always() && '' == 0",
-  "always() && fromJSON('true') == 1",
-  "always() && contains(fromJSON('[1]'), '1')",
-  "always() && format('{{0}}', 'x') == '{0}'",
-];
 function runExpressionCases() {
   const failures = [];
   for (const [text, expected] of EXPRESSION_CASES) {
@@ -218,34 +209,84 @@ function runExpressionCases() {
       failures.push(`${text}: ${error.message}`);
     }
   }
-  for (const condition of FAILED_STEP_RUNS) {
-    if (!runsAfterFailedStep(condition)) failures.push(`a later step with ${condition} is judged unable to run; GitHub runs it`);
+  for (const [condition, allowed] of STEP_CONDITION_CASES) {
+    if (stepConditionAllowed(condition) !== allowed) failures.push(`a later step with if: ${condition} is ${allowed ? 'refused' : 'allowed'}, expected ${allowed ? 'allowed' : 'refused'}`);
   }
   return failures;
 }
 
-// The status functions as they stand after a failed step.
-const STATUS_AFTER_FAILURE = { success: false, failure: true, always: true, cancelled: false };
+// A later step of a light job never runs after a failed step. The rule is
+// structural and independent of any event: a condition without a status
+// function is allowed (GitHub reads it as success() && (...)); one with a
+// status function (any case, ${{ }} unwrapped) is allowed only as exactly
+// success(), exactly cancelled(), or a top-level conjunction whose first
+// operand is exactly success() (the whole may be in parentheses). Everything
+// else, and anything that does not tokenize, is refused.
 const STATUS_FUNCTION = /\b(success|failure|always|cancelled)\s*\(/i;
-// Whether a step condition can be true after a failed earlier step. Without a
-// status function GitHub reads it as success() && (condition): false there.
-// With one, it is evaluated as written under sample events; a condition the
-// evaluator cannot read counts as true (fail closed).
-function runsAfterFailedStep(condition) {
-  if (condition === undefined || typeof condition === 'boolean' || typeof condition === 'number') return false;
+function stepConditionAllowed(condition) {
+  if (condition === undefined || typeof condition === 'boolean' || typeof condition === 'number') return true;
   const text = String(condition).trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
-  if (!STATUS_FUNCTION.test(text)) return false;
-  const samples = [pushEvent('develop'), pushEvent('feature-x'), dispatchEvent('feature-x', HEAD), dispatchEvent('feature-x', OTHER), prEvent('opened', { base: 'staging', head: 'develop' })];
-  for (const sample of samples) {
-    try {
-      const value = evaluate(text, { ...sample, __status: STATUS_AFTER_FAILURE });
-      if (ghTruthy(value)) return true;
-    } catch {
-      return true;
-    }
+  if (!STATUS_FUNCTION.test(text)) return true;
+  let tokens;
+  try {
+    tokens = tokenize(text);
+  } catch {
+    return false;
   }
-  return false;
+  const isCall = (ts, name) => ts.length === 3 && ts[0].type === 'word' && ts[0].value.toLowerCase() === name && ts[1].value === '(' && ts[2].value === ')';
+  // strip parentheses that enclose the whole expression
+  const enclosed = (ts) => {
+    if (ts.length < 2 || ts[0].value !== '(' || ts[ts.length - 1].value !== ')') return false;
+    let depth = 0;
+    for (let i = 0; i < ts.length; i += 1) {
+      if (ts[i].type === 'op' && ts[i].value === '(') depth += 1;
+      if (ts[i].type === 'op' && ts[i].value === ')') depth -= 1;
+      if (depth === 0 && i < ts.length - 1) return false;
+    }
+    return true;
+  };
+  while (enclosed(tokens)) tokens = tokens.slice(1, -1);
+  if (isCall(tokens, 'success') || isCall(tokens, 'cancelled')) return true;
+  // split at the top level: no || there, the first && operand exactly success()
+  const operands = [[]];
+  let depth = 0;
+  for (const t of tokens) {
+    if (t.type === 'op' && t.value === '(') depth += 1;
+    if (t.type === 'op' && t.value === ')') depth -= 1;
+    if (depth === 0 && t.type === 'op' && t.value === '||') return false;
+    if (depth === 0 && t.type === 'op' && t.value === '&&') operands.push([]);
+    else operands[operands.length - 1].push(t);
+  }
+  return operands.length >= 2 && isCall(operands[0], 'success') && operands.slice(1).every((o) => o.length > 0);
 }
+// [condition, allowed]
+const STEP_CONDITION_CASES = [
+  ['success()', true],
+  ['Success()', true],
+  ['${{ success() }}', true],
+  ['cancelled()', true],
+  ["success() && github.event_name == 'push'", true],
+  ["success() && (github.ref == 'refs/heads/main' || always())", true],
+  ["(success() && github.actor == 'x')", true],
+  ["github.event_name == 'push'", true],
+  ['always()', false],
+  ['Always()', false],
+  ['FAILURE()', false],
+  ['!cancelled()', false],
+  ['!success()', false],
+  ['success() || true', false],
+  ['always() == 1', false],
+  ["failure() == '1'", false],
+  ['success() == 0', false],
+  ["always() && github.ref == 'refs/heads/main'", false],
+  ["failure() && github.actor == 'x'", false],
+  ["success() && x || always()", false],
+  ['(success()) || true', false],
+  ['success() &&', false],
+  ["always() && 1 == '1'", false],
+  ["always() && format('{{0}}', 'x') == '{0}'", false],
+  ['success() < 1', false],
+];
 // Cleanup steps of a light job that may run after a failure, exactly
 // ({ name, if }); the light job test has none.
 const LIGHT_CLEANUP_STEPS = { 'test.yml:test': [] };
@@ -486,7 +527,7 @@ function check(dir) {
         // or (!)cancelled() in a step condition are refused, except a cleanup
         // step listed exactly in LIGHT_CLEANUP_STEPS (none today).
         for (const step of (body.steps ?? []).slice(1)) {
-          if (!runsAfterFailedStep(step.if)) continue;
+          if (stepConditionAllowed(step.if)) continue;
           const listed = (LIGHT_CLEANUP_STEPS[key] ?? []).some((c) => c.name === step.name && normalise(c.if) === normalise(step.if));
           if (!listed) fail('b', `${key}: step '${step.name ?? step.uses ?? step.run}' runs after a failed step (${step.if}); only a listed cleanup step may`);
         }
@@ -1001,6 +1042,14 @@ const MUTATIONS = [
   { id: 'light-step-coerce-json-true-one', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && fromJSON('true') == 1\n", rule: 'b' },
   { id: 'light-step-coerce-contains-array', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && contains(fromJSON('[1]'), '1')\n", rule: 'b' },
   { id: 'light-step-format-escape', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && format('{{0}}', 'x') == '{0}'\n", rule: 'b' },
+  // mixed-type comparisons and context-dependent conditions with a status function
+  { id: 'light-step-always-eq-one', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: always() == 1\n', rule: 'b' },
+  { id: 'light-step-failure-eq-string', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: failure() == '1'\n", rule: 'b' },
+  { id: 'light-step-success-eq-zero', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: success() == 0\n', rule: 'b' },
+  { id: 'light-step-always-and-main', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && github.ref == 'refs/heads/main'\n", rule: 'b' },
+  { id: 'light-step-failure-and-actor', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: failure() && github.actor == 'x'\n", rule: 'b' },
+  { id: 'light-step-success-and-or-always', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && github.ref == 'x' || always()\n", rule: 'b' },
+  { id: 'light-step-success-and-group-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && (github.ref == 'refs/heads/main' || always())\n", allowed: true },
   // allowed: these conditions cannot be true after a failed step
   { id: 'light-step-success-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: success()\n', allowed: true },
   { id: 'light-step-success-and-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: ${{ success() && github.event_name == 'push' }}\n", allowed: true },
@@ -1230,8 +1279,6 @@ function evaluate(text, context) {
     }
     if (name === 'format') return ghFormat(args[0], args.slice(1));
     if (name === 'fromjson') return JSON.parse(args[0]);
-    // Status functions only where the caller sets them (a step after a failed step).
-    if (context.__status && name in context.__status && args.length === 0) return context.__status[name];
     throw new Error(`unknown function ${rawName}`);
   };
   function primary() {
