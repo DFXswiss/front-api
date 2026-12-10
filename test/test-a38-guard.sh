@@ -256,6 +256,10 @@ grep -Fq 'It pins the whole `run` text of the first step of `test` (equal to a c
 if grep -Eq 'fake `gh` \([0-9]+ cases' "$contrib"; then
   fail "ci_start_rule: CONTRIBUTING must not state a count of gate cases (it goes stale)"
 fi
+grep -Fq 'The comment runs of the review process are no CI of the change: `dfx pr guard` and `ci after review 1` run for A38 review and local-report comments (see "What still runs before Review 1").' "$contrib" || fail "ci_start_rule: CONTRIBUTING item 1 must name the comment runs of the review process"
+grep -Fq 'A light job has no `needs`: a dependency that fails or is skipped would skip it' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse needs on a light job"
+grep -Fq 'Every job and step condition of every workflow is checked as written, before any normalising: a value with `${{` counts only when it is exactly `${{ … }}`' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the raw check of every condition"
+grep -Fq 'The gate starts runs only with its one pinned dispatch' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the gate's only start mechanism"
 grep -Fq 'A light job uses only the actions pinned exactly (name and commit) in `test/ci-start-rule.test.js`' "$contrib" || fail "ci_start_rule: CONTRIBUTING must pin the actions of a light job"
 grep -Fq 'because a remote action can run a `pre:` hook before the fail-closed first step' "$contrib" || fail "ci_start_rule: CONTRIBUTING must give the reason for the action pin"
 grep -Fq 'The workflow- and job-level `env` of a light job must equal an exactly pinned map in `test/ci-start-rule.test.js` (empty today), names and values' "$contrib" || fail "ci_start_rule: CONTRIBUTING must pin the env of a light job"

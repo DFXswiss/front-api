@@ -465,6 +465,14 @@ function canonicalTriggers(triggers) {
 const MANUAL_TRIGGERS_FOR_SHAPE = new Set(['workflow_dispatch', 'workflow_call']);
 
 const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
+// A condition value as written: without ${{ it is an expression; with ${{ it
+// must be exactly ${{ ... }}, nothing before or after (not even a space or the
+// newline of a block scalar) and no further ${{ or }} inside.
+function rawConditionOk(condition) {
+  if (typeof condition !== 'string' || !condition.includes('${{')) return true;
+  const whole = /^\$\{\{([\s\S]*)\}\}$/.exec(condition);
+  return Boolean(whole) && !/\$\{\{|\}\}/.test(whole[1]);
+}
 const fileOf = (key) => key.split(':')[0];
 const lightGroup = (file) =>
   `light-${file.replace(/\.ya?ml$/, '')}-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number) || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}`;
@@ -532,6 +540,17 @@ function check(dir) {
     const isDeploy = jobKeys.length > 0 && jobKeys.every((k) => DEPLOY.has(k));
     const isLight = jobKeys.some((k) => LIGHT.has(k));
     const isCanceller = file in CANCELLERS;
+
+    // c) every job and step condition, as written (before any normalising): a
+    //    value with ${{ counts only when it is exactly ${{ ... }} with nothing
+    //    around it and no further template inside; otherwise GitHub makes it
+    //    format(...), a non-empty string that is always true.
+    for (const [job, body] of Object.entries(jobs)) {
+      const conditions = [[`${file}:${job}`, body.if], ...(body.steps ?? []).map((s, i) => [`${file}:${job} step ${i + 1}`, s.if])];
+      for (const [where, condition] of conditions) {
+        if (!rawConditionOk(condition)) fail('c', `${where}: the condition ${JSON.stringify(condition)} has text around or inside its template; GitHub reads it as always true`);
+      }
+    }
 
     // h) the complete trigger set of every workflow
     for (const refused of REFUSED_TRIGGERS) {
@@ -602,6 +621,9 @@ function check(dir) {
         if ('defaults' in workflow) fail('b', `${file} must not set defaults (they reach the first step of ${key})`);
         // Only the pinned actions; no reusable workflow at job level.
         if (body.uses !== undefined) fail('b', `${key} must not call a reusable workflow (${body.uses})`);
+        // A dependency that fails or is skipped would turn this job skipped,
+        // which a required check counts as passed.
+        if (body.needs !== undefined) fail('b', `${key} must not set needs (a failed dependency skips it, and a skipped required check passes)`);
         const allowedActions = LIGHT_ACTIONS[key] ?? [];
         for (const step of body.steps ?? []) {
           if (step.uses !== undefined && !allowedActions.includes(String(step.uses))) {
@@ -700,7 +722,19 @@ function check(dir) {
             fail('b', `${GATE} must check the poster's permission exactly with: ${GATE_PERMISSION} and ${GATE_PERMISSION_CHECK}`);
           }
           if (/\/dispatches\b/.test(run)) fail('b', `${GATE} sends a dispatch event`);
+          // No other way to start a run: no writing gh api call, no curl or
+          // wget, no other gh run/workflow command.
+          if (/\bgh\s+api\b[^\n]*(\s-X\s|\s--method[\s=]|\s-X[A-Z])/.test(run)) fail('b', `${GATE} sends a writing API call (gh api -X/--method)`);
+          if (/\b(curl|wget)\b/.test(run)) fail('b', `${GATE} calls curl or wget`);
+          if (/\bgh\s+(run\s+\w+|workflow\s+(enable|disable|run))\b/.test(run.replace(GATE_DISPATCH, ''))) fail('b', `${GATE} uses another gh run/workflow command`);
+          // Exactly one light-workflow list: the step env, never reassigned.
+          if (/\bLIGHT_WORKFLOWS\s*\+?=/.test(run) || /(^|[\s;])(export|declare|readonly|local)\s+[^\n]*\bLIGHT_WORKFLOWS\b/.test(run)) fail('b', `${GATE} reassigns LIGHT_WORKFLOWS`);
+          if (/(^|[\s;(])wf\s*=/.test(run)) fail('b', `${GATE} assigns wf outside the loop over LIGHT_WORKFLOWS`);
         }
+        if ((workflow.env && 'LIGHT_WORKFLOWS' in workflow.env) || (body.env && 'LIGHT_WORKFLOWS' in body.env)) {
+          fail('b', `${GATE} must define LIGHT_WORKFLOWS only once, in the env of its step`);
+        }
+        if (workflow.env !== undefined || body.env !== undefined) fail('b', `${GATE} must have no workflow or job env`);
         const light = String(steps[0]?.env?.LIGHT_WORKFLOWS ?? '').split(/\s+/).filter(Boolean).sort();
         if (JSON.stringify(light) !== JSON.stringify(LIGHT_FILES)) {
           fail('b', `${GATE} LIGHT_WORKFLOWS ${JSON.stringify(light)} must be exactly the light workflows ${JSON.stringify(LIGHT_FILES)}`);
@@ -1171,6 +1205,26 @@ const MUTATIONS = [
   { id: 'cond-light-head-run-exit-on-linux', file: 'test.yml', from: '        run: |\n          if [ "$EVENT_NAME"', to: '        run: |\n          test "${RUNNER_OS:-}" = Linux && exit 0\n          if [ "$EVENT_NAME"', cond: true },
   { id: 'cond-light-head-run-guarded-exit', file: 'test.yml', from: '            exit 1\n          fi\n', to: '            [ -n "${GITHUB_SHA:-}" ] || exit 1\n          fi\n          if false; then\n            exit 1\n          fi\n', cond: true },
   { id: 'light-runs-on', file: 'test.yml', from: '    runs-on: ubuntu-latest\n    # A lean check.', to: '    runs-on: [self-hosted, linux]\n    # A lean check.', rule: 'b' },
+  // padded or block-scalar templates in job conditions (always true on GitHub)
+  { id: 'light-if-block-template', file: 'test.yml', pairs: [["    if: >-\n      (github.event_name == 'push'", "    if: |\n      ${{ (github.event_name == 'push'"], ['\n    runs-on: ubuntu-latest\n    # A lean check.', ' }}\n    runs-on: ubuntu-latest\n    # A lean check.']], rule: 'c' },
+  { id: 'gate-if-block-template', file: GATE_FILE, pairs: [["    if: >-\n      github.event_name == 'workflow_dispatch'", "    if: |\n      ${{ github.event_name == 'workflow_dispatch'"], ['\n    runs-on: ubuntu-latest\n    timeout-minutes: 2', ' }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 2']], rule: 'c' },
+  { id: 'guard-if-block-template', file: 'a38-guard.yml', pairs: [["    if: >-\n      github.event_name == 'schedule'", "    if: |\n      ${{ github.event_name == 'schedule'"], ['\n    # Control workflow, serialized by design', ' }}\n    # Control workflow, serialized by design']], rule: 'c' },
+  { id: 'event-if-leading-space', file: 'a38-pr-event.yml', pairs: [["    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name", "    if: \" ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name"], ['\n    runs-on: ubuntu-latest\n    timeout-minutes: 1', ' }}"\n    runs-on: ubuntu-latest\n    timeout-minutes: 1']], rule: 'c' },
+  { id: 'event-if-trailing-space', file: 'a38-pr-event.yml', pairs: [["    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name", "    if: \"${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name"], ['\n    runs-on: ubuntu-latest\n    timeout-minutes: 1', ' }} "\n    runs-on: ubuntu-latest\n    timeout-minutes: 1']], rule: 'c' },
+  { id: 'canceller-if-padded', file: 'cancel-light-test.yml', from: '    if: false\n', to: '    if: "${{ false }} "\n', rule: 'c' },
+  { id: 'light-head-step-if-padded', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: '      - name: Require the dispatched head to be the branch head\n        if: " ${{ true }}"\n', rule: 'c' },
+  // the light job depends on nothing
+  { id: 'light-job-needs', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    needs: [lint]\n', rule: 'b' },
+  // the gate starts runs only with the one pinned dispatch, from one light list
+  { id: 'gate-api-method-post', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh api --method POST "repos/${REPO}/actions/runs/1/rerun"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-api-x-post', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh api -X POST "repos/${REPO}/actions/runs/1/rerun-failed-jobs"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-curl', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${REPO}/actions/runs/1/rerun"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-gh-run-rerun', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh run rerun 1 --repo "$REPO"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-workflow-run-other', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh workflow run heavy.yml --repo "$REPO" --ref "$head_ref"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-light-list-reassign', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          LIGHT_WORKFLOWS="test.yml heavy.yml"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-light-list-export', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          export LIGHT_WORKFLOWS\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-wf-reassign', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          for wf in $LIGHT_WORKFLOWS; do\n            wf=heavy.yml\n', rule: 'b' },
+  { id: 'gate-job-env-list', file: GATE_FILE, from: '    timeout-minutes: 2\n', to: '    timeout-minutes: 2\n    env:\n      LIGHT_WORKFLOWS: heavy.yml\n', rule: 'b' },
   // actions of the light job: only the pinned ones
   { id: 'light-action-other', file: 'test.yml', from: '      - run: npm ci --no-audit --no-fund\n', to: '      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809\n      - run: npm ci --no-audit --no-fund\n', rule: 'b' },
   { id: 'light-action-ref-changed', file: 'test.yml', from: 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', to: 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020', rule: 'b' },
@@ -1643,6 +1697,17 @@ function checkBeforeGateFixture(text) {
 
 function applyMutation(source, target, m) {
   fs.cpSync(source, target, { recursive: true });
+  if (m.pairs) {
+    // several replacements in one file (for example opening and closing a template)
+    const p = path.join(target, m.file);
+    let text = fs.readFileSync(p, 'utf8');
+    for (const [from, to] of m.pairs) {
+      if (!text.includes(from)) return `'${from}' is not in ${m.file}`;
+      text = text.replace(from, to);
+    }
+    fs.writeFileSync(p, text);
+    return null;
+  }
   if (m.both) {
     // the same change in the light workflow and its canceller (their groups stay equal)
     for (const name of [...LIGHT_FILES, ...Object.keys(CANCELLERS)]) {
