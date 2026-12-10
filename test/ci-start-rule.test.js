@@ -475,7 +475,7 @@ function rawConditionOk(condition) {
 }
 const fileOf = (key) => key.split(':')[0];
 const lightGroup = (file) =>
-  `light-${file.replace(/\.ya?ml$/, '')}-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number) || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}`;
+  `light-${file.replace(/\.ya?ml$/, '')}-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr:{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr:{0}', github.event.pull_request.number) || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr:{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}`;
 const sameList = (a, b) => JSON.stringify([...(a ?? [])].map(String).sort()) === JSON.stringify([...b].sort());
 
 function triggersOf(workflow) {
@@ -1354,7 +1354,7 @@ const MUTATIONS = [
   { id: 'cond-light-head-step-no-exit', file: 'test.yml', from: "post Review 1 for the new head.\"\n            exit 1\n", to: "post Review 1 for the new head.\"\n", cond: true },
   { id: 'cond-light-head-step-empty-only', file: 'test.yml', from: '[ "$INPUT_HEAD" != "$EVENT_SHA" ]', to: '[ -z "$INPUT_HEAD" ]', cond: true },
   { id: 'cond-light-head-step-skips-dispatch', file: 'test.yml', from: '[ "$EVENT_NAME" = "workflow_dispatch" ] &&', to: '[ "$EVENT_NAME" = "push" ] &&', cond: true },
-  { id: 'cond-group-no-fork-key', both: true, from: "github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || ", to: '', cond: true },
+  { id: 'cond-group-no-fork-key', both: true, from: "github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr:{0}', github.event.pull_request.number) || ", to: '', cond: true },
   { id: 'cond-group-no-head-ref', both: true, from: ' || github.head_ref || github.ref_name }}', to: ' || github.ref_name }}', cond: true },
   // the guard's job-level queue and the exact permissions
   { id: 'guard-workflow-concurrency', file: 'a38-guard.yml', from: '\npermissions:\n', to: '\nconcurrency:\n  group: a38-pr-guard\n  cancel-in-progress: false\n\npermissions:\n', rule: 'd' },
@@ -1365,9 +1365,13 @@ const MUTATIONS = [
   { id: 'light-permissions-extra', file: 'test.yml', from: 'permissions:\n  contents: read\n', to: 'permissions:\n  contents: read\n  actions: write\n', rule: 'b' },
   { id: 'light-job-permissions', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    permissions: write-all\n', rule: 'b' },
   { id: 'canceller-permissions', file: 'cancel-light-test.yml', from: 'permissions: {}', to: 'permissions:\n  contents: read', rule: 'b' },
-  { id: 'cond-group-long-lived-head-by-branch', both: true, from: ` || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr-{0}', github.event.pull_request.number)`, to: '', cond: true },
+  { id: 'cond-group-long-lived-head-by-branch', both: true, from: ` || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr:{0}', github.event.pull_request.number)`, to: '', cond: true },
   { id: 'cond-group-long-lived-head-partial', both: true, from: `fromJSON('["develop","staging","main"]')`, to: `fromJSON('["develop"]')`, cond: true },
-  { id: 'cond-group-release-by-branch', both: true, from: "github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)", to: "github.base_ref == 'never'", cond: true },
+  // the pull request keys use ':', which Git forbids in branch names; a '-' would collide with a branch of that name
+  { id: 'cond-group-release-key-dash', both: true, from: "format('release-pr:{0}'", to: "format('release-pr" + "-{0}'", cond: true },
+  { id: 'cond-group-fork-key-dash', both: true, from: "format('fork-pr:{0}'", to: "format('fork-pr" + "-{0}'", cond: true },
+  { id: 'cond-group-branch-key-dash', both: true, from: "format('branch-pr:{0}'", to: "format('branch-pr" + "-{0}'", cond: true },
+  { id: 'cond-group-release-by-branch', both: true, from: "github.base_ref != 'develop' && format('release-pr:{0}', github.event.pull_request.number)", to: "github.base_ref == 'never'", cond: true },
   // h) complete trigger sets
   { id: 'trig-status', file: 'test.yml', from: 'on:\n', to: 'on:\n  status:\n', rule: 'h' },
   { id: 'trig-merge-group', file: 'test.yml', from: 'on:\n', to: 'on:\n  merge_group:\n', rule: 'h' },
@@ -1607,14 +1611,19 @@ const GROUP_CASES = [
   ['dispatch on that branch (same group: the push cancels it)', dispatchEvent('feature-x', HEAD), 'light-test-feature-x'],
   ['close of its pull request into develop (same group: the close cancels it)', prEvent('closed', { head: 'feature-x' }), 'light-test-feature-x'],
   ['push to develop', pushEvent('develop'), 'light-test-develop'],
-  ['release pull request', prEvent('synchronize', { base: 'staging', head: 'develop', number: 9 }), 'light-test-release-pr-9'],
-  ['close of the release pull request (not the develop push group)', prEvent('closed', { base: 'staging', head: 'develop', number: 9 }), 'light-test-release-pr-9'],
-  ['close of a fork pull request whose branch is named develop', prEvent('closed', { head: 'develop', repo: 'someone/front-api', number: 11 }), 'light-test-fork-pr-11'],
-  ['close of a pull request of a deleted fork', prEvent('closed', { head: 'feature-x', repo: null, number: 12 }), 'light-test-fork-pr-12'],
-  ['close of a pull request main -> develop (not the main push group)', prEvent('closed', { base: 'develop', head: 'main', number: 13 }), 'light-test-branch-pr-13'],
-  ['close of a pull request staging -> develop (not the staging push group)', prEvent('closed', { base: 'develop', head: 'staging', number: 14 }), 'light-test-branch-pr-14'],
-  ['close of a pull request develop -> develop-based branch (not the develop push group)', prEvent('closed', { base: 'feature-base', head: 'develop', number: 15 }), 'light-test-release-pr-15'],
+  ['release pull request', prEvent('synchronize', { base: 'staging', head: 'develop', number: 9 }), 'light-test-release-pr:9'],
+  ['close of the release pull request (not the develop push group)', prEvent('closed', { base: 'staging', head: 'develop', number: 9 }), 'light-test-release-pr:9'],
+  ['close of a fork pull request whose branch is named develop', prEvent('closed', { head: 'develop', repo: 'someone/front-api', number: 11 }), 'light-test-fork-pr:11'],
+  ['close of a pull request of a deleted fork', prEvent('closed', { head: 'feature-x', repo: null, number: 12 }), 'light-test-fork-pr:12'],
+  ['close of a pull request main -> develop (not the main push group)', prEvent('closed', { base: 'develop', head: 'main', number: 13 }), 'light-test-branch-pr:13'],
+  ['close of a pull request staging -> develop (not the staging push group)', prEvent('closed', { base: 'develop', head: 'staging', number: 14 }), 'light-test-branch-pr:14'],
+  ['close of a pull request develop -> develop-based branch (not the develop push group)', prEvent('closed', { base: 'feature-base', head: 'develop', number: 15 }), 'light-test-release-pr:15'],
   ['push to main', pushEvent('main'), 'light-test-main'],
+  // a branch named like a pull request key keeps its own group (Git forbids ':' in branch names)
+  ['push to a branch named release-pr-42', pushEvent('release-pr-42'), ['light-test', 'release-pr-42'].join('-')],
+  ['push to a branch named fork-pr-43', pushEvent('fork-pr-43'), ['light-test', 'fork-pr-43'].join('-')],
+  ['push to a branch named branch-pr-44', pushEvent('branch-pr-44'), ['light-test', 'branch-pr-44'].join('-')],
+  ['release pull request 42 keeps its own group', prEvent('opened', { base: 'staging', head: 'develop', number: 42 }), 'light-test-release-pr:42'],
 ].map(([name, context, expected]) => ({ name, context, expected }));
 
 function runConditionCases(dir) {

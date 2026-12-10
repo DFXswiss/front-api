@@ -215,7 +215,7 @@ for file in "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_root/.github/
 done
 # The light workflow and its canceller share one group per head branch (or
 # release pull request): a push to the branch cancels the older light run.
-light_group="  group: light-test-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number) || contains(fromJSON('[\"develop\",\"staging\",\"main\"]'), github.head_ref) && format('branch-pr-{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}"
+light_group="  group: light-test-\${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr:{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr:{0}', github.event.pull_request.number) || contains(fromJSON('[\"develop\",\"staging\",\"main\"]'), github.head_ref) && format('branch-pr:{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}"
 for file in "$test_wf" "$repo_root/.github/workflows/cancel-light-test.yml"; do
   base=$(basename "$file")
   grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older light run"
@@ -256,6 +256,8 @@ grep -Fq 'It pins the whole `run` text of the first step of `test` (equal to a c
 if grep -Eq 'fake `gh` \([0-9]+ cases' "$contrib"; then
   fail "ci_start_rule: CONTRIBUTING must not state a count of gate cases (it goes stale)"
 fi
+grep -Fq 'use `:`, which Git forbids in branch names, so no branch shares a group with a pull request.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must give the separator of the pull request keys"
+grep -Fq 'Exception: a pull request that GitHub reports as conflicting starts no `pull_request` run, so closing it does not fire the canceller' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the conflicting-close exception of the canceller"
 grep -Fq 'The comment runs of the review process are no CI of the change: `dfx pr guard` and `ci after review 1` run for A38 review and local-report comments (see "What still runs before Review 1").' "$contrib" || fail "ci_start_rule: CONTRIBUTING item 1 must name the comment runs of the review process"
 grep -Fq 'A light job has no `needs`: a dependency that fails or is skipped would skip it' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse needs on a light job"
 grep -Fq 'Every job and step condition of every workflow is checked as written, before any normalising: a value with `${{` counts only when it is exactly `${{ … }}`' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the raw check of every condition"
