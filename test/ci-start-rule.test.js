@@ -1289,7 +1289,7 @@ const MUTATIONS = [
   { id: 'gate-no-head-input', file: GATE_FILE, from: ' -f head="$head_sha"', to: '', rule: 'b' },
   { id: 'gate-always-inputs', file: GATE_FILE, from: 'if ! awk "$inputs_awk" "$workdir/wf.yml"; then', to: 'if false; then', gate: true },
   { id: 'gate-never-inputs', file: GATE_FILE, from: 'if ! awk "$inputs_awk" "$workdir/wf.yml"; then', to: 'if true; then', gate: true },
-    { id: 'gate-inputs-pr-only', file: GATE_FILE, from: 'END { exit !(pr && head) }', to: 'END { exit !(pr) }', gate: true },
+  { id: 'gate-inputs-pr-only', file: GATE_FILE, from: 'END { exit !(pr && head) }', to: 'END { exit !(pr) }', gate: true },
   { id: 'gate-inputs-any-block', file: GATE_FILE, from: 'NF && in_wd && ind <= wd_ind { in_wd = 0 } ', to: '', gate: true },
   { id: 'gate-missing-fails', file: GATE_FILE, from: `if grep -q 'HTTP 404' "$workdir/wf.err"; then`, to: 'if false; then', gate: true },
   { id: 'gate-read-error-skips', file: GATE_FILE, from: `if grep -q 'HTTP 404' "$workdir/wf.err"; then`, to: 'if true; then', gate: true },

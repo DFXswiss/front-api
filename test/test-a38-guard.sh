@@ -326,6 +326,10 @@ grep -Fq 'If the order was reversed, a person starts the gate by hand (`gh workf
 grep -Fq 'The gate dispatches only a light workflow file whose `workflow_dispatch` declares the inputs `pr` and `head`, always with them; it never dispatches without inputs' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the gate never dispatches without inputs"
 grep -Fq 'is skipped with the notice to take `develop` into the branch once, then post Review 1 for the new head' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the remedy notice for a skipped file"
 grep -Fq "For such a branch the owner's order is to take \`develop\` into it once (a merge of \`develop\`), then post Review 1 for the new head" "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the remedy for an old branch"
+grep -Fq 'gets no dispatch (its old light workflow has neither the inputs nor this step); take `develop` into it once.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say a branch created before the gate gets no dispatch"
+if grep -Fq 'still runs its old light workflow' "$contrib"; then
+  fail "ci_start_rule: CONTRIBUTING must not say an old branch still runs its old light workflow (the gate never dispatches it)"
+fi
 if grep -Fq 'dispatches without inputs and logs' "$contrib"; then
   fail "ci_start_rule: CONTRIBUTING must not describe a dispatch without inputs"
 fi

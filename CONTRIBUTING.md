@@ -261,7 +261,7 @@ Fail closed on the race: when the gate's dispatch reaches a branch that moved
 after its check, `test` on the newer commit is red (its first step fails),
 never skipped, so it never counts as passed. That commit gets its own Review 1
 comment, whose dispatch gives the real run. A branch created before the gate
-still runs its old light workflow, which has no such step.
+gets no dispatch (its old light workflow has neither the inputs nor this step); take `develop` into it once.
 
 `test/ci-start-rule.test.js` (arm `ci_start_rule` of
 `test/test-a38-guard.sh`) parses every workflow with a YAML parser and fails
