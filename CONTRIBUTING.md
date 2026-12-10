@@ -99,7 +99,8 @@ workflow of this repository:
      Such a pull request is not allowed. `Release source branch` is a
      required check of `staging` and `main`; a skipped job would count as
      passed and let it through, and no runner-free way keeps it blocked, so
-     the check runs there fail closed. Nothing else runs on it.
+     the check runs there fail closed. Nothing else runs on it, with one bounded case:
+     a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job conditions of `test` and `a38 pr event`, because GitHub compares strings in expressions without case, and the first step of each, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test`, `a38 pr event` and `Release source branch`, nothing else: the failed `a38 pr event` run starts no guard run, and no other run follows.
 
 A Review 1 comment for the head is an issue comment on the pull request by
 an author with write, maintain or admin permission on this repository, that
@@ -196,7 +197,7 @@ comment of those posters that carries `<!-- A38-REVIEW:v1 -->`, a first-review
 title prefix and the text `"defects":0`; its job counts a human poster's comment only after the write check, and the App's comment without it.
 Neither checks out or runs code of
 the pull request; every other comment gives a skipped job (no runner).
-The guard follows no light run: its `workflow_run` branch runs only for a successful `a38 pr event` run of a release pull request, never for a cancelled or skipped run.
+The guard follows no light run: its `workflow_run` branch runs only for a successful `a38 pr event` run of a release pull request, never for a cancelled, skipped or failed run. `a38 pr event` succeeds only for an exact release pull request: its first step fails a case-variant head such as `Develop` (item 5), so that run starts no guard run.
 
 Each workflow and its decision:
 
@@ -205,7 +206,7 @@ Each workflow and its decision:
 | `test` (`test.yml`), light | only by the gate (`workflow_dispatch` of the head), and on the release pull requests | no `pull_request` trigger for ordinary pull requests; `pull_request` only into `staging` and `main`, and its job checks the release head; push to `develop`, `staging`, `main`; no `labeled` trigger |
 | `ci after review 1` (`ci-after-review-1.yml`), gate | on a Review 1 comment (job skipped for every other comment) | new; dispatches the light workflows, only for a pull request into `develop` |
 | `cancel older test run` (`cancel-light-test.yml`), canceller | on the close of a pull request, and on a push to other branches; its job is always skipped (no runner) | new; enters the light group so a newer commit or the close cancels the light run |
-| `a38 pr event` (`a38-pr-event.yml`), control | release pull requests only | `pull_request` only into `staging` and `main`, and its job checks the release head; an ordinary pull request gets no run |
+| `a38 pr event` (`a38-pr-event.yml`), control | release pull requests only | `pull_request` only into `staging` and `main`, and its job checks the release head; its first step repeats that check case-sensitively and fails a case-variant head (seconds, no checkout, no guard run follows); an ordinary pull request into `develop` gets no run |
 | `dfx pr guard` (`a38-guard.yml`), control | comments with a marker it consumes, of a human poster with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR` or of the platform App `dfx-agent[bot]` (association `NONE`); the successful event signal of a release pull request | job `if:` skips every other comment and every other `workflow_run`; its job-level concurrency keeps a skipped run out of the queue; schedule and dispatch stay |
 | `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | unchanged: it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (owner decision); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | unchanged |
@@ -239,7 +240,7 @@ base `main` with head `staging`, head repository this repository) and for a
 dispatch. Its first step, `Require the dispatched head to be the branch head`,
 runs before any checkout and fails a dispatch whose `inputs.head` is not
 `github.sha`. That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.
-On a `pull_request` event the first step repeats the release check of the job condition in bash, which compares case-sensitively: GitHub compares strings in expressions without case, so a head branch `Develop` or a base `Staging` passes the job condition; the step fails the run before any checkout unless base and head are exactly `staging` and `develop` or `main` and `staging` and the head repository is exactly this repository.
+On a `pull_request` event the first step repeats the release check of the job condition in bash, which compares case-sensitively: GitHub compares strings in expressions without case, so a head branch `Develop` or a base `Staging` passes the job condition; the step fails the run before any checkout unless base and head are exactly `staging` and `develop` or `main` and `staging` and the head repository is exactly this repository. The first step of `a38 pr event` makes the same check; the cost of such a case variant is stated in item 5.
 A light job has no `needs`: a dependency that fails or is skipped would skip it, and a skipped required check counts as passed.
 Every job and step condition of every workflow is checked as written, before any normalising: a value with `${{` counts only when it is exactly `${{ … }}`, because a padded or block-scalar template (`"${{ … }} "`, `" ${{ … }}"`, `|` with a template) becomes `format(…)`, which is always true.
 The stable control workflow files are pinned as whole files in `test/ci-start-rule.test.js`: `ci-after-review-1.yml`, `cancel-light-test.yml`, `a38-guard.yml`, `a38-pr-event.yml` and `release-source-branch.yml`, each by the SHA-256 of its content with whitespace normalised, so any change to them, also of a comment, needs a visible update of that pin in the same pull request; `test.yml` keeps its structural checks.
@@ -344,8 +345,13 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 Required checks: `test` on `develop`; on `staging` and `main` `test` (the
 run of the release pull request's head) and `Release source branch`. All of
 them are light or control checks; the CI start rule made no required check
-optional. An ordinary pull request has no `test` check at all until its
-Review 1 comment, so it cannot be merged before. The release pull requests
+optional. Check runs belong to a commit, not to a pull request: before its
+Review 1 comment an ordinary pull request starts no `test` run itself, but its
+head commit may already show a `test` check, for example a run on another
+branch or pull request with the same commit, and GitHub's required check may
+then show it green.
+Such a check does not count for the review or the merge: only a `test` run on that head dispatched by the gate `ci after review 1` or started by a person for that head counts (REVIEW.md, item 2).
+The release pull requests
 are opened with `GITHUB_TOKEN` as drafts, so their `pull_request` runs are
 created and held for approval: only a person clicks "Approve workflows to
 run" (the guard approves no held run of a head in this repository). Once

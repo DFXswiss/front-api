@@ -24,9 +24,10 @@ deadline on known routes. A coverage miss, catalog miss, or a known-route
 helper round-trip over 100ms is a red job, not a review note.
 
 - `skipped` and a missing `test` check do not count as green. By the CI start
-  rule (CONTRIBUTING.md, no CI before Review 1) a pull request has no `test`
-  run until a Review 1 comment names its current head (a draft also needs the
-  label `ci`); green means a real `success` run of `test` on the head as its
+  rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test`
+  run itself until a Review 1 comment names its current head (a draft also needs the
+  label `ci`). Check runs belong to the commit, so its head may already show a
+  `test` check of another run of the same commit; that does not count. Green means a real `success` run of `test` on the head as its
   newest `test` check, dispatched by the gate `ci after review 1` or started
   by a person for that head. A `test` that failed in its first step because
   its branch moved after the gate's check is red, not a defect of the change:

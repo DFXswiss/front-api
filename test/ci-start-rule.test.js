@@ -76,7 +76,7 @@ const CONTROL = new Set([
 ]);
 const CONTROL_STEPS = {
   'a38-guard.yml:guard': ['dfx pr guard'],
-  'a38-pr-event.yml:event': ['Signal the pull request event to the A38 guard'],
+  'a38-pr-event.yml:event': ['Require a release pull request, case-sensitively', 'Signal the pull request event to the A38 guard'],
   'release-source-branch.yml:release-source': [
     'Reject any head other than the previous branch of the release path',
     'Checkout',
@@ -386,6 +386,31 @@ const LIGHT_HEAD_RUN = [
   'fi',
   'fi',
 ].join('\n');
+// The first step of the event signal a38 pr event, exactly: GitHub's
+// expression == ignores case, so the job condition lets `Develop` -> staging
+// pass; this bash check fails such a run, and a failed signal starts no guard
+// run (the guard's workflow_run needs success).
+const EVENT_KEY = 'a38-pr-event.yml:event';
+const EVENT_STEP = 'Require a release pull request, case-sensitively';
+const EVENT_STEP_ENV = {
+  BASE_REF: '${{ github.event.pull_request.base.ref }}',
+  HEAD_REF: '${{ github.event.pull_request.head.ref }}',
+  HEAD_REPO: '${{ github.event.pull_request.head.repo.full_name }}',
+  THIS_REPO: '${{ github.repository }}',
+};
+const EVENT_STEP_RUN = [
+  'case "${BASE_REF}:${HEAD_REF}" in',
+  'staging:develop | main:staging) ;;',
+  '*)',
+  `echo "::error::Only the release pull requests develop -> staging and staging -> main signal the A38 guard (got '\${HEAD_REF}' -> '\${BASE_REF}'; branch names are case-sensitive)."`,
+  'exit 1',
+  ';;',
+  'esac',
+  'if [ "$HEAD_REPO" != "$THIS_REPO" ]; then',
+  `echo "::error::A release pull request comes from \${THIS_REPO} itself (got '\${HEAD_REPO}'; names are case-sensitive)."`,
+  'exit 1',
+  'fi',
+].join('\n');
 // The runner of each light job, exactly.
 const LIGHT_RUNS_ON = { 'test.yml:test': 'ubuntu-latest' };
 // The event signal of the guard: release pull requests only.
@@ -595,7 +620,7 @@ const FILE_PINS = {
   'ci-after-review-1.yml': 'dd900fe1d4786a699264ac277aa6d52cb4bc9c456878d1ab785d451f1befd888',
   'cancel-light-test.yml': '921c3c25c7d82c04d09ac83a7cfdee9a2932e89f50e6e1599cabbf8dc2867cad',
   'a38-guard.yml': '91e098fd554095b1ce424e157e3377b89fec19b22687f64cc1af95e61bf4b52e',
-  'a38-pr-event.yml': 'cd70de7573294d5b9e214482ff4ed246cfcc07efa5fe9b051e876947d7d8b8e0',
+  'a38-pr-event.yml': 'f76289892d8d1dbb301ae582ae09213a7b85dcb87c7db778204b850b164afdbb',
   'release-source-branch.yml': '803904692506a04ef821aa87932937d87d54b1ac881a26f3aa89f04609e355eb',
 };
 const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
@@ -813,6 +838,22 @@ function check(dir) {
         fail('b', `${key} steps ${JSON.stringify(names)} differ from the listed control steps ${JSON.stringify(CONTROL_STEPS[key])}`);
       }
       if (body.uses) fail('b', `${key} is control but calls the reusable workflow ${body.uses}`);
+      // the event signal fails a case variant of a release head in its first step
+      if (key === EVENT_KEY) {
+        const first = steps[0] ?? {};
+        const keys = Object.keys(first).sort();
+        if (JSON.stringify(keys) !== JSON.stringify(['env', 'name', 'run'])) fail('b', `${key}: the first step must have exactly the keys env, name and run (found ${keys.join(', ')})`);
+        if (first.name !== EVENT_STEP || JSON.stringify(first.env ?? {}) !== JSON.stringify(EVENT_STEP_ENV) || normalise(first.run ?? '') !== normalise(EVENT_STEP_RUN)) {
+          fail('b', `${key}: the first step must be exactly '${EVENT_STEP}' with the pinned env and the case-sensitive release check`);
+        }
+        for (const refused of ['continue-on-error', 'defaults']) {
+          if (refused in body || refused in workflow) fail('b', `${key} must not set ${refused} (it would turn the failed first step into a pass)`);
+        }
+        if (workflow.env !== undefined || body.env !== undefined) fail('b', `${key} must have no workflow or job env (it reaches the first step)`);
+        for (const step of steps.slice(1)) {
+          if (!stepConditionAllowed(step.if)) fail('b', `${key}: step '${step.name}' runs after a failed step (${step.if})`);
+        }
+      }
       for (const step of steps) {
         if (step.run !== undefined && BUILD_OR_TEST_COMMAND.test(String(step.run))) {
           fail('b', `${key} is control but builds or tests (${step.name ?? step.run})`);
@@ -1351,6 +1392,20 @@ const MUTATIONS = [
   { id: 'cond-light-pr-this-repo-from-head', file: 'test.yml', from: 'THIS_REPO: ${{ github.repository }}', to: 'THIS_REPO: ${{ github.event.pull_request.head.repo.full_name }}', cond: true },
   { id: 'light-pr-this-repo-from-head', file: 'test.yml', from: 'THIS_REPO: ${{ github.repository }}', to: 'THIS_REPO: ${{ github.event.pull_request.head.repo.full_name }}', rule: 'b' },
   { id: 'cond-light-pr-no-exit', file: 'test.yml', from: "branch names are case-sensitive).\"\n                exit 1\n", to: "branch names are case-sensitive).\"\n", cond: true },
+  // the event signal fails a case variant of a release head in its first step
+  { id: 'event-step-removed', file: 'a38-pr-event.yml', from: '      - name: Require a release pull request, case-sensitively\n', to: '      - name: Require a release pull request, case-sensitively\n        if: false\n', rule: 'b' },
+  { id: 'cond-event-step-nocasematch', file: 'a38-pr-event.yml', from: '        run: |\n          case "${BASE_REF}:${HEAD_REF}" in', to: '        run: |\n          shopt -s nocasematch\n          case "${BASE_REF}:${HEAD_REF}" in', cond: true },
+  { id: 'event-step-nocasematch', file: 'a38-pr-event.yml', from: '        run: |\n          case "${BASE_REF}:${HEAD_REF}" in', to: '        run: |\n          shopt -s nocasematch\n          case "${BASE_REF}:${HEAD_REF}" in', rule: 'b' },
+  { id: 'cond-event-step-any-base', file: 'a38-pr-event.yml', from: 'staging:develop | main:staging) ;;', to: 'staging:develop | main:staging | main:develop) ;;', cond: true },
+  { id: 'cond-event-step-glob', file: 'a38-pr-event.yml', from: 'staging:develop | main:staging) ;;', to: '*:develop | *:staging) ;;', cond: true },
+  { id: 'cond-event-step-no-exit', file: 'a38-pr-event.yml', from: "branch names are case-sensitive).\"\n              exit 1\n", to: "branch names are case-sensitive).\"\n", cond: true },
+  { id: 'cond-event-step-no-repo-check', file: 'a38-pr-event.yml', from: 'if [ "$HEAD_REPO" != "$THIS_REPO" ]; then', to: 'if false; then', cond: true },
+  { id: 'event-step-env', file: 'a38-pr-event.yml', from: 'THIS_REPO: ${{ github.repository }}', to: 'THIS_REPO: ${{ github.event.pull_request.head.repo.full_name }}', rule: 'b' },
+  { id: 'event-step-continue-on-error', file: 'a38-pr-event.yml', from: '      - name: Require a release pull request, case-sensitively\n', to: '      - name: Require a release pull request, case-sensitively\n        continue-on-error: true\n', rule: 'b' },
+  { id: 'event-job-continue-on-error', file: 'a38-pr-event.yml', from: '    timeout-minutes: 1\n', to: '    timeout-minutes: 1\n    continue-on-error: true\n', rule: 'b' },
+  { id: 'event-signal-always', file: 'a38-pr-event.yml', from: '      - name: Signal the pull request event to the A38 guard\n', to: '      - name: Signal the pull request event to the A38 guard\n        if: always()\n', rule: 'b' },
+  { id: 'event-step-order', file: 'a38-pr-event.yml', pairs: [['      - name: Require a release pull request, case-sensitively\n', '      - name: Signal the pull request event to the A38 guard\n        run: echo x\n      - name: Require a release pull request, case-sensitively\n']], rule: 'b' },
+  { id: 'cond-guard-failed-signal', file: 'a38-guard.yml', from: " && github.event.workflow_run.conclusion == 'success'", to: '', cond: true },
   // the gate refuses a back-merge head develop, staging or main, in any case
   { id: 'gate-back-merge-allowed', file: GATE_FILE, from: '            develop | staging | main)\n', to: '            never)\n', gate: true },
   { id: 'gate-back-merge-allowed-static', file: GATE_FILE, from: '            develop | staging | main)\n', to: '            never)\n', rule: 'b' },
@@ -1784,6 +1839,9 @@ const CONDITION_CASES = [
   ['test.yml', 'test', 'head Develop -> staging runs (and fails in its first step)', prEvent('opened', { base: 'staging', head: 'Develop' })],
   ['a38-pr-event.yml', 'event', 'release pull request runs the signal', prEvent('opened', { base: 'staging', head: 'develop' })],
   ['a38-pr-event.yml', 'event', 'feature -> main is skipped', prEvent('opened', { base: 'main', head: 'feature-x' }), false],
+  // GitHub's == ignores case: the signal job runs, its first step fails it, and the guard skips a failed signal
+  ['a38-pr-event.yml', 'event', 'head Develop -> staging runs (and fails in its first step)', prEvent('opened', { base: 'staging', head: 'Develop' })],
+  ['a38-guard.yml', 'guard', 'a failed signal (case-variant head) is skipped', workflowRunEvent('a38 pr event', 'failure', 'Develop'), false],
 ].map(([file, job, name, context, expected = true]) => ({ file, job, name, context, expected }));
 
 // [case name, context, expected group of test.yml and cancel-light-test.yml]
@@ -1872,6 +1930,35 @@ function runConditionCases(dir) {
       } catch (error) {
         failures.push(`${file} first step, ${name}: ${error.message}`);
       }
+    }
+  }
+  // The first step of the event signal, run as on a runner: only the exact
+  // release pull requests pass; a case variant fails (no guard run follows).
+  const SIGNAL_HEAD = /::error::Only the release pull requests develop -> staging and staging -> main signal the A38 guard .*case-sensitive/;
+  const SIGNAL_REPO = /::error::A release pull request comes from DFXswiss\/front-api itself .*case-sensitive/;
+  const EVENT_STEP_CASES = [
+    ['release pull request develop -> staging passes', prEvent('opened', { base: 'staging', head: 'develop' }), 0],
+    ['release pull request staging -> main passes', prEvent('edited', { base: 'main', head: 'staging' }), 0],
+    ['head Develop -> staging fails', prEvent('opened', { base: 'staging', head: 'Develop' }), 1, SIGNAL_HEAD],
+    ['head STAGING -> main fails', prEvent('opened', { base: 'main', head: 'STAGING' }), 1, SIGNAL_HEAD],
+    ['staging -> base Main fails', prEvent('opened', { base: 'Main', head: 'staging' }), 1, SIGNAL_HEAD],
+    ['develop -> main fails', prEvent('opened', { base: 'main', head: 'develop' }), 1, SIGNAL_HEAD],
+    ['a head repository differing only in case fails', prEvent('opened', { base: 'staging', head: 'develop', repo: 'dfxswiss/front-api' }), 1, SIGNAL_REPO],
+  ];
+  const eventJob = read('a38-pr-event.yml').jobs?.event ?? {};
+  const eventStep = (eventJob.steps ?? [])[0] ?? {};
+  for (const [name, context, expected, message] of EVENT_STEP_CASES) {
+    try {
+      const env = Object.fromEntries(Object.entries(eventStep.env ?? {}).map(([k, v]) => [k, interpolate(v, context)]));
+      const runner = { GITHUB_ACTIONS: 'true', CI: 'true', RUNNER_OS: 'Linux', GITHUB_EVENT_NAME: 'pull_request' };
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', String(eventStep.run ?? '')], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, ...runner, ...env },
+      });
+      if (result.status !== expected) failures.push(`a38-pr-event.yml first step, ${name}: exit ${result.status}, expected ${expected}`);
+      if (message && !message.test(result.stdout)) failures.push(`a38-pr-event.yml first step, ${name}: output lacks ${message} (${result.stdout.trim()})`);
+    } catch (error) {
+      failures.push(`a38-pr-event.yml first step, ${name}: ${error.message}`);
     }
   }
   return failures;
