@@ -237,7 +237,8 @@ base `main` with head `staging`, head repository this repository) and for a
 dispatch. Its first step, `Require the dispatched head to be the branch head`,
 runs before any checkout and fails a dispatch whose `inputs.head` is not
 `github.sha`. That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.
-No later step of a light job runs after a failed step: a step condition with `always()`, `failure()` or `cancelled()` (also `!cancelled()`) is refused, except a cleanup step listed exactly in `test/ci-start-rule.test.js` (none today).
+No later step of a light job runs after a failed step: the test evaluates each later step's condition as after a failed step (`success()` false, `failure()` true, `always()` true, `cancelled()` false, function names in any case) and refuses every condition that can be true there, for example `always()`, `FAILURE()`, `!cancelled()`, `!success()` or `success() || true`.
+A condition without a status function is read as `success() && …` and cannot run there; a plain `success()` is allowed, and so is a cleanup step listed exactly in `test/ci-start-rule.test.js` (none today).
 Its group is one string
 per head branch, a release pull request keyed by its number and a fork pull
 request by its number (so a fork branch named like a branch of this

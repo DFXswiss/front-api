@@ -127,7 +127,28 @@ const LIGHT_IF = `(github.event_name == 'push' && (github.ref == 'refs/heads/dev
 const LIGHT_HEAD_STEP = 'Require the dispatched head to be the branch head';
 const LIGHT_HEAD_STEP_ENV = { EVENT_NAME: '${{ github.event_name }}', INPUT_HEAD: '${{ inputs.head }}', EVENT_SHA: '${{ github.sha }}' };
 // Status functions that let a step run after a failed step.
-const RUNS_AFTER_FAILURE = /\b(always|failure|cancelled)\s*\(/;
+// The status functions as they stand after a failed step.
+const STATUS_AFTER_FAILURE = { success: false, failure: true, always: true, cancelled: false };
+const STATUS_FUNCTION = /\b(success|failure|always|cancelled)\s*\(/i;
+// Whether a step condition can be true after a failed earlier step. Without a
+// status function GitHub reads it as success() && (condition): false there.
+// With one, it is evaluated as written under sample events; a condition the
+// evaluator cannot read counts as true (fail closed).
+function runsAfterFailedStep(condition) {
+  if (condition === undefined || typeof condition === 'boolean' || typeof condition === 'number') return false;
+  const text = String(condition).trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
+  if (!STATUS_FUNCTION.test(text)) return false;
+  const samples = [pushEvent('develop'), pushEvent('feature-x'), dispatchEvent('feature-x', HEAD), dispatchEvent('feature-x', OTHER), prEvent('opened', { base: 'staging', head: 'develop' })];
+  for (const sample of samples) {
+    try {
+      const value = evaluate(text, { ...sample, __status: STATUS_AFTER_FAILURE });
+      if (!(value === '' || value === 0 || value === null || value === undefined || value === false)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
 // Cleanup steps of a light job that may run after a failure, exactly
 // ({ name, if }); the light job test has none.
 const LIGHT_CLEANUP_STEPS = { 'test.yml:test': [] };
@@ -368,7 +389,7 @@ function check(dir) {
         // or (!)cancelled() in a step condition are refused, except a cleanup
         // step listed exactly in LIGHT_CLEANUP_STEPS (none today).
         for (const step of (body.steps ?? []).slice(1)) {
-          if (step.if === undefined || !RUNS_AFTER_FAILURE.test(String(step.if))) continue;
+          if (!runsAfterFailedStep(step.if)) continue;
           const listed = (LIGHT_CLEANUP_STEPS[key] ?? []).some((c) => c.name === step.name && normalise(c.if) === normalise(step.if));
           if (!listed) fail('b', `${key}: step '${step.name ?? step.uses ?? step.run}' runs after a failed step (${step.if}); only a listed cleanup step may`);
         }
@@ -868,6 +889,18 @@ const MUTATIONS = [
   { id: 'light-step-always', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: always()\n', rule: 'b' },
   { id: 'light-step-failure', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: ${{ failure() || success() }}\n", rule: 'b' },
   { id: 'light-step-not-cancelled', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: "!cancelled()"\n', rule: 'b' },
+  { id: 'light-step-not-success', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: "!success()"\n', rule: 'b' },
+  { id: 'light-step-success-or-true', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: success() || true\n', rule: 'b' },
+  { id: 'light-step-always-case', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: Always()\n', rule: 'b' },
+  { id: 'light-step-failure-upper', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: FAILURE()\n', rule: 'b' },
+  { id: 'light-step-wrapped-not-success', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: ${{ !success() }}\n", rule: 'b' },
+  { id: 'light-step-failure-on-push', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: failure() && github.event_name == 'push'\n", rule: 'b' },
+  { id: 'light-step-unreadable-status', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && hashFiles('x') != ''\n", rule: 'b' },
+  // allowed: these conditions cannot be true after a failed step
+  { id: 'light-step-success-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: success()\n', allowed: true },
+  { id: 'light-step-success-and-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: ${{ success() && github.event_name == 'push' }}\n", allowed: true },
+  { id: 'light-step-cancelled-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: cancelled()\n', allowed: true },
+  { id: 'light-step-plain-condition-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: github.event_name == 'push'\n", allowed: true },
   { id: 'light-checkout-always', file: 'test.yml', from: '        with:\n          persist-credentials: false\n', to: "        if: always()\n        with:\n          persist-credentials: false\n", rule: 'b' },
   { id: 'light-head-step-if', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: "      - name: Require the dispatched head to be the branch head\n        if: inputs.head != ''\n", rule: 'b' },
   { id: 'light-no-fork-check', file: 'test.yml', from: "|| (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ", to: "|| (github.event_name == 'pull_request' && ", rule: 'c' },
@@ -1082,15 +1115,19 @@ function evaluate(text, context) {
     for (const part of pathText.split('.')) value = value === null || value === undefined ? undefined : value[part];
     return value === undefined ? null : value;
   };
-  const call = (name, args) => {
+  // Function names are case-insensitive in GitHub expressions.
+  const call = (rawName, args) => {
+    const name = rawName.toLowerCase();
     if (name === 'contains') {
       const [hay, needle] = args;
       if (Array.isArray(hay)) return hay.some((x) => equal(x, needle));
       return String(hay ?? '').toLowerCase().includes(String(needle ?? '').toLowerCase());
     }
     if (name === 'format') return String(args[0]).replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n) + 1] ?? ''));
-    if (name === 'fromJSON') return JSON.parse(args[0]);
-    throw new Error(`unknown function ${name}`);
+    if (name === 'fromjson') return JSON.parse(args[0]);
+    // Status functions only where the caller sets them (a step after a failed step).
+    if (context.__status && name in context.__status && args.length === 0) return context.__status[name];
+    throw new Error(`unknown function ${rawName}`);
   };
   function primary() {
     const t = take();
@@ -1360,6 +1397,11 @@ function runMutations(source) {
     const error = applyMutation(source, target, m);
     if (error) {
       failures.push(`mutation ${m.id} not applied: ${error}`);
+    } else if (m.allowed) {
+      // a change the rule must accept: no problem at all
+      const problems = check(target);
+      rows.push(`${m.id}: ${problems.length === 0 ? 'allowed' : `WRONGLY REFUSED (${problems[0]})`}`);
+      if (problems.length > 0) failures.push(`allowed change ${m.id} is refused: ${problems.join('; ')}`);
     } else if (m.cond) {
       const caught = runConditionCases(target);
       rows.push(`${m.id}: ${caught.length > 0 ? `condition case fails (${caught[0]})` : 'NOT CAUGHT'}`);
