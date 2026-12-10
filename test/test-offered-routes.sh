@@ -9,6 +9,7 @@
 #   npm test runs this script                          npm_test
 #   CONTRIBUTING names the catalog and E2E review gate contributing
 #   REVIEW.md has the offered-route E2E item           review_item
+#   pointer forms: default, branch, pullRequest; both refused  pointer_forms
 #   node test/offered-routes.test.js (1:1 + schema)    catalog_1to1
 set -euo pipefail
 
@@ -31,6 +32,16 @@ grep -q 'offered-routes.json' "$contrib" || fail "contributing: offered-routes.j
 grep -q 'frontend E2E' "$contrib" || fail "contributing: frontend E2E missing"
 grep -q 'offered-routes.json' "$review" || fail "review_item: offered-routes.json missing"
 grep -q 'frontend E2E' "$review" || fail "review_item: frontend E2E missing"
+
+# pointer_forms: offered-routes.test.js self-checks each pointer form before it
+# reads the catalog; these pins keep each case.
+pointer_js="$repo_root/test/offered-routes.test.js"
+for case in "['default branch', {" "['branch', {" "['pull request', {" "['branch and pull request', {" "['pull request without path', {" "['pull request as string', {"; do
+  grep -Fq "$case" "$pointer_js" || fail "pointer_forms: self-check case missing: $case"
+done
+grep -Fq "return 'pointer sets both branch and pullRequest; name one of them';" "$pointer_js" || fail "pointer_forms: branch and pullRequest must exclude each other"
+grep -Fq 'pullRequest' "$contrib" || fail "pointer_forms: CONTRIBUTING must describe the pullRequest pointer"
+grep -Fq 'pullRequest' "$review" || fail "pointer_forms: REVIEW must describe the pullRequest pointer"
 
 # The catalog is checked against the compiled allowlist (dist/).
 cd "$repo_root"

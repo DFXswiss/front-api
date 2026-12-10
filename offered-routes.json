@@ -1,6 +1,6 @@
 {
   "title": "Offered routes: usage and frontend E2E",
-  "rules": "Every path this process answers itself has a row. Exact rows list only their names and aliases; prefix rows cover the prefix itself and the nested paths this process can fill (known from a successfully loaded swagger snapshot, plus /v1/statistic/status); a nested path it cannot fill is otherwise forwarded to the upstream HTTP backend. A request without a non-empty Authorization and without a query string on a listed GET/HEAD path is answered locally (an empty or whitespace-only Authorization counts as absent); a miss is 503 not served, never forwarded. A request with a non-empty Authorization or a query string is not listed and goes to the upstream HTTP backend. usedIn is a public consumer repo+file, or unidentified:true with a note when no public call site is named. e2e is a frontend-inclusive E2E in a public repo (any branch), or unidentified:true when none is named. This repo's CI checks fields only and does not run foreign suites. Private repositories are not named. Backend routes this process does not serve are not listed.",
+  "rules": "Every path this process answers itself has a row. Exact rows list only their names and aliases; prefix rows cover the prefix itself and the nested paths this process can fill (known from a successfully loaded swagger snapshot, plus /v1/statistic/status); a nested path it cannot fill is otherwise forwarded to the upstream HTTP backend. A request without a non-empty Authorization and without a query string on a listed GET/HEAD path is answered locally (an empty or whitespace-only Authorization counts as absent); a miss is 503 not served, never forwarded. A request with a non-empty Authorization or a query string is not listed and goes to the upstream HTTP backend. usedIn is a public consumer repo+file, or unidentified:true with a note when no public call site is named. e2e is a frontend-inclusive E2E in a public repo, or unidentified:true when none is named. A pointer is repo+path on the repo's default branch, repo+branch+path on a branch of that repo, or repo+pullRequest+path at the head of that pull request (its head branch may live in a fork); branch and pullRequest exclude each other. This repo's CI checks fields only and does not run foreign suites. Private repositories are not named. Backend routes this process does not serve are not listed.",
   "routes": [
     {
       "method": "GET",
@@ -110,9 +110,9 @@
         {
           "repo": "DFXswiss/app",
           "path": "e2e-stack/specs/kyc.spec.ts",
-          "branch": "e2e-front-api-db-routes",
+          "pullRequest": 1847,
           "test": "/kyc without session loads countries and languages from front-api database routes",
-          "note": "Branch e2e-front-api-db-routes of DFXswiss/app#1847, test '/kyc without session loads countries and languages from front-api database routes': the browser's GET /v1/country carries the SDK's empty Authorization, is answered locally with 200 and x-front-api: db from the database route, and its body deep-equals the upstream's answer. This process's own tests cover the other cases: a non-empty Authorization (a token) is forwarded to the upstream unchanged, and without a fresh database read the answer is 503 not served, never forwarded."
+          "note": "Head branch e2e-front-api-db-routes (fork) of DFXswiss/app#1847, test '/kyc without session loads countries and languages from front-api database routes': the browser's GET /v1/country carries the SDK's empty Authorization, is answered locally with 200 and x-front-api: db from the database route, and its body deep-equals the upstream's answer. This process's own tests cover the other cases: a non-empty Authorization (a token) is forwarded to the upstream unchanged, and without a fresh database read the answer is 503 not served, never forwarded."
         }
       ]
     },
@@ -136,9 +136,9 @@
         {
           "repo": "DFXswiss/app",
           "path": "e2e-stack/specs/kyc.spec.ts",
-          "branch": "e2e-front-api-db-routes",
+          "pullRequest": 1847,
           "test": "/kyc without session loads countries and languages from front-api database routes",
-          "note": "Branch e2e-front-api-db-routes of DFXswiss/app#1847, test '/kyc without session loads countries and languages from front-api database routes': the browser's GET /v1/language carries the SDK's empty Authorization, is answered locally with 200 and x-front-api: db from the database route, and its body deep-equals the upstream's answer. This process's own tests cover the other cases: a non-empty Authorization (a token) is forwarded to the upstream unchanged, and without a fresh database read the answer is 503 not served, never forwarded."
+          "note": "Head branch e2e-front-api-db-routes (fork) of DFXswiss/app#1847, test '/kyc without session loads countries and languages from front-api database routes': the browser's GET /v1/language carries the SDK's empty Authorization, is answered locally with 200 and x-front-api: db from the database route, and its body deep-equals the upstream's answer. This process's own tests cover the other cases: a non-empty Authorization (a token) is forwarded to the upstream unchanged, and without a fresh database read the answer is 503 not served, never forwarded."
         }
       ]
     },

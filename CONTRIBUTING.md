@@ -252,7 +252,11 @@ When applicable, every pull request must include:
    with a note). CI checks the catalog is complete and the fields are
    present. CI does **not** run foreign E2E suites — reviewers do, per
    [REVIEW.md](REVIEW.md). The E2E need not live on that other repository's
-   default branch. An `unidentified` row is catalog-complete for CI and is
+   default branch: a pointer is `repo` + `path` (default branch), `repo` +
+   `branch` + `path` (a branch of that repository) or `repo` +
+   `pullRequest` + `path` (the head of that pull request, also when its head
+   branch lives in a fork); `branch` and `pullRequest` exclude each other,
+   and `test/offered-routes.test.js` refuses any other form. An `unidentified` row is catalog-complete for CI and is
    **not** a grant to change that path. Private repositories are not named.
 5. **A note in the PR body** when the outward behaviour of this layer changes
    (cache, 503 bodies, `x-front-api`, which paths are answered here versus
@@ -429,7 +433,8 @@ Those tests usually live in the consumer repository (for example
 enforces the catalog, not the foreign suite. A mocked API intercept that
 never reaches this process is not E2E of this layer. Nobody, neither a
 reviewer nor an AI agent, merges a change to an offered function until that
-E2E exists (any branch of the named public repo).
+E2E exists (on the default branch, a named branch or the head of a named pull
+request of the named public repo).
 
 `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) pins
 the versioned feature configuration: one file per environment, exactly the

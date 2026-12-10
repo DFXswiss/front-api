@@ -117,7 +117,10 @@ it is said in the PR body, a pin is present, and the swagger allowlist matches.
 
 [offered-routes.json](offered-routes.json) lists every path this process
 answers itself. Each row has `usedIn` and `e2e`. A pointer is either a
-public repo + file, or `unidentified: true` plus a note. CI already fails
+public repo + file (`repo` + `path` on the default branch, `repo` +
+`branch` + `path`, or `repo` + `pullRequest` + `path` for the head of that
+pull request, also from a fork; never both `branch` and `pullRequest`), or
+`unidentified: true` plus a note. CI already fails
 when a served path has no row or a row has empty fields. That is not
 enough to merge.
 

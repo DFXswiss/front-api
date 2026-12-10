@@ -161,4 +161,5 @@ Until steps 1 to 4 are done, a write collaborator can still start the PRD workfl
 See [CONTRIBUTING.md](CONTRIBUTING.md). Reviewers follow [REVIEW.md](REVIEW.md).
 Every path this process answers itself is listed in [offered-routes.json](offered-routes.json)
 with a public usage pointer and a frontend E2E pointer, or `unidentified: true`
-plus a note when none is named.
+plus a note when none is named. A pointer names `repo` and `path`, and at most
+one of `branch` or `pullRequest` when the file is not on the default branch.
