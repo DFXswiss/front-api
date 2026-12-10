@@ -132,6 +132,7 @@ starts every light workflow on the head branch with
 `gh workflow run <file> --ref <head branch> -f pr=<number> -f head=<head sha>`
 (`GITHUB_TOKEN` with `actions: write`; a `workflow_dispatch` from that token
 does start runs). A dispatch is never skipped, because a skipped required check counts as passed.
+The gate workflow sets `permissions: {}`; its one job has exactly `actions: write`, `contents: read`, `issues: read` and `pull-requests: read`, and its script holds no `${{ }}` expression (every value comes through the step env).
 When the branch moved between the gate's check and the dispatch (`inputs.head` is not `github.sha`), the first step of `test`, before any checkout, fails the run: "the branch moved after the gate's check; post Review 1 for the new head".
 This costs seconds of a runner only in that race; the newer commit needs its own Review 1 comment.
 The failed run starts no further run: the guard does not follow `test` runs (its `workflow_run` names only `a38 pr event`), and no other workflow listens to a light run. The accepted cost of the race is exactly one `test` job that takes a runner for a few seconds (its first step fails before any checkout) and a red `test` check on the newer commit until its own Review 1 comment dispatches the real run.
@@ -234,6 +235,7 @@ base `main` with head `staging`, head repository this repository) and for a
 dispatch. Its first step, `Require the dispatched head to be the branch head`,
 runs before any checkout and fails a dispatch whose `inputs.head` is not
 `github.sha`. That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.
+On a `pull_request` event the first step repeats the release check of the job condition in bash, which compares case-sensitively: GitHub compares strings in expressions without case, so a head branch `Develop` or a base `Staging` passes the job condition; the step fails the run before any checkout unless base and head are exactly `staging` and `develop` or `main` and `staging` and the head repository is exactly this repository.
 A light job has no `needs`: a dependency that fails or is skipped would skip it, and a skipped required check counts as passed.
 Every job and step condition of every workflow is checked as written, before any normalising: a value with `${{` counts only when it is exactly `${{ … }}`, because a padded or block-scalar template (`"${{ … }} "`, `" ${{ … }}"`, `|` with a template) becomes `format(…)`, which is always true.
 The stable control workflow files are pinned as whole files in `test/ci-start-rule.test.js`: `ci-after-review-1.yml`, `cancel-light-test.yml`, `a38-guard.yml`, `a38-pr-event.yml` and `release-source-branch.yml`, each by the SHA-256 of its content with whitespace normalised, so any change to them, also of a comment, needs a visible update of that pin in the same pull request; `test.yml` keeps its structural checks.
@@ -250,6 +252,7 @@ per head branch, a pull request into a base other than `develop` keyed by its nu
 request by its number (so a fork branch named like a branch of this
 repository never cancels its runs). A pull request whose head is `develop`, `staging` or `main` is keyed by its number as well (`branch-pr:<number>`), so its close never cancels the push run of that branch.
 The pull request keys (`release-pr:<number>`, `fork-pr:<number>`, `branch-pr:<number>`) use `:`, which Git forbids in branch names, so no branch shares a group with a pull request.
+GitHub compares concurrency group names without case: branches whose names differ only in case share one light group and cancel each other's runs, so no two branch names may differ only in case, and no branch may be a case variant of `develop`, `staging` or `main` (for example `Develop`), whose runs would share the group of that long-lived branch.
 Exception: a pull request that GitHub reports as conflicting starts no `pull_request` run, so closing it does not fire the canceller; its light run is then cancelled only by a push to its branch or by a newer dispatch of `test` on that branch (both use the branch's group). The group:
 `light-test-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr:{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr:{0}', github.event.pull_request.number) || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr:{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}`
 with `cancel-in-progress: true`. Its canceller (`cancel-light-test.yml`)
@@ -294,7 +297,7 @@ spaced `"defects": 0` gives a skipped gate job), and the light group of
 `test.yml` and its canceller (a push, a dispatch and the close of the pull
 request of one branch share one group; a release pull request and a fork
 pull request have their own). It pins the whole `run` text of the first step of `test` (equal to a constant after whitespace is normalised) and the job's `runs-on`, and runs that step as GitHub does, `bash --noprofile --norc -eo pipefail`, with `GITHUB_ACTIONS`, `GITHUB_SHA` and `RUNNER_OS` set as on a runner (a dispatch of an older or no head fails, a dispatch of
-the branch head, a push and a release pull request pass). It also runs the gate's shell against a fake `gh` (among the cases a private member with write permission, a poster with read or triage, the platform App, and a failed permission read), checks the fixture of the light workflow before the gate, and proves every
+the branch head, a push and a release pull request pass, and a pull request whose base, head or head repository differs from a release pull request, also only in case, fails). It also runs the gate's shell against a fake `gh` (among the cases a private member with write permission, a poster with read or triage, the platform App, and a failed permission read), checks the fixture of the light workflow before the gate, and proves every
 rule with a mutation matrix: each mutation alone, on a copy of the
 workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new

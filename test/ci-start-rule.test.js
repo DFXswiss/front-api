@@ -127,7 +127,15 @@ const LIGHT_IF = `(github.event_name == 'push' && (github.ref == 'refs/heads/dev
 // skipped required check counts as passed): the first step of the light job,
 // before any checkout, fails it.
 const LIGHT_HEAD_STEP = 'Require the dispatched head to be the branch head';
-const LIGHT_HEAD_STEP_ENV = { EVENT_NAME: '${{ github.event_name }}', INPUT_HEAD: '${{ inputs.head }}', EVENT_SHA: '${{ github.sha }}' };
+const LIGHT_HEAD_STEP_ENV = {
+  EVENT_NAME: '${{ github.event_name }}',
+  INPUT_HEAD: '${{ inputs.head }}',
+  EVENT_SHA: '${{ github.sha }}',
+  BASE_REF: '${{ github.event.pull_request.base.ref }}',
+  HEAD_REF: '${{ github.event.pull_request.head.ref }}',
+  HEAD_REPO: '${{ github.event.pull_request.head.repo.full_name }}',
+  THIS_REPO: '${{ github.repository }}',
+};
 // Status functions that let a step run after a failed step.
 // GitHub expression semantics (docs: Expressions, operators): falsy are
 // false, 0, -0, '', null and NaN; == compares strings without case, values of
@@ -356,11 +364,26 @@ const LIGHT_ACTIONS = {
 const LIGHT_ENV = { 'test.yml:test': { workflow: {}, job: {} } };
 const LIGHT_HEAD_CHECK = 'if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_HEAD" != "$EVENT_SHA" ]; then';
 // The whole run text of the first step, exactly (whitespace normalised): no
-// early exit 0, no guard around the exit 1, nothing else.
+// early exit 0, no guard around the exit 1, nothing else. On a pull_request
+// event it repeats the release check of the job condition in bash, which
+// compares case-sensitively (GitHub's expression == ignores case).
 const LIGHT_HEAD_RUN = [
   LIGHT_HEAD_CHECK,
   `echo "::error::The branch moved after the gate's check (dispatched for '\${INPUT_HEAD}', branch head \${EVENT_SHA}); post Review 1 for the new head."`,
   'exit 1',
+  'fi',
+  'if [ "$EVENT_NAME" = "pull_request" ]; then',
+  'case "${BASE_REF}:${HEAD_REF}" in',
+  'staging:develop | main:staging) ;;',
+  '*)',
+  `echo "::error::Only the release pull requests develop -> staging and staging -> main run test on pull_request (got '\${HEAD_REF}' -> '\${BASE_REF}'; branch names are case-sensitive)."`,
+  'exit 1',
+  ';;',
+  'esac',
+  'if [ "$HEAD_REPO" != "$THIS_REPO" ]; then',
+  `echo "::error::A release pull request comes from \${THIS_REPO} itself (got '\${HEAD_REPO}'; names are case-sensitive)."`,
+  'exit 1',
+  'fi',
   'fi',
 ].join('\n');
 // The runner of each light job, exactly.
@@ -559,7 +582,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    needs a visible update of this table in the same pull request. test.yml
 //    keeps its structural checks instead.
 const FILE_PINS = {
-  'ci-after-review-1.yml': '0be1bb6d3822dbc7f12173be13015ceaf210f4db7b9551bf6cbbb296d846c268',
+  'ci-after-review-1.yml': 'c1ebf33a3875ed50aabfa1baa11e4cbfa391b62cd13bd2c4b5d12b8ab968a800',
   'cancel-light-test.yml': '921c3c25c7d82c04d09ac83a7cfdee9a2932e89f50e6e1599cabbf8dc2867cad',
   'a38-guard.yml': '91e098fd554095b1ce424e157e3377b89fec19b22687f64cc1af95e61bf4b52e',
   'a38-pr-event.yml': 'cd70de7573294d5b9e214482ff4ed246cfcc07efa5fe9b051e876947d7d8b8e0',
@@ -821,9 +844,16 @@ function check(dir) {
         if (workflow.concurrency !== undefined || body.concurrency !== undefined) {
           fail('b', `${file} must have no concurrency group (workflow or job)`);
         }
-        const permissions = workflow.permissions ?? {};
-        if (JSON.stringify(permissions) !== JSON.stringify(GATE_PERMISSIONS) || body.permissions) {
-          fail('b', `${file} permissions must be exactly ${JSON.stringify(GATE_PERMISSIONS)}`);
+        // permissions: {} for the workflow, the minimal set on the one job
+        if (workflow.permissions === undefined || JSON.stringify(workflow.permissions) !== '{}') {
+          fail('b', `${file} must set workflow permissions exactly {} (found ${JSON.stringify(workflow.permissions)})`);
+        }
+        if (JSON.stringify(body.permissions) !== JSON.stringify(GATE_PERMISSIONS)) {
+          fail('b', `${GATE} job permissions must be exactly ${JSON.stringify(GATE_PERMISSIONS)} (found ${JSON.stringify(body.permissions)})`);
+        }
+        // No expression in the script: every value comes through the step env.
+        for (const step of steps) {
+          if (String(step.run ?? '').includes('${{')) fail('b', `${GATE}: its run text must contain no \${{ }} expression (values come through the step env)`);
         }
       }
     }
@@ -1294,6 +1324,22 @@ const MUTATIONS = [
   { id: 'cond-light-head-run-exit-on-linux', file: 'test.yml', from: '        run: |\n          if [ "$EVENT_NAME"', to: '        run: |\n          test "${RUNNER_OS:-}" = Linux && exit 0\n          if [ "$EVENT_NAME"', cond: true },
   { id: 'cond-light-head-run-guarded-exit', file: 'test.yml', from: '            exit 1\n          fi\n', to: '            [ -n "${GITHUB_SHA:-}" ] || exit 1\n          fi\n          if false; then\n            exit 1\n          fi\n', cond: true },
   { id: 'light-runs-on', file: 'test.yml', from: '    runs-on: ubuntu-latest\n    # A lean check.', to: '    runs-on: [self-hosted, linux]\n    # A lean check.', rule: 'b' },
+  // the case-sensitive release check of the first step on pull_request events
+  { id: 'cond-light-pr-check-removed', file: 'test.yml', from: '          if [ "$EVENT_NAME" = "pull_request" ]; then\n', to: '          if false; then\n', cond: true },
+  { id: 'light-pr-check-removed', file: 'test.yml', from: '          if [ "$EVENT_NAME" = "pull_request" ]; then\n', to: '          if false; then\n', rule: 'b' },
+  { id: 'cond-light-pr-nocasematch', file: 'test.yml', from: '        run: |\n          if [ "$EVENT_NAME"', to: '        run: |\n          shopt -s nocasematch\n          if [ "$EVENT_NAME"', cond: true },
+  { id: 'light-pr-nocasematch', file: 'test.yml', from: '        run: |\n          if [ "$EVENT_NAME"', to: '        run: |\n          shopt -s nocasematch\n          if [ "$EVENT_NAME"', rule: 'b' },
+  { id: 'cond-light-pr-any-base', file: 'test.yml', from: 'staging:develop | main:staging) ;;', to: 'staging:develop | main:staging | main:develop) ;;', cond: true },
+  { id: 'cond-light-pr-glob', file: 'test.yml', from: 'staging:develop | main:staging) ;;', to: '*:develop | *:staging) ;;', cond: true },
+  { id: 'cond-light-pr-no-repo-check', file: 'test.yml', from: 'if [ "$HEAD_REPO" != "$THIS_REPO" ]; then', to: 'if false; then', cond: true },
+  { id: 'cond-light-pr-this-repo-from-head', file: 'test.yml', from: 'THIS_REPO: ${{ github.repository }}', to: 'THIS_REPO: ${{ github.event.pull_request.head.repo.full_name }}', cond: true },
+  { id: 'light-pr-this-repo-from-head', file: 'test.yml', from: 'THIS_REPO: ${{ github.repository }}', to: 'THIS_REPO: ${{ github.event.pull_request.head.repo.full_name }}', rule: 'b' },
+  { id: 'cond-light-pr-no-exit', file: 'test.yml', from: "branch names are case-sensitive).\"\n                exit 1\n", to: "branch names are case-sensitive).\"\n", cond: true },
+  // the gate: permissions {} on the workflow, the minimal set on its job, no expression in its script
+  { id: 'gate-workflow-permissions', file: GATE_FILE, from: 'permissions: {}\n', to: 'permissions:\n  actions: write\n', rule: 'b' },
+  { id: 'gate-job-permissions-missing', file: GATE_FILE, from: '    permissions:\n      actions: write\n      contents: read\n      issues: read\n      pull-requests: read\n', to: '', rule: 'b' },
+  { id: 'gate-job-permissions-extra', file: GATE_FILE, from: '      pull-requests: read\n', to: '      pull-requests: read\n      statuses: write\n', rule: 'b' },
+  { id: 'gate-run-template', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          echo "${{ github.event.comment.body }}"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
   // padded or block-scalar templates in job conditions (always true on GitHub)
   { id: 'light-if-block-template', file: 'test.yml', pairs: [["    if: >-\n      (github.event_name == 'push'", "    if: |\n      ${{ (github.event_name == 'push'"], ['\n    runs-on: ubuntu-latest\n    # A lean check.', ' }}\n    runs-on: ubuntu-latest\n    # A lean check.']], rule: 'c' },
   { id: 'gate-if-block-template', file: GATE_FILE, pairs: [["    if: >-\n      github.event_name == 'workflow_dispatch'", "    if: |\n      ${{ github.event_name == 'workflow_dispatch'"], ['\n    runs-on: ubuntu-latest\n    timeout-minutes: 2', ' }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 2']], rule: 'c' },
@@ -1711,6 +1757,8 @@ const CONDITION_CASES = [
   ['test.yml', 'test', 'release pull request staging -> main runs', prEvent('synchronize', { base: 'main', head: 'staging' })],
   ['test.yml', 'test', 'feature -> staging is skipped', prEvent('opened', { base: 'staging', head: 'feature-x' }), false],
   ['test.yml', 'test', 'a fork develop -> staging is skipped', prEvent('opened', { base: 'staging', head: 'develop', repo: 'someone/front-api' }), false],
+  // GitHub's == ignores case: the job runs, and its first step fails it (case-sensitive bash)
+  ['test.yml', 'test', 'head Develop -> staging runs (and fails in its first step)', prEvent('opened', { base: 'staging', head: 'Develop' })],
   ['a38-pr-event.yml', 'event', 'release pull request runs the signal', prEvent('opened', { base: 'staging', head: 'develop' })],
   ['a38-pr-event.yml', 'event', 'feature -> main is skipped', prEvent('opened', { base: 'main', head: 'feature-x' }), false],
 ].map(([file, job, name, context, expected = true]) => ({ file, job, name, context, expected }));
@@ -1764,17 +1812,30 @@ function runConditionCases(dir) {
   }
   // The first step of the light job, run with its env as GitHub sets it: a
   // dispatch of an older head fails (red, never skipped); the rest passes.
+  // [name, context, exit, output of a failure]
+  const RACE = /post Review 1 for the new head/;
+  const RELEASE_HEAD = /::error::Only the release pull requests develop -> staging and staging -> main run test on pull_request .*case-sensitive/;
+  const RELEASE_REPO = /::error::A release pull request comes from DFXswiss\/front-api itself .*case-sensitive/;
   const HEAD_STEP_CASES = [
     ['dispatch of the branch head passes', dispatchEvent('feature-x', HEAD), 0],
-    ['dispatch of an older head fails', dispatchEvent('feature-x', OTHER), 1],
-    ['dispatch without head fails', dispatchEvent('feature-x', ''), 1],
+    ['dispatch of an older head fails', dispatchEvent('feature-x', OTHER), 1, RACE],
+    ['dispatch without head fails', dispatchEvent('feature-x', ''), 1, RACE],
     ['push to develop passes', pushEvent('develop'), 0],
-    ['release pull request passes', prEvent('opened', { base: 'staging', head: 'develop' }), 0],
+    ['release pull request develop -> staging passes', prEvent('opened', { base: 'staging', head: 'develop' }), 0],
+    ['release pull request staging -> main passes', prEvent('synchronize', { base: 'main', head: 'staging' }), 0],
+    // the job condition lets these pass (expression == ignores case); bash does not
+    ['head Develop -> staging fails', prEvent('opened', { base: 'staging', head: 'Develop' }), 1, RELEASE_HEAD],
+    ['develop -> base Staging fails', prEvent('opened', { base: 'Staging', head: 'develop' }), 1, RELEASE_HEAD],
+    ['head STAGING -> main fails', prEvent('opened', { base: 'main', head: 'STAGING' }), 1, RELEASE_HEAD],
+    ['develop -> main fails', prEvent('opened', { base: 'main', head: 'develop' }), 1, RELEASE_HEAD],
+    ['feature -> staging fails', prEvent('opened', { base: 'staging', head: 'feature-x' }), 1, RELEASE_HEAD],
+    ['a head repository differing only in case fails', prEvent('opened', { base: 'staging', head: 'develop', repo: 'dfxswiss/front-api' }), 1, RELEASE_REPO],
+    ['a fork develop -> staging fails', prEvent('opened', { base: 'staging', head: 'develop', repo: 'someone/front-api' }), 1, RELEASE_REPO],
   ];
   for (const file of LIGHT_FILES) {
     const job = Object.values(read(file).jobs ?? {})[0] ?? {};
     const step = (job.steps ?? [])[0] ?? {};
-    for (const [name, context, expected] of HEAD_STEP_CASES) {
+    for (const [name, context, expected, message] of HEAD_STEP_CASES) {
       try {
         const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, interpolate(v, context)]));
         // as on a runner: GitHub's bash flags, and the variables a runner sets
@@ -1784,7 +1845,7 @@ function runConditionCases(dir) {
           env: { PATH: process.env.PATH, ...runner, ...env },
         });
         if (result.status !== expected) failures.push(`${file} first step, ${name}: exit ${result.status}, expected ${expected}`);
-        if (expected === 1 && !/post Review 1 for the new head/.test(result.stdout)) failures.push(`${file} first step, ${name}: no error naming Review 1 for the new head`);
+        if (message && !message.test(result.stdout)) failures.push(`${file} first step, ${name}: output lacks ${message} (${result.stdout.trim()})`);
       } catch (error) {
         failures.push(`${file} first step, ${name}: ${error.message}`);
       }

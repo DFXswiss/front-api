@@ -62,7 +62,7 @@ grep -Fq "cron: '17,47 * * * *'" "$wf" || fail "events_permissions: schedule mis
 grep -Fq 'workflow_dispatch:' "$wf" || fail "events_permissions: workflow_dispatch missing"
 grep -Fq '  workflow_run:' "$wf" || fail "events_permissions: workflow_run of the event signal missing"
 # only the event signal: a finished CI run must not start a guard run (the
-# owner's lean-CI rule of 2026-12-09)
+# owner's lean-CI rule)
 grep -Fxq '    workflows: ["a38 pr event"]' "$wf" || fail "events_permissions: workflow_run must name only the event signal a38 pr event"
 grep -Fq 'types: [completed]' "$wf" || fail "events_permissions: workflow_run completed missing"
 signal="$repo_root/.github/workflows/a38-pr-event.yml"
@@ -257,6 +257,9 @@ if grep -Eq 'fake `gh` \([0-9]+ cases' "$contrib"; then
   fail "ci_start_rule: CONTRIBUTING must not state a count of gate cases (it goes stale)"
 fi
 grep -Fq 'use `:`, which Git forbids in branch names, so no branch shares a group with a pull request.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must give the separator of the pull request keys"
+grep -Fq 'GitHub compares concurrency group names without case: branches whose names differ only in case share one light group and cancel each other'"'"'s runs, so no two branch names may differ only in case, and no branch may be a case variant of `develop`, `staging` or `main`' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say group names are compared without case"
+grep -Fq 'On a `pull_request` event the first step repeats the release check of the job condition in bash, which compares case-sensitively' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the case-sensitive release check of the first step"
+grep -Fq 'The gate workflow sets `permissions: {}`; its one job has exactly `actions: write`, `contents: read`, `issues: read` and `pull-requests: read`, and its script holds no `${{ }}` expression' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the gate's permissions and that its script holds no expression"
 grep -Fq 'Exception: a pull request that GitHub reports as conflicting starts no `pull_request` run, so closing it does not fire the canceller' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the conflicting-close exception of the canceller"
 grep -Fq 'The comment runs of the review process are no CI of the change: `dfx pr guard` and `ci after review 1` run for A38 review and local-report comments (see "What still runs before Review 1").' "$contrib" || fail "ci_start_rule: CONTRIBUTING item 1 must name the comment runs of the review process"
 grep -Fq 'A light job has no `needs`: a dependency that fails or is skipped would skip it' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse needs on a light job"

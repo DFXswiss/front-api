@@ -36,16 +36,19 @@ on:
         required: true
         type: string
 
-# Read the pull request and its comments, dispatch the light workflows.
-permissions:
-  actions: write
-  contents: read
-  issues: read
-  pull-requests: read
+# No workflow-level permission; the one job gets exactly what it needs.
+permissions: {}
 
 jobs:
   gate:
     name: ci after review 1
+    # Read the pull request, its comments and the light workflow file at the
+    # head, dispatch the light workflows.
+    permissions:
+      actions: write
+      contents: read
+      issues: read
+      pull-requests: read
     if: >-
       github.event_name == 'workflow_dispatch'
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && contains(github.event.comment.body, '"defects":0') && ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))
