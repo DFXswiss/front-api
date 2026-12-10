@@ -60,6 +60,8 @@ const CONTROL_STEPS = {
   'release-source-branch.yml:release-source': [
     'Reject any head other than the previous branch of the release path',
     'Checkout',
+    // git and scripts/release-ancestry.sh only (#58), no build or test
+    'Require one merge base with the base branch',
     'Reject staging commits that are not on develop',
   ],
   'auto-release-pr.yaml:create-release-pr': ['Checkout', 'Open the missing release pull requests'],
