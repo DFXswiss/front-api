@@ -226,6 +226,10 @@ const STATUS_FUNCTION = /\b(success|failure|always|cancelled)\s*\(/i;
 function stepConditionAllowed(condition) {
   if (condition === undefined || typeof condition === 'boolean' || typeof condition === 'number') return true;
   const text = String(condition).trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
+  // After the one outer ${{ }} is removed, any ${{ or }} left (also inside a
+  // string) makes GitHub's template reader split the value into format(...),
+  // which drops the implicit success() && and runs the step: refused.
+  if (/\$\{\{|\}\}/.test(text)) return false;
   if (!STATUS_FUNCTION.test(text)) return true;
   let tokens;
   try {
@@ -286,6 +290,16 @@ const STEP_CONDITION_CASES = [
   ["always() && 1 == '1'", false],
   ["always() && format('{{0}}', 'x') == '{0}'", false],
   ['success() < 1', false],
+  // a template inside the condition (GitHub's template reader drops success() &&)
+  ["success() && '${{ always() }}'", false],
+  ["success() && '${{ success() }}'", false],
+  ["success() && github.ref != '${{ always() }}'", false],
+  ["success() && 'x${{ failure() }}y'", false],
+  ["'${{ github.ref }}' == 'refs/heads/main'", false],
+  ["${{ success() && '${{ always() }}' }}", false],
+  ["github.ref == 'a}}b'", false],
+  ['${{ success() }} && ${{ always() }}', false],
+  ["${{ success() && github.ref == 'refs/heads/main' }}", true],
 ];
 // Cleanup steps of a light job that may run after a failure, exactly
 // ({ name, if }); the light job test has none.
@@ -1049,6 +1063,12 @@ const MUTATIONS = [
   { id: 'light-step-always-and-main', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && github.ref == 'refs/heads/main'\n", rule: 'b' },
   { id: 'light-step-failure-and-actor', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: failure() && github.actor == 'x'\n", rule: 'b' },
   { id: 'light-step-success-and-or-always', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && github.ref == 'x' || always()\n", rule: 'b' },
+  // a template inside the condition: GitHub drops the implicit success() &&
+  { id: 'light-step-template-always', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && '${{ always() }}'\n", rule: 'b' },
+  { id: 'light-step-template-success', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && '${{ success() }}'\n", rule: 'b' },
+  { id: 'light-step-template-compare', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && github.ref != '${{ always() }}'\n", rule: 'b' },
+  { id: 'light-step-template-inner', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && 'x${{ failure() }}y'\n", rule: 'b' },
+  { id: 'light-step-template-no-status', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: \"'${{ github.ref }}' == 'refs/heads/main'\"\n", rule: 'b' },
   { id: 'light-step-success-and-group-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && (github.ref == 'refs/heads/main' || always())\n", allowed: true },
   // allowed: these conditions cannot be true after a failed step
   { id: 'light-step-success-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: success()\n', allowed: true },

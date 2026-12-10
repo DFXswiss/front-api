@@ -239,6 +239,7 @@ runs before any checkout and fails a dispatch whose `inputs.head` is not
 `github.sha`. That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.
 No later step of a light job runs after a failed step, by a rule that does not depend on any event. A later step's condition (with `${{ }}` unwrapped, function names in any case) without a status function is allowed, because GitHub reads it as `success() && …`.
 With a status function it is allowed only as exactly `success()`, exactly `cancelled()`, or a top-level conjunction that starts with `success() &&` (also `success() && (…)`, and the whole in parentheses); everything else is refused, for example `always()`, `Always()`, `!success()`, `success() || true`, `always() == 1` or `always() && github.ref == 'refs/heads/main'`, except a cleanup step listed exactly in `test/ci-start-rule.test.js` (none today).
+After one outer `${{ }}` around the whole condition is removed, a condition that still contains `${{` or `}}` anywhere, also inside a string such as `success() && '${{ always() }}'`, is refused: GitHub's template reader turns such a value into `format(…)`, drops the implicit `success() &&` and runs the step.
 Its group is one string
 per head branch, a release pull request keyed by its number and a fork pull
 request by its number (so a fork branch named like a branch of this
