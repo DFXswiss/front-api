@@ -7,7 +7,8 @@ name: test
 # heavy suite; this repository has none of its own.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    # No ready_for_review: leaving draft starts nothing (CONTRIBUTING.md, CI start rule).
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [develop, staging, main]
   workflow_dispatch:

@@ -76,7 +76,8 @@ repository:
    starts a heavy suite.
 3. A pull request that is not a draft, also a release pull request
    `develop` → `staging` or `staging` → `main`, starts only the light checks.
-   Ready for review never starts a heavy suite.
+   Leaving draft (ready for review) starts nothing at all: the light
+   workflow does not trigger on `ready_for_review`.
 4. A heavy suite never starts by itself (push, pull request, label, ready for
    review, `workflow_run`, schedule, the A38 guard or a platform controller).
    It starts only by hand: `workflow_dispatch` by a person or on a person's
@@ -115,7 +116,16 @@ Deploy workflows: `front-api DEV`, `front-api STG` and `front-api PRD`.
 
 How a pull request gets its checks: a draft runs nothing until Review 1 is
 done and a person or agent sets the label `ci`; then `test` runs, the guard
-sees the review record and the green required check and leaves draft. A
+sees the review record and the green required check and leaves draft, and
+the pull request stays Ready, because leaving draft starts no new run. The
+light workflow has no `ready_for_review` trigger on purpose: the guard sets
+Ready with its own token, a light run started by that event would still be
+running at the guard's next pass, and the guard would return the pull
+request to draft and set it Ready again once green, without end. A person
+who marks a draft without `ci` Ready gets no run: the newest `test` run of
+the head is the skipped draft run, which the guard never accepts (only
+`success`), so the guard returns the pull request to draft until the label
+`ci` is set or a new commit is pushed. A
 release pull request is opened as a draft by the release automation with
 `GITHUB_TOKEN`. Its `pull_request` runs (`test`, `a38 pr event`, `Release
 source branch`) are created and held for approval ("Action required"). Once
@@ -124,13 +134,14 @@ ends `skipped` while the release pull request is a draft without `ci`. That
 run is newer than the push run of the head branch on the same commit, so it
 is the `test` check that counts, and the skip is no evidence (REVIEW.md item
 2). The guard's lifecycle requires `success` of `test.yml` (`.github/pr-guard.json`,
-`required_workflows`), so it does not leave draft while `test` is skipped: a
-person marks the release pull request ready for review or sets the label
-`ci`, which starts the real `test` run that decides the merge.
+`required_workflows`), so it does not leave draft while `test` is skipped.
+Marking the release pull request ready starts no run; its real `test` run
+comes from the label `ci`, or from a new commit of its head branch pushed
+while it is not a draft, and that run decides the merge.
 
 The workflows follow one pattern. A light workflow triggers on
-`pull_request` with the types `opened, synchronize, reopened,
-ready_for_review, labeled` only, on `push` to its long-lived branches and on
+`pull_request` with the types `opened, synchronize, reopened, labeled` only
+(never `ready_for_review`), on `push` to its long-lived branches and on
 `workflow_dispatch`; its group is
 `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}`;
 and every job has the gate
@@ -142,8 +153,9 @@ never skips them there. This matters because a required check counts only
 the newest check suite of a workflow on a commit, and a job skipped by `if:`
 reports success: a skipped suite would hide an older red run of the same
 head. A skipped run arises only on a draft without `ci`; a draft cannot be
-merged, and leaving draft (`ready_for_review`) starts a new real run that
-becomes the newest suite. `test/ci-start-rule.test.js` (arm `ci_start_rule` of
+merged, and the guard does not leave draft on a skipped run, so a skipped
+run is never the deciding check of a pull request that merges.
+`test/ci-start-rule.test.js` (arm `ci_start_rule` of
 `test/test-a38-guard.sh`) parses every workflow with a YAML parser and fails
 on a job outside its light, control and deploy lists that starts by itself,
 on a light workflow with a trigger other than `pull_request`, `push` with
@@ -159,7 +171,7 @@ dispatch other than the image-published notice of a deploy job, a local
 workflow outside the light set), on a control job whose steps differ from
 its listed steps or that runs npm, npx, node, yarn, pnpm, make, docker or
 `bash test/` or uses an unlisted action, on a missing gate or pull request
-types other than exactly the five above, on a concurrency group of a
+types other than exactly the four above, on a concurrency group of a
 workflow that is not deploy or serialized control other than exactly
 `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}`
 (pull request workflows, control included) or
@@ -204,8 +216,8 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   this repository and outside these chains.
 
 Required checks: `test` on `develop`; on `staging` and `main` `test` (the
-newest `test` run of the release pull request's head, a real run once it is
-ready for review or carries `ci`) and `Release source branch`. All of them are light or control checks; the CI start rule
+newest `test` run of the release pull request's head, a real run once it
+carries `ci`) and `Release source branch`. All of them are light or control checks; the CI start rule
 made no required check optional. The release pull requests are opened with
 `GITHUB_TOKEN` as drafts, so their `pull_request` runs are created and held
 for approval: a person clicks "Approve workflows to run" (or the guard's
@@ -213,8 +225,9 @@ for approval: a person clicks "Approve workflows to run" (or the guard's
 draft without `ci`, the approved `test` ends `skipped`; being newer than the
 push run of the head branch on the same commit, that skipped run is the
 `test` check that counts, and it is no evidence. The guard does not leave
-draft on it; a person marks the release pull request ready for review or
-sets the label `ci`, and that real `test` run decides the merge.
+draft on it, and marking it ready starts no run: the label `ci` (or a new
+commit of the head branch while it is not a draft) starts the real `test`
+run that decides the merge.
 
 A slow job is made faster, not given a higher limit. Each pushed branch has
 a `test` group of its own (never one per commit): a newer push to the same

@@ -18,7 +18,8 @@
 //      every light workflow also has workflow_dispatch and push (rule a);
 //   c) a job of a pull_request(_target) workflow outside CONTROL lacks the
 //      exact draft/label gate, or the pull_request types are not listed or
-//      are not exactly the five the rule names;
+//      are not exactly opened, synchronize, reopened, labeled (never
+//      ready_for_review);
 //   d) a workflow on pull_request(_target) or push outside DEPLOY and the
 //      named serialized control workflows lacks cancel-in-progress true and
 //      the group exactly `${{ github.workflow }}-${{
@@ -99,7 +100,10 @@ const MANUAL_TRIGGERS = new Set(['workflow_dispatch', 'workflow_call']);
 const LIGHT_TRIGGERS = new Set(['pull_request', 'push', 'workflow_dispatch', 'workflow_call']);
 const LONG_LIVED_BRANCHES = new Set(['develop', 'staging', 'main']);
 const PR_TRIGGERS = ['pull_request', 'pull_request_target'];
-const ALLOWED_PR_TYPES = ['opened', 'synchronize', 'reopened', 'ready_for_review', 'labeled'];
+// No ready_for_review: the guard sets Ready with its own token, and a light
+// run started by that event would be in progress at the guard's next pass,
+// which then returns the pull request to draft (an endless loop).
+const ALLOWED_PR_TYPES = ['opened', 'synchronize', 'reopened', 'labeled'];
 // Every `labeled` event re-runs the light checks of a pull request that is not
 // a draft or carries `ci`; it never skips them there, because a newer suite of
 // skipped jobs counts as passing and would hide an older red run of the head.

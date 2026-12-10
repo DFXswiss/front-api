@@ -27,9 +27,11 @@ helper round-trip over 100ms is a red job, not a review note.
   as expected. A skipped `test` on a draft without the label `ci` is the
   documented expected skip of the CI start rule (CONTRIBUTING.md) and no
   green evidence: green means a real `success` run of `test` on the head as
-  its newest `test` check, from the label `ci` or a pull request that is not
-  a draft. On a release pull request a skipped run on the head is newer than
-  the push run of the head branch and hides it.
+  its newest `test` check, from the label `ci` or from a commit pushed to a
+  pull request that is not a draft. Marking a draft ready starts no run, so
+  a draft without `ci` that a person marks Ready still has only the skipped
+  run. On a release pull request a skipped run on the head is newer than the
+  push run of the head branch and hides it.
 - `cancelled` is not a test failure and also not evidence.
 - Image jobs (`front-api DEV` / `front-api STG` / `front-api PRD`) run on push
   to a branch, not on feature pull requests. They are not a gate for PRs into
