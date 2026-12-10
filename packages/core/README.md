@@ -201,7 +201,7 @@ token (`id-token: write`).
 
 ## Development
 
-Node.js 24 (CI and the publish workflow pin 24.24.0).
+Node.js 24 (the publish workflow pins 24.24.0).
 
 ```bash
 npm ci
