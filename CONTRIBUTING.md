@@ -120,10 +120,13 @@ release pull request is opened as a draft by the release automation with
 `GITHUB_TOKEN`. Its `pull_request` runs (`test`, `a38 pr event`, `Release
 source branch`) are created and held for approval ("Action required"). Once
 they are approved, by a person or by the guard's `workflow_approval`, `test`
-is skipped while the release pull request is a draft without `ci`; the
-required check `test` then comes from the push run of the head branch
-(`develop` or `staging`) on the same commit. Marking it ready for review
-starts a real `test` run that becomes the newest suite.
+ends `skipped` while the release pull request is a draft without `ci`. That
+run is newer than the push run of the head branch on the same commit, so it
+is the `test` check that counts, and the skip is no evidence (REVIEW.md item
+2). The guard's lifecycle requires `success` of `test.yml` (`.github/pr-guard.json`,
+`required_workflows`), so it does not leave draft while `test` is skipped: a
+person marks the release pull request ready for review or sets the label
+`ci`, which starts the real `test` run that decides the merge.
 
 The workflows follow one pattern. A light workflow triggers on
 `pull_request` with the types `opened, synchronize, reopened,
@@ -145,8 +148,10 @@ becomes the newest suite. `test/ci-start-rule.test.js` (arm `ci_start_rule` of
 on a job outside its light, control and deploy lists that starts by itself,
 on a light workflow with a trigger other than `pull_request`, `push` with
 listed branches out of `develop`, `staging` and `main`, `workflow_dispatch`
-and `workflow_call`, on a light job with services, a container or a Docker
-build, on a missing gate or pull request types other than exactly the five
+and `workflow_call`, or without `workflow_dispatch` or `push`, on a light or
+control job with services, a container or a Docker build, on a control job
+whose steps differ from its listed steps or that runs npm, npx, node, yarn,
+pnpm, make, docker or `bash test/` or uses an unlisted action, on a missing gate or pull request types other than exactly the five
 above, on a missing cancelling group, on a deploy or serialized control
 workflow that cancels (`front-api STG` keeps group `front-api-stg` and
 `Auto Release PR` group `auto-release-pr`, both with
@@ -186,16 +191,18 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   by `repository_dispatch`. That starts a run in another repository, outside
   this repository and outside these chains.
 
-Required checks: `test` on `develop`; on `staging` and `main` `test` (from
-the push run on the head branch of the release pull request) and `Release
-source branch`. All of them are light or control checks; the CI start rule
+Required checks: `test` on `develop`; on `staging` and `main` `test` (the
+newest `test` run of the release pull request's head, a real run once it is
+ready for review or carries `ci`) and `Release source branch`. All of them are light or control checks; the CI start rule
 made no required check optional. The release pull requests are opened with
 `GITHUB_TOKEN` as drafts, so their `pull_request` runs are created and held
 for approval: a person clicks "Approve workflows to run" (or the guard's
 `workflow_approval` approves them). While the release pull request is a
-draft without `ci`, the approved `test` is skipped and its `test` check comes
-from the push run of the head branch; marking it ready for review starts a
-real `test` run that becomes the newest suite.
+draft without `ci`, the approved `test` ends `skipped`; being newer than the
+push run of the head branch on the same commit, that skipped run is the
+`test` check that counts, and it is no evidence. The guard does not leave
+draft on it; a person marks the release pull request ready for review or
+sets the label `ci`, and that real `test` run decides the merge.
 
 A slow job is made faster, not given a higher limit. Each pushed branch has
 a `test` group of its own (never one per commit): a newer push to the same

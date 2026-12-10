@@ -6,7 +6,11 @@
 //      automatic trigger (anything but workflow_dispatch and workflow_call),
 //      or a light workflow starts on anything but pull_request, push to
 //      listed long-lived branches, workflow_dispatch and workflow_call;
-//   b) a light job has services, a container or a Docker build/compose step;
+//   b) a light or control job (or a deploy job on pull requests) has
+//      services, a container or a Docker build/compose step, or a control job
+//      has other steps than its listed ones, a build/test command (npm, npx,
+//      node, yarn, pnpm, make, docker, bash test/) or an unlisted action;
+//      every light workflow also has workflow_dispatch and push (rule a);
 //   c) a job of a pull_request(_target) workflow outside CONTROL lacks the
 //      exact draft/label gate, or the pull_request types are not listed or
 //      are not exactly the five the rule names;
@@ -37,6 +41,23 @@ const CONTROL = new Set([
   'release-source-branch.yml:release-source',
   'auto-release-pr.yaml:create-release-pr',
 ]);
+// The exact steps (name, else uses or run) of each control job. Control jobs
+// run ungated on pull requests (also drafts without `ci`), so a new step
+// changes this list in the same pull request and is reviewed as control work.
+const CONTROL_STEPS = {
+  'a38-guard.yml:guard': ['dfx pr guard'],
+  'a38-pr-event.yml:event': ['Signal the pull request event to the A38 guard'],
+  'release-source-branch.yml:release-source': [
+    'Reject any head other than the previous branch of the release path',
+    'Checkout',
+    'Reject staging commits that are not on develop',
+  ],
+  'auto-release-pr.yaml:create-release-pr': ['Checkout', 'Open the missing release pull requests'],
+};
+// The only actions a control step may use.
+const CONTROL_ACTIONS = ['actions/checkout', 'DFXswiss/agent/.github/actions/a38-guard'];
+// A control step never installs, builds, tests or runs a container.
+const BUILD_OR_TEST_COMMAND = /(^|[\s;&|(`$])(npm|npx|node|yarn|pnpm|make|docker|docker-compose)(\s|$)|bash\s+(\.\/)?test\//m;
 // Deploy workflows keep their serialization and never cancel a publish.
 const DEPLOY = new Set([
   'front-api-dev.yaml:build-and-push',
@@ -121,13 +142,37 @@ function check(dir) {
       }
     }
 
-    // b) a light job uses no service, container or Docker build
+    // b) a light job, a control job and a deploy job on pull requests use no
+    //    service, container or Docker build
     for (const [job, body] of Object.entries(jobs)) {
-      if (!LIGHT.has(`${file}:${job}`)) continue;
-      if (body.services) fail('b', `${file}:${job} is light but has services`);
-      if (body.container) fail('b', `${file}:${job} is light but runs in a container`);
+      const key = `${file}:${job}`;
+      const kind = LIGHT.has(key) ? 'light' : CONTROL.has(key) ? 'control' : DEPLOY.has(key) && prTriggers.length > 0 ? 'deploy on pull requests' : null;
+      if (kind === null) continue;
+      if (body.services) fail('b', `${key} is ${kind} but has services`);
+      if (body.container) fail('b', `${key} is ${kind} but runs in a container`);
       for (const step of body.steps ?? []) {
-        if (isDockerStep(step)) fail('b', `${file}:${job} is light but builds or runs Docker (${step.name ?? step.uses ?? step.run})`);
+        if (isDockerStep(step)) fail('b', `${key} is ${kind} but builds or runs Docker (${step.name ?? step.uses ?? step.run})`);
+      }
+    }
+
+    // b) a control job builds and tests nothing: exactly its listed steps, no
+    //    build or test command and only the listed actions
+    for (const [job, body] of Object.entries(jobs)) {
+      const key = `${file}:${job}`;
+      if (!CONTROL.has(key)) continue;
+      const steps = body.steps ?? [];
+      const names = steps.map((s) => s.name ?? s.uses ?? s.run);
+      if (JSON.stringify(names) !== JSON.stringify(CONTROL_STEPS[key])) {
+        fail('b', `${key} steps ${JSON.stringify(names)} differ from the listed control steps ${JSON.stringify(CONTROL_STEPS[key])}`);
+      }
+      if (body.uses) fail('b', `${key} is control but calls the reusable workflow ${body.uses}`);
+      for (const step of steps) {
+        if (step.run !== undefined && BUILD_OR_TEST_COMMAND.test(String(step.run))) {
+          fail('b', `${key} is control but builds or tests (${step.name ?? step.run})`);
+        }
+        if (step.uses !== undefined && !CONTROL_ACTIONS.some((a) => String(step.uses).startsWith(`${a}@`))) {
+          fail('b', `${key} is control but uses ${step.uses}`);
+        }
       }
     }
 
@@ -138,6 +183,10 @@ function check(dir) {
       for (const trigger of triggerNames) {
         if (!LIGHT_TRIGGERS.has(trigger)) fail('a', `${file} is light but starts on ${trigger}`);
       }
+      // CONTRIBUTING.md promises `gh workflow run <file> --ref <branch>` and a
+      // push run on the long-lived branches (the check of a release head).
+      if (!('workflow_dispatch' in triggers)) fail('a', `${file} is light but has no workflow_dispatch`);
+      if (!('push' in triggers)) fail('a', `${file} is light but has no push to a long-lived branch`);
       if ('push' in triggers) {
         const branches = triggers.push?.branches;
         if (!Array.isArray(branches) || branches.length === 0) {
