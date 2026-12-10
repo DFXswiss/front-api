@@ -252,6 +252,10 @@ grep -Fq 'Before it counts the comment it reads the poster'"'"'s permission (`gh
 grep -Fq 'A condition that contains `${{` counts only when it is exactly `${{ … }}` with nothing before or after it, not even a space or the trailing newline of a `|` block scalar' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse text outside the one template of a later-step condition"
 grep -Fq 'Unbalanced parentheses are refused.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse unbalanced parentheses"
 grep -Fq 'After one outer `${{ }}` around the whole condition is removed, a condition that still contains `${{` or `}}` anywhere, also inside a string' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse templates inside a later-step condition"
+grep -Fq 'It pins the whole `run` text of the first step of `test` (equal to a constant after whitespace is normalised) and the job'"'"'s `runs-on`, and runs that step as GitHub does, `bash --noprofile --norc -eo pipefail`, with `GITHUB_ACTIONS`, `GITHUB_SHA` and `RUNNER_OS` set as on a runner' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the exact run pin and how the first step is run"
+if grep -Eq 'fake `gh` \([0-9]+ cases' "$contrib"; then
+  fail "ci_start_rule: CONTRIBUTING must not state a count of gate cases (it goes stale)"
+fi
 grep -Fq 'A light job uses only the actions pinned exactly (name and commit) in `test/ci-start-rule.test.js`' "$contrib" || fail "ci_start_rule: CONTRIBUTING must pin the actions of a light job"
 grep -Fq 'because a remote action can run a `pre:` hook before the fail-closed first step' "$contrib" || fail "ci_start_rule: CONTRIBUTING must give the reason for the action pin"
 grep -Fq 'The workflow- and job-level `env` of a light job must equal an exactly pinned map in `test/ci-start-rule.test.js` (empty today), names and values' "$contrib" || fail "ci_start_rule: CONTRIBUTING must pin the env of a light job"

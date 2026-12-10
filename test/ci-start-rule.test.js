@@ -352,7 +352,17 @@ const LIGHT_ACTIONS = {
 };
 // The exact workflow- and job-level env of each light job (none today).
 const LIGHT_ENV = { 'test.yml:test': { workflow: {}, job: {} } };
-const LIGHT_HEAD_CHECK ='if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_HEAD" != "$EVENT_SHA" ]; then';
+const LIGHT_HEAD_CHECK = 'if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_HEAD" != "$EVENT_SHA" ]; then';
+// The whole run text of the first step, exactly (whitespace normalised): no
+// early exit 0, no guard around the exit 1, nothing else.
+const LIGHT_HEAD_RUN = [
+  LIGHT_HEAD_CHECK,
+  `echo "::error::The branch moved after the gate's check (dispatched for '\${INPUT_HEAD}', branch head \${EVENT_SHA}); post Review 1 for the new head."`,
+  'exit 1',
+  'fi',
+].join('\n');
+// The runner of each light job, exactly.
+const LIGHT_RUNS_ON = { 'test.yml:test': 'ubuntu-latest' };
 // The event signal of the guard: release pull requests only.
 const RELEASE_ONLY_IF = {
   'a38-pr-event.yml:event': `github.event_name == 'pull_request' && ${RELEASE_PR}`,
@@ -569,6 +579,12 @@ function check(dir) {
           !lines.includes('exit 1')
         ) {
           fail('b', `${key}: the first step must be '${LIGHT_HEAD_STEP}' with ${LIGHT_HEAD_CHECK} and exit 1, before any checkout`);
+        }
+        if (normalise(first.run ?? '') !== normalise(LIGHT_HEAD_RUN)) {
+          fail('b', `${key}: the run text of the first step must be exactly the pinned head check (no other line)`);
+        }
+        if (JSON.stringify(body['runs-on']) !== JSON.stringify(LIGHT_RUNS_ON[key])) {
+          fail('b', `${key}: runs-on must be exactly ${JSON.stringify(LIGHT_RUNS_ON[key])}`);
         }
         // Exactly name, env and run: continue-on-error (also as an
         // expression), shell, timeout-minutes or working-directory could turn
@@ -1149,6 +1165,14 @@ const MUTATIONS = [
   { id: 'light-step-cancelled', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: cancelled()\n', rule: 'b' },
   { id: 'light-step-plain-condition-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: github.event_name == 'push'\n", allowed: true },
   { id: 'light-checkout-always', file: 'test.yml', from: '        with:\n          persist-credentials: false\n', to: "        if: always()\n        with:\n          persist-credentials: false\n", rule: 'b' },
+  // the whole run text of the first step (m1, m2, m14 of Review 1 pass 10), and runs-on
+  { id: 'light-head-run-exit-on-actions', file: 'test.yml', from: '        run: |\n          if [ "$EVENT_NAME"', to: '        run: |\n          [ -n "${GITHUB_ACTIONS:-}" ] && exit 0\n          if [ "$EVENT_NAME"', rule: 'b' },
+  { id: 'light-head-run-exit-on-linux', file: 'test.yml', from: '        run: |\n          if [ "$EVENT_NAME"', to: '        run: |\n          test "${RUNNER_OS:-}" = Linux && exit 0\n          if [ "$EVENT_NAME"', rule: 'b' },
+  { id: 'light-head-run-guarded-exit', file: 'test.yml', from: '            exit 1\n          fi\n', to: '            [ -n "${GITHUB_SHA:-}" ] || exit 1\n          fi\n          if false; then\n            exit 1\n          fi\n', rule: 'b' },
+  { id: 'cond-light-head-run-exit-on-actions', file: 'test.yml', from: '        run: |\n          if [ "$EVENT_NAME"', to: '        run: |\n          [ -n "${GITHUB_ACTIONS:-}" ] && exit 0\n          if [ "$EVENT_NAME"', cond: true },
+  { id: 'cond-light-head-run-exit-on-linux', file: 'test.yml', from: '        run: |\n          if [ "$EVENT_NAME"', to: '        run: |\n          test "${RUNNER_OS:-}" = Linux && exit 0\n          if [ "$EVENT_NAME"', cond: true },
+  { id: 'cond-light-head-run-guarded-exit', file: 'test.yml', from: '            exit 1\n          fi\n', to: '            [ -n "${GITHUB_SHA:-}" ] || exit 1\n          fi\n          if false; then\n            exit 1\n          fi\n', cond: true },
+  { id: 'light-runs-on', file: 'test.yml', from: '    runs-on: ubuntu-latest\n    # A lean check.', to: '    runs-on: [self-hosted, linux]\n    # A lean check.', rule: 'b' },
   // actions of the light job: only the pinned ones
   { id: 'light-action-other', file: 'test.yml', from: '      - run: npm ci --no-audit --no-fund\n', to: '      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809\n      - run: npm ci --no-audit --no-fund\n', rule: 'b' },
   { id: 'light-action-ref-changed', file: 'test.yml', from: 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', to: 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020', rule: 'b' },
@@ -1582,7 +1606,12 @@ function runConditionCases(dir) {
     for (const [name, context, expected] of HEAD_STEP_CASES) {
       try {
         const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, interpolate(v, context)]));
-        const result = spawnSync('bash', ['-c', String(step.run ?? '')], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+        // as on a runner: GitHub's bash flags, and the variables a runner sets
+        const runner = { GITHUB_ACTIONS: 'true', CI: 'true', RUNNER_OS: 'Linux', GITHUB_SHA: String(context.github?.sha ?? ''), GITHUB_EVENT_NAME: String(context.github?.event_name ?? '') };
+        const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', String(step.run ?? '')], {
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH, ...runner, ...env },
+        });
         if (result.status !== expected) failures.push(`${file} first step, ${name}: exit ${result.status}, expected ${expected}`);
         if (expected === 1 && !/post Review 1 for the new head/.test(result.stdout)) failures.push(`${file} first step, ${name}: no error naming Review 1 for the new head`);
       } catch (error) {

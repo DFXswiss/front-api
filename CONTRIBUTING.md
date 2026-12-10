@@ -291,9 +291,8 @@ It evaluates the job conditions of the gate, the guard, `test` and
 spaced `"defects": 0` gives a skipped gate job), and the light group of
 `test.yml` and its canceller (a push, a dispatch and the close of the pull
 request of one branch share one group; a release pull request and a fork
-pull request have their own). It runs the first step of `test` with the
-values GitHub sets (a dispatch of an older or no head fails, a dispatch of
-the branch head, a push and a release pull request pass). It also runs the gate's shell against a fake `gh` (36 cases, among them a private member with write permission, a poster with read or triage, and a failed permission read), checks the fixture of the light workflow before the gate, and proves every
+pull request have their own). It pins the whole `run` text of the first step of `test` (equal to a constant after whitespace is normalised) and the job's `runs-on`, and runs that step as GitHub does, `bash --noprofile --norc -eo pipefail`, with `GITHUB_ACTIONS`, `GITHUB_SHA` and `RUNNER_OS` set as on a runner (a dispatch of an older or no head fails, a dispatch of
+the branch head, a push and a release pull request pass). It also runs the gate's shell against a fake `gh` (among the cases a private member with write permission, a poster with read or triage, the platform App, and a failed permission read), checks the fixture of the light workflow before the gate, and proves every
 rule with a mutation matrix: each mutation alone, on a copy of the
 workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new
