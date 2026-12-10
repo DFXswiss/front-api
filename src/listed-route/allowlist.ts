@@ -11,9 +11,9 @@ export function requestPath(url?: string): string {
   return (url ?? '/').split('?')[0];
 }
 
-// Public GET list roots this layer may answer from cache. A request with an
-// Authorization header or a query string is forwarded, not answered from this
-// cache.
+// Public GET list roots this layer may answer from cache. A request with a
+// non-empty Authorization header or a query string is forwarded, not answered
+// from this cache; an empty or whitespace-only Authorization counts as absent.
 export const CACHE_PREFIXES = [
   '/v1/asset',
   '/v1/fiat',

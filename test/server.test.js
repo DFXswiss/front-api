@@ -386,7 +386,11 @@ async function main() {
   if (isKnownLocalRequest({ method: 'POST', url: '/v1/asset', headers: {} })) fail('unknown method');
   if (isKnownLocalRequest({ method: 'GET', url: '/v1/other', headers: {} })) fail('unknown path');
   if (isKnownLocalRequest({ method: 'GET', url: '/v1/asset', headers: { authorization: 'x' } })) fail('auth GET must not be listed');
-  if (isKnownLocalRequest({ method: 'GET', url: '/v1/asset', headers: { authorization: '' } })) fail('empty auth GET must not be listed');
+  if (!isKnownLocalRequest({ method: 'GET', url: '/v1/asset', headers: { authorization: '' } })) fail('empty auth GET counts as without Authorization and is listed');
+  if (!isKnownLocalRequest({ method: 'GET', url: '/v1/asset', headers: { authorization: ' \t ' } })) fail('whitespace-only auth GET counts as without Authorization and is listed');
+  if (!isKnownLocalRequest({ method: 'HEAD', url: '/v1/asset', headers: { authorization: '' } })) fail('empty auth HEAD is listed');
+  if (isKnownLocalRequest({ method: 'GET', url: '/v1/asset', headers: { authorization: ' Bearer x ' } })) fail('auth GET with surrounding whitespace must not be listed');
+  if (isKnownLocalRequest({ method: 'GET', url: '/v1/asset?x=1', headers: { authorization: '' } })) fail('empty auth query GET must not be listed');
   if (isKnownLocalRequest({ method: 'GET', url: '/v1/asset?x=1', headers: {} })) fail('query GET must not be listed');
   if (!isKnownLocalRequest({ method: 'HEAD', url: '/v1/asset', headers: {} })) fail('known HEAD');
   if (getSwaggerSpec() !== null) fail('no swagger snapshot before the first refresh');
@@ -412,6 +416,8 @@ async function main() {
   if (!isCacheable({ method: 'GET', url: '/version', headers: {} })) fail('cache version');
   if (isCacheable({ method: 'PUT', url: '/v1/asset', headers: {} })) fail('cache PUT');
   if (isCacheable({ method: 'GET', url: '/v1/asset', headers: { authorization: 'x' } })) fail('cache auth');
+  if (!isCacheable({ method: 'GET', url: '/v1/asset', headers: { authorization: '' } })) fail('cache empty auth counts as absent');
+  if (!isCacheable({ method: 'GET', url: '/v1/asset', headers: { authorization: '  ' } })) fail('cache whitespace auth counts as absent');
   if (isCacheable({ method: 'GET', url: '/v1/other', headers: {} })) fail('cache outside allowlist');
   if (cacheKey({ method: 'GET', url: '/a' }) !== 'GET /a') fail('cacheKey');
   if (cacheKey({ method: 'HEAD', url: '/v1/asset' }) !== 'GET /v1/asset') fail('cacheKey HEAD shares GET');
@@ -927,6 +933,18 @@ async function main() {
     if (authRows.length !== authAssetSeen + 1) fail('auth GET must be forwarded');
     if (authRows[authRows.length - 1].authorization !== 'Bearer x') {
       fail('auth GET must forward the authorization header');
+    }
+    // An empty Authorization counts as absent: answered from the public cache,
+    // never forwarded.
+    for (const empty of ['', '   ']) {
+      const emptySeen = seen.filter((row) => row.method === 'GET' && row.path === '/v1/asset').length;
+      got = await request(port, 'GET', '/v1/asset', undefined, { authorization: empty }, 0);
+      if (got.status !== 200 || got.headers['x-front-api'] !== 'hit' || got.body !== '{"public":true}') {
+        fail('empty auth GET must be answered from the public cache');
+      }
+      if (seen.filter((row) => row.method === 'GET' && row.path === '/v1/asset').length !== emptySeen) {
+        fail('empty auth GET must not be forwarded');
+      }
     }
 
     await new Promise((resolve, reject) => {

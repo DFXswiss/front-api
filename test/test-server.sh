@@ -5,7 +5,7 @@
 #
 # Arms:
 #   local one-command start (stub + process)          local_start
-#   listed path with Authorization or a query is forwarded  listed_auth_query_forward
+#   listed path with a non-empty Authorization or a query is forwarded  listed_auth_query_forward
 #   a path outside the allowlist is forwarded        unknown_forward
 #   a client that left logs no proxy error; a refused backend does  client_gone_quiet
 #   /v1/wallet is forwarded to WALLET_API_URL        wallet_forward
@@ -193,7 +193,10 @@ grep -Fq "'/v1/statistic/status'," "$allowlist_ts" || fail "nested_unfillable_fo
 grep -q 'nested_unfillable_forward' "$test_js" || fail "nested_unfillable_forward: pin missing"
 grep -Fq 'otherwise forwarded' "$repo_root/README.md" || fail "nested_unfillable_forward: README must say unfillable nested paths are forwarded"
 grep -Fq 'otherwise forwarded' "$repo_root/CONTRIBUTING.md" || fail "nested_unfillable_forward: CONTRIBUTING must say unfillable nested paths are forwarded"
-grep -Fq 'if (req.headers.authorization !== undefined) return false;' "$swagger_allowlist" || fail "listed_auth_query_forward: any Authorization header must make a listed request unlisted"
+grep -Fq "if ((req.headers.authorization ?? '').trim() !== '') return false;" "$swagger_allowlist" || fail "listed_auth_query_forward: a non-empty Authorization header must make a listed request unlisted; an empty or whitespace-only one counts as absent"
+if grep -Fq 'req.headers.authorization !== undefined' "$swagger_allowlist"; then
+  fail "listed_auth_query_forward: an empty Authorization header must not make a listed request unlisted"
+fi
 grep -Fq "url.includes('?')" "$swagger_allowlist" || fail "listed_auth_query_forward: a query string must make a listed request unlisted"
 if src_has 'function swaggerHtml'; then
   fail "listed_auth_query_forward: swagger HTML must not be served locally"

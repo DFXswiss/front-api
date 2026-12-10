@@ -305,10 +305,14 @@ Missing any applicable item = changes requested.
   answers what it can actually fill (`isLocallyFilledPath`); there is no
   forwarding list.
 - A GET/HEAD on a listed path is listed only without `Authorization` and
-  without a query string. With either it is unlisted and forwarded to
+  without a query string. An `Authorization` header that is empty or holds
+  only whitespace counts as absent (owner decision: the app's SDK sends an
+  empty header for visitors without a session); a non-empty `Authorization`
+  still makes the request unlisted. With a non-empty `Authorization` or a
+  query string it is unlisted and forwarded to
   `BACKEND_URL` like every other unlisted request, with no 100ms rule. A listed
   request still never reads a cache entry for another query or another caller.
-  This forwarding of listed paths with `Authorization` or a query string
+  This forwarding of listed paths with a non-empty `Authorization` or a query string
   (introduced in #25) is a **temporary owner exception**, not the target rule:
   its reversal is tracked, and the target is that every customer endpoint,
   including authenticated and filtered calls, is answered from local state
@@ -390,7 +394,7 @@ coverage. The coverage gate is the CI job, not a review courtesy.
 
 `test/routing-matrix.test.js` (arm `routing_matrix` of `test/test-server.sh`)
 crosses every `offered-routes.json` path, an unsupported nested path under every
-prefix row, the method, `Authorization` (absent, empty, set), the query string
+prefix row, the method, `Authorization` (absent, empty, whitespace, set), the query string
 and the swagger snapshot. For each row it asserts `isKnownLocalRequest` and the
 real round-trip: a local answer without a backend call, or exactly one forward.
 `isKnownLocalRequest` is the one predicate that decides local versus forwarded;
@@ -408,8 +412,9 @@ There is no **known** HTTP response this process may take longer than 100ms
 to finish. Known/listed routes are never forwarded. Unknown/unlisted requests
 are forwarded and are not in that budget. Nested paths under a listed prefix
 are listed only if known from the swagger snapshot; otherwise forwarded. HEAD
-on listed paths is listed; a listed path with `Authorization` or a query
-string is not.
+on listed paths is listed; a listed path with a non-empty `Authorization` or
+a query string is not (an empty or whitespace-only `Authorization` counts as
+absent).
 `test/test-server.sh` pins `MAX_RESPONSE_MS = 100`, the inbound deadline on
 known routes, that known routes are not forwarded, that unknown routes are
 forwarded and belong to the upstream HTTP backend, the `ERROR` log, and the

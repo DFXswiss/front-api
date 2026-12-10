@@ -39,7 +39,10 @@ export class SwaggerAllowlistService {
   // The one predicate that decides local versus forwarded.
   isKnownLocalRequest(req: RequestLine): boolean {
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
-    if (req.headers.authorization !== undefined) return false;
+    // An empty or whitespace-only Authorization counts as absent (owner
+    // decision: the app's SDK sends an empty header for visitors without a
+    // session); a request with a real token is still forwarded.
+    if ((req.headers.authorization ?? '').trim() !== '') return false;
     const url = req.url ?? '/';
     if (url.includes('?')) return false;
     return this.isLocallyFilledPath(url);
