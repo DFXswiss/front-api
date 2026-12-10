@@ -125,12 +125,18 @@ The workflows follow one pattern. A light workflow triggers on
 `pull_request` with the types `opened, synchronize, reopened,
 ready_for_review, labeled` only, on `push` to its long-lived branches and on
 `workflow_dispatch`; its group is
-`${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}`
-with a suffix of its own for a `labeled` event of another label, so that event
-cancels nothing; and every job has the gate
-`if: github.event_name != 'pull_request' || ((!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || github.event.label.name == 'ci'))`.
+`${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}`;
+and every job has the gate
+`if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')`.
 GitHub compares these names without case, so `CI` and `ci` are the same
-label. `test/ci-start-rule.test.js` (arm `ci_start_rule` of
+label. Every `labeled` event, of any label, re-runs the light checks of a
+pull request that is not a draft or carries `ci` (allowed by point 3); it
+never skips them there. This matters because a required check counts only
+the newest check suite of a workflow on a commit, and a job skipped by `if:`
+reports success: a skipped suite would hide an older red run of the same
+head. A skipped run arises only on a draft without `ci`; a draft cannot be
+merged, and leaving draft (`ready_for_review`) starts a new real run that
+becomes the newest suite. `test/ci-start-rule.test.js` (arm `ci_start_rule` of
 `test/test-a38-guard.sh`) parses every workflow with a YAML parser and fails
 on a job outside its light, control and deploy lists that starts by itself,
 on a light job with services, a container or a Docker build, on a missing

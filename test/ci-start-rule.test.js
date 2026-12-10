@@ -47,8 +47,11 @@ const SERIALIZED_CONTROL = new Set(['a38-guard.yml', 'auto-release-pr.yaml']);
 const MANUAL_TRIGGERS = new Set(['workflow_dispatch', 'workflow_call']);
 const PR_TRIGGERS = ['pull_request', 'pull_request_target'];
 const ALLOWED_PR_TYPES = ['opened', 'synchronize', 'reopened', 'ready_for_review', 'labeled'];
+// Every `labeled` event re-runs the light checks of a pull request that is not
+// a draft or carries `ci`; it never skips them there, because a newer suite of
+// skipped jobs counts as passing and would hide an older red run of the head.
 const GATE =
-  "github.event_name != 'pull_request' || ((!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || github.event.label.name == 'ci'))";
+  "github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')";
 
 const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 const fileOf = (key) => key.split(':')[0];

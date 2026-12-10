@@ -181,18 +181,11 @@ for file in "${workflows[@]}"; do
 done
 grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
 # A newer commit cancels every run of the older one, for pull_request and push:
-# one group per workflow and pull request or branch, never per commit. In
-# test.yml a `labeled` event for a label other than `ci` gets a group of its
-# own (CI start rule), so it cancels nothing.
+# one group per workflow and pull request or branch, never per commit.
 for file in "$test_wf" "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_root/.github/workflows/release-source-branch.yml"; do
   base=$(basename "$file")
   grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older run"
-  if [ "$file" = "$test_wf" ]; then
-    group="  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}\${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-label-{0}', github.run_id) || '' }}"
-  else
-    group="  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}"
-  fi
-  grep -Fxq "$group" "$file" || fail "ci_workflows: ${base}: the group must be the workflow and the pull request or branch"
+  grep -Fxq "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}" "$file" || fail "ci_workflows: ${base}: the group must be the workflow and the pull request or branch"
 done
 # ci_start_rule: the CI start rule (CONTRIBUTING.md), parsed with a YAML
 # parser by test/ci-start-rule.test.js.
