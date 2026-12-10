@@ -127,6 +127,103 @@ const LIGHT_IF = `(github.event_name == 'push' && (github.ref == 'refs/heads/dev
 const LIGHT_HEAD_STEP = 'Require the dispatched head to be the branch head';
 const LIGHT_HEAD_STEP_ENV = { EVENT_NAME: '${{ github.event_name }}', INPUT_HEAD: '${{ inputs.head }}', EVENT_SHA: '${{ github.sha }}' };
 // Status functions that let a step run after a failed step.
+// GitHub expression semantics (docs: Expressions, operators): falsy are
+// false, 0, -0, '', null and NaN; == compares strings without case, values of
+// the same type directly, arrays and objects by identity, and otherwise
+// coerces both sides to numbers (null 0, true 1, false 0, a string its number
+// with '' as 0 and anything else NaN, an array or object NaN); NaN equals
+// nothing. format() replaces {n} and reads {{ and }} as literal braces.
+function ghTruthy(v) {
+  return !(v === '' || v === 0 || v === null || v === undefined || v === false || (typeof v === 'number' && Number.isNaN(v)));
+}
+function ghToNumber(v) {
+  if (v === null || v === undefined) return 0;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string') {
+    const t = v.trim();
+    return t === '' ? 0 : Number(t);
+  }
+  return NaN;
+}
+function ghEqual(a, b) {
+  const x = a === undefined ? null : a;
+  const y = b === undefined ? null : b;
+  if (typeof x === 'string' && typeof y === 'string') return x.toLowerCase() === y.toLowerCase();
+  const kind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'object' : typeof v);
+  if (kind(x) === kind(y)) return kind(x) === 'number' ? !Number.isNaN(x) && x === y : x === y;
+  const nx = ghToNumber(x);
+  const ny = ghToNumber(y);
+  return !Number.isNaN(nx) && !Number.isNaN(ny) && nx === ny;
+}
+function ghFormat(template, args) {
+  const text = String(template);
+  let out = '';
+  for (let i = 0; i < text.length; ) {
+    if (text.startsWith('{{', i)) {
+      out += '{';
+      i += 2;
+    } else if (text.startsWith('}}', i)) {
+      out += '}';
+      i += 2;
+    } else if (text[i] === '{') {
+      const m = /^\{(\d+)\}/.exec(text.slice(i));
+      if (!m) throw new Error(`format: bad placeholder in ${text}`);
+      out += String(args[Number(m[1])] ?? '');
+      i += m[0].length;
+    } else if (text[i] === '}') {
+      throw new Error(`format: lone } in ${text}`);
+    } else {
+      out += text[i];
+      i += 1;
+    }
+  }
+  return out;
+}
+// Expression semantics, checked on every run (and the seven conditions GitHub
+// runs after a failed step).
+const EXPRESSION_CASES = [
+  ["1 == '1'", true],
+  ['null == 0', true],
+  ['false == 0', true],
+  ["'' == 0", true],
+  ["fromJSON('true') == 1", true],
+  ["contains(fromJSON('[1]'), '1')", true],
+  ["format('{{0}}', 'x')", '{0}'],
+  ["format('{{0}}', 'x') == '{0}'", true],
+  ["format('{0}-{{1}}', 'a')", 'a-{1}'],
+  ["null == ''", true],
+  ["'abc' == 'ABC'", true],
+  ["'a' == 0", false],
+  ["true == 'true'", false],
+  ["fromJSON('[1]') == 1", false],
+  ["!(fromJSON('[1]') == 1)", true],
+];
+const FAILED_STEP_RUNS = [
+  "always() && 1 == '1'",
+  'always() && null == 0',
+  'always() && false == 0',
+  "always() && '' == 0",
+  "always() && fromJSON('true') == 1",
+  "always() && contains(fromJSON('[1]'), '1')",
+  "always() && format('{{0}}', 'x') == '{0}'",
+];
+function runExpressionCases() {
+  const failures = [];
+  for (const [text, expected] of EXPRESSION_CASES) {
+    try {
+      const value = evaluate(text, {});
+      if (value !== expected) failures.push(`${text} is ${JSON.stringify(value)}, GitHub gives ${JSON.stringify(expected)}`);
+    } catch (error) {
+      failures.push(`${text}: ${error.message}`);
+    }
+  }
+  for (const condition of FAILED_STEP_RUNS) {
+    if (!runsAfterFailedStep(condition)) failures.push(`a later step with ${condition} is judged unable to run; GitHub runs it`);
+  }
+  return failures;
+}
+
 // The status functions as they stand after a failed step.
 const STATUS_AFTER_FAILURE = { success: false, failure: true, always: true, cancelled: false };
 const STATUS_FUNCTION = /\b(success|failure|always|cancelled)\s*\(/i;
@@ -142,7 +239,7 @@ function runsAfterFailedStep(condition) {
   for (const sample of samples) {
     try {
       const value = evaluate(text, { ...sample, __status: STATUS_AFTER_FAILURE });
-      if (!(value === '' || value === 0 || value === null || value === undefined || value === false)) return true;
+      if (ghTruthy(value)) return true;
     } catch {
       return true;
     }
@@ -896,6 +993,14 @@ const MUTATIONS = [
   { id: 'light-step-wrapped-not-success', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: ${{ !success() }}\n", rule: 'b' },
   { id: 'light-step-failure-on-push', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: failure() && github.event_name == 'push'\n", rule: 'b' },
   { id: 'light-step-unreadable-status', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && hashFiles('x') != ''\n", rule: 'b' },
+  // GitHub's type coercion: each of these runs after a failed step
+  { id: 'light-step-coerce-number-string', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && 1 == '1'\n", rule: 'b' },
+  { id: 'light-step-coerce-null-zero', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: always() && null == 0\n', rule: 'b' },
+  { id: 'light-step-coerce-false-zero', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: always() && false == 0\n', rule: 'b' },
+  { id: 'light-step-coerce-empty-zero', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && '' == 0\n", rule: 'b' },
+  { id: 'light-step-coerce-json-true-one', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && fromJSON('true') == 1\n", rule: 'b' },
+  { id: 'light-step-coerce-contains-array', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && contains(fromJSON('[1]'), '1')\n", rule: 'b' },
+  { id: 'light-step-format-escape', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: always() && format('{{0}}', 'x') == '{0}'\n", rule: 'b' },
   // allowed: these conditions cannot be true after a failed step
   { id: 'light-step-success-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: success()\n', allowed: true },
   { id: 'light-step-success-and-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: ${{ success() && github.event_name == 'push' }}\n", allowed: true },
@@ -1104,8 +1209,8 @@ function evaluate(text, context) {
     pos += 1;
     return t;
   };
-  const truthy = (v) => !(v === '' || v === 0 || v === null || v === undefined || v === false);
-  const equal = (a, b) => (typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : (a ?? null) === (b ?? null));
+  const truthy = ghTruthy;
+  const equal = ghEqual;
   const resolve = (pathText) => {
     if (pathText === 'true') return true;
     if (pathText === 'false') return false;
@@ -1123,7 +1228,7 @@ function evaluate(text, context) {
       if (Array.isArray(hay)) return hay.some((x) => equal(x, needle));
       return String(hay ?? '').toLowerCase().includes(String(needle ?? '').toLowerCase());
     }
-    if (name === 'format') return String(args[0]).replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n) + 1] ?? ''));
+    if (name === 'format') return ghFormat(args[0], args.slice(1));
     if (name === 'fromjson') return JSON.parse(args[0]);
     // Status functions only where the caller sets them (a step after a failed step).
     if (context.__status && name in context.__status && args.length === 0) return context.__status[name];
@@ -1286,7 +1391,7 @@ function runConditionCases(dir) {
       let runs = condition !== false;
       if (typeof condition === 'string') {
         const value = evaluate(condition, c.context);
-        runs = !(value === '' || value === 0 || value === null || value === undefined || value === false);
+        runs = ghTruthy(value);
       }
       if (runs !== c.expected) failures.push(`${c.file}:${c.job} ${c.name}: ${runs ? 'runs' : 'skipped'}, expected ${c.expected ? 'runs' : 'skipped'}`);
     } catch (error) {
@@ -1428,6 +1533,7 @@ if (require.main === module) {
   const problems = check(dir).map((p) => `ci_start_rule: ${p}`);
   problems.push(...runGateCases(dir).map((p) => `ci_start_rule: gate case ${p}`));
   problems.push(...runConditionCases(dir).map((p) => `ci_start_rule: condition case ${p}`));
+  problems.push(...runExpressionCases().map((p) => `ci_start_rule: expression case ${p}`));
   problems.push(...checkBeforeGateFixture(fs.readFileSync(BEFORE_GATE_FIXTURE, 'utf8')).map((p) => `ci_start_rule: ${p}`));
   if (problems.length === 0 && process.argv[2] === undefined) {
     const { failures, rows } = runMutations(dir);
