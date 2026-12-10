@@ -202,6 +202,26 @@ for text in "The mappers reproduce the JSON of the upstream backend's mappers." 
   grep -Fq "$text" "$repo_root/README.md" || fail "core_docs: README must say: ${text}"
 done
 grep -Fq 'A mapper is not a whole route.' "$core_readme" || fail "core_docs: packages/core/README.md must say a mapper is not a whole route"
+# The architecture check judges names and single string literals; a string
+# assembled from parts or a regular expression literal is left to code review.
+# Each text is read with its line breaks joined (the check's header without //).
+core_readme_text=$(tr '\n' ' ' <"$core_readme" | tr -s ' ')
+check_header_text=$(sed -n 's|^// \{0,1\}||p' "$core/scripts/check-architecture.js" | tr '\n' ' ' | tr -s ' ')
+root_readme_text=$(tr '\n' ' ' <"$repo_root/README.md" | tr -s ' ')
+for doc in core_readme_text check_header_text root_readme_text; do
+  if grep -Eiq 'concatenation[^.]*cannot hide|cannot hide what a rule looks for' <<<"${!doc}"; then
+    fail "core_docs: ${doc} must not claim that string concatenation cannot hide what a rule looks for"
+  fi
+done
+for doc in core_readme_text check_header_text; do
+  for text in 'spacing, comments and escapes cannot hide a name or a single string literal' \
+    'or the source of a regular expression literal is not seen by the rules that compare string values, so the internal-name and forbidden-word rules miss a name assembled that way; code review covers those.' \
+    'Using an assembled name for module, global or environment access still needs a computed key' 'which the check refuses.'; do
+    grep -Fq "$text" <<<"${!doc}" || fail "core_docs: ${doc} must say: ${text}"
+  done
+done
+grep -Fq 'names written as an identifier or a single string literal; a name assembled from parts is left to code review' <<<"$root_readme_text" ||
+  fail "core_docs: README must say that a name assembled from parts is left to code review"
 
 # core_build: test/test-server.sh runs this suite as its arm core_package, so
 # the test job and npm test run it.
@@ -308,6 +328,12 @@ expect_violation import-type import "export type Stats = import('node:fs').Stats
   expect_violation index-constructor dynamic_code "export const one = ({})['constructor'];"
   # Paths the syntax tree closes: computed keys, Reflect, escapes, destructuring.
   expect_violation computed-constructor dynamic_code "const k = 'constr' + 'uctor'; export const env = ([] as any)[k][k]('return pro' + 'cess')().env;"
+  # A name assembled from parts is no string value the rules see, but reading
+  # with it needs a computed key, which fails.
+  expect_violation concat-constructor dynamic_code "declare const a: any; export const c = a['constr' + 'uctor'];"
+  expect_violation join-constructor dynamic_code "declare const a: any; export const c = a[['constr', 'uctor'].join('')];"
+  expect_violation template-part-constructor dynamic_code "declare const a: any; export const c = a[\`constr\${'uctor'}\`];"
+  expect_violation concat-process dynamic_code "declare const o: any; export const env = o['proc' + 'ess'].env;"
   expect_violation reflect-constructor dynamic_code "export const env = Reflect.get(Reflect.get([], 'constructor'), 'constructor')('return pro' + 'cess')().env;"
   expect_violation computed-index dynamic_code "const key = 'a'; export const value = ({ a: 1 } as any)[key];"
   expect_violation computed-destructuring dynamic_code "const k = 'a'; const { [k]: v } = {} as any; export const value = v;"

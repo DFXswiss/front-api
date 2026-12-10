@@ -6,10 +6,16 @@
 // What it is: a static guard over reviewed code against accidental or hidden
 // module, global and environment access. Every rule except the internal names
 // and forbidden words judges the TypeScript syntax tree (ts.createSourceFile),
-// not the text, so spacing, comments, string concatenation and escapes cannot
-// hide what a rule looks for: names and string values are compared by their
+// not the text, so spacing, comments and escapes cannot hide a name or a
+// single string literal: names and string values are compared by their
 // decoded text, and an identifier written with a \u escape is itself a
-// violation. What it is not: a sandbox for hostile code. A determined author
+// violation. The check does not evaluate expressions: a string assembled from
+// parts (+, join, the parts of a template literal) or the source of a regular
+// expression literal is not seen by the rules that compare string values, so
+// the internal-name and forbidden-word rules miss a name assembled that way;
+// code review covers those. Using an assembled name for module, global or
+// environment access still needs a computed key (a['constr' + 'uctor']),
+// which the check refuses. What it is not: a sandbox for hostile code. A determined author
 // can find paths that no static check sees; code review and the review rules
 // of this repository keep such code out, this check catches what a review
 // may overlook.
