@@ -378,30 +378,109 @@ const GATE_IF = `github.event_name == 'workflow_dispatch' || (github.event_name 
 const GUARD = 'a38-guard.yml:guard';
 const GUARD_IF = `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ${TRUSTED_AUTHOR}) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'a38 pr event' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))`;
 const GUARD_WORKFLOW_RUN = ['a38 pr event'];
-// The gate's dispatch command and head check, exactly.
-// The gate reads each light workflow at the head SHA and dispatches with the
-// inputs only when that file declares them (a branch created before the gate
-// has the old workflow without inputs).
-const GATE_READ = 'if ! gh api "repos/${REPO}/contents/.github/workflows/${wf}?ref=${head_sha}" >"$workdir/wf.json" 2>"$workdir/wf.err"; then';
-const GATE_SKIP_CHECK = 'if ! awk "$inputs_awk" "$workdir/wf.yml"; then';
-const GATE_DISPATCH = 'gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"';
+// The gate step, pinned completely: its keys, its env and its whole run text
+// (equal after whitespace is normalised). A partial check could be bypassed
+// (+= on the list, gh api ... -f, gh api -XPOST, gh workflow "run", a line
+// that overrides a checked variable); the behaviour scenarios below run this
+// script against a fake gh.
+const GATE_RUN = [
+  "set -euo pipefail",
+  "case \"$PR\" in",
+  "  '' | *[!0-9]*)",
+  "    echo \"::error::'${PR}' is not a pull request number\"",
+  "    exit 1",
+  "    ;;",
+  "esac",
+  "workdir=$(mktemp -d)",
+  "gh api \"repos/${REPO}/pulls/${PR}\" >\"$workdir/pr.json\"",
+  "state=$(jq -r '.state' \"$workdir/pr.json\")",
+  "draft=$(jq -r '.draft' \"$workdir/pr.json\")",
+  "head_sha=$(jq -r '.head.sha' \"$workdir/pr.json\")",
+  "head_ref=$(jq -r '.head.ref' \"$workdir/pr.json\")",
+  "head_repo=$(jq -r '.head.repo.full_name // \"\"' \"$workdir/pr.json\")",
+  "has_ci=$(jq -r 'any(.labels[]; .name | ascii_downcase == \"ci\")' \"$workdir/pr.json\")",
+  "if [ \"$state\" != \"open\" ]; then",
+  "  echo \"::notice::Pull request #${PR} is ${state}; nothing dispatched.\"",
+  "  exit 0",
+  "fi",
+  "if [ \"$head_repo\" != \"$REPO\" ]; then",
+  "  echo \"::notice::Pull request #${PR} comes from ${head_repo:-a deleted repository}; a fork gets no dispatch; a person takes the change over by a reviewed new commit (CONTRIBUTING.md, CI start rule).\"",
+  "  exit 0",
+  "fi",
+  "if [ -n \"${COMMENT_ID}\" ]; then",
+  "  gh api \"repos/${REPO}/issues/comments/${COMMENT_ID}\" | jq '[.]' >\"$workdir/comments.json\"",
+  "else",
+  "  gh api --paginate \"repos/${REPO}/issues/${PR}/comments\" | jq -s 'add // []' >\"$workdir/comments.json\"",
+  "fi",
+  "found=\"\"",
+  "while IFS= read -r comment_json; do",
+  "  body=$(jq -r '.body' <<<\"$comment_json\")",
+  "  login=$(jq -r '.login' <<<\"$comment_json\")",
+  "  user_type=$(jq -r '.type' <<<\"$comment_json\")",
+  "  heads=$(grep -oE '\"head\"[[:space:]]*:[[:space:]]*\"[0-9a-f]{40}\"' <<<\"$body\" | grep -oE '[0-9a-f]{40}' | sort -u || true)",
+  "  defects=$(grep -oE '\"defects\"[[:space:]]*:[[:space:]]*[0-9]+' <<<\"$body\" | grep -oE '[0-9]+$' | sort -u || true)",
+  "  # A second run (lanes conformity-b/logic-b, blocks_merge) is no Review 1.",
+  "  second_run=$(grep -cE '\"id\"[[:space:]]*:[[:space:]]*\"(conformity|logic)-b\"|\"blocks_merge\"[[:space:]]*:' <<<\"$body\" || true)",
+  "  if [ \"$heads\" = \"$head_sha\" ] && [ \"$defects\" = \"0\" ] && [ \"$second_run\" = \"0\" ]; then",
+  "    # A platform App of the allowlist (selected below by login and",
+  "    # type Bot) is no collaborator: it counts without a permission read.",
+  "    if [ \"$user_type\" = \"Bot\" ]; then",
+  "      found=yes",
+  "      break",
+  "    fi",
+  "    # The author association does not show a private organization",
+  "    # membership (CONTRIBUTOR): the poster's permission decides.",
+  "    permission=$(gh api \"repos/${REPO}/collaborators/${login}/permission\" --jq '[.permission] | map(select(. == \"admin\" or . == \"maintain\" or . == \"write\")) | length')",
+  "    if [ \"$permission\" -gt 0 ]; then",
+  "      found=yes",
+  "      break",
+  "    fi",
+  "    echo \"::notice::The Review 1 comment of ${login} names ${head_sha}, but ${login} has no write, maintain or admin permission; it does not count.\"",
+  "  fi",
+  "done < <(jq -c '.[] | select(((.user.type != \"Bot\" and (.author_association == \"OWNER\" or .author_association == \"MEMBER\" or .author_association == \"COLLABORATOR\" or .author_association == \"CONTRIBUTOR\")) or (.user.type == \"Bot\" and .user.login == \"dfx-agent[bot]\")) and (.body | contains(\"<!-- A38-REVIEW:v1 -->\")) and ((.body | contains(\"First review with \")) or (.body | contains(\"Erster Review mit \")))) | {login: .user.login, type: .user.type, body: .body}' \"$workdir/comments.json\")",
+  "if [ -z \"$found\" ]; then",
+  "  echo \"::notice::No Review 1 comment of a poster with write permission names the current head ${head_sha} of #${PR} with 0 defects; nothing dispatched.\"",
+  "  exit 0",
+  "fi",
+  "if [ \"$draft\" = \"true\" ] && [ \"$has_ci\" != \"true\" ]; then",
+  "  echo \"::notice::Pull request #${PR} is a draft without the label ci; nothing dispatched. Set ci, then run this workflow by hand for #${PR}.\"",
+  "  exit 0",
+  "fi",
+  "# True when the workflow_dispatch block of a workflow file declares",
+  "# both inputs pr and head (comments ignored). The awk program is",
+  "# single-quoted on purpose.",
+  "# shellcheck disable=SC2016",
+  "inputs_awk='/^[[:space:]]*#/ { next } { match($0, /^[[:space:]]*/); ind = RLENGTH } NF && in_wd && ind <= wd_ind { in_wd = 0 } in_wd && $1 == \"pr:\" { pr = 1 } in_wd && $1 == \"head:\" { head = 1 } /^[[:space:]]*workflow_dispatch:/ { in_wd = 1; wd_ind = ind } END { exit !(pr && head) }'",
+  "for wf in $LIGHT_WORKFLOWS; do",
+  "  # Read the light workflow as the head has it. Only a file whose",
+  "  # workflow_dispatch declares the inputs pr and head is dispatched",
+  "  # (it carries the head check and the light group); any other file",
+  "  # (an older one without these inputs, one without",
+  "  # workflow_dispatch, or none) is skipped with the remedy.",
+  "  remedy=\"take develop into the branch once, then post Review 1 for the new head (CONTRIBUTING.md, CI start rule)\"",
+  "  if ! gh api \"repos/${REPO}/contents/.github/workflows/${wf}?ref=${head_sha}\" >\"$workdir/wf.json\" 2>\"$workdir/wf.err\"; then",
+  "    if grep -q 'HTTP 404' \"$workdir/wf.err\"; then",
+  "      echo \"::notice::${head_ref} has no .github/workflows/${wf} at ${head_sha}; ${wf} not dispatched: ${remedy}.\"",
+  "      continue",
+  "    fi",
+  "    cat \"$workdir/wf.err\" >&2",
+  "    exit 1",
+  "  fi",
+  "  jq -r '.content' \"$workdir/wf.json\" | base64 -d >\"$workdir/wf.yml\"",
+  "  if ! awk \"$inputs_awk\" \"$workdir/wf.yml\"; then",
+  "    echo \"::notice::${wf} on ${head_ref} at ${head_sha} declares no workflow_dispatch inputs pr and head (the branch predates the gate); not dispatched: ${remedy}.\"",
+  "    continue",
+  "  fi",
+  "  gh workflow run \"$wf\" --repo \"$REPO\" --ref \"$head_ref\" -f pr=\"$PR\" -f head=\"$head_sha\"",
+  "  echo \"Dispatched ${wf} on ${head_ref} for ${head_sha} (#${PR}).\"",
+  "done",
+].join("\n");
+const GATE_STEP_ENV = {"GH_TOKEN":"${{ secrets.GITHUB_TOKEN }}","REPO":"${{ github.repository }}","PR":"${{ github.event.issue.number || inputs.pr }}","COMMENT_ID":"${{ github.event.comment.id }}","LIGHT_WORKFLOWS":"test.yml"};
 // The light workflow of develop before the gate (test/fixtures): its job runs
 // on a dispatch without inputs.
 const BEFORE_GATE_FIXTURE = path.join(__dirname, 'fixtures', 'test-yml-before-gate.yml');
 const BEFORE_GATE_IF =
   "github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')";
-const GATE_HEAD_CHECK = 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ] && [ "$second_run" = "0" ]; then';
-// A second run (lanes conformity-b/logic-b, blocks_merge) is no Review 1.
-const GATE_SECOND_RUN = `second_run=$(grep -cE '"id"[[:space:]]*:[[:space:]]*"(conformity|logic)-b"|"blocks_merge"[[:space:]]*:' <<<"$body" || true)`;
-// The comments the script considers: trusted author, marker, first-review title of any reviewer.
-const GATE_SELECT = `done < <(jq -c '.[] | select(((.user.type != "Bot" and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR")) or (.user.type == "Bot" and .user.login == "dfx-agent[bot]")) and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))) | {login: .user.login, type: .user.type, body: .body}' "$workdir/comments.json")`;
-// The poster of the Review 1 comment needs write, maintain or admin.
-const GATE_PERMISSION = `permission=$(gh api "repos/\${REPO}/collaborators/\${login}/permission" --jq '[.permission] | map(select(. == "admin" or . == "maintain" or . == "write")) | length')`;
-const GATE_PERMISSION_CHECK = 'if [ "$permission" -gt 0 ]; then';
-// The platform App allowlist (type Bot): it posts the Review 1 of the pull
-// requests it authors and is no collaborator, so it skips the permission read.
-const PLATFORM_APPS = ['dfx-agent[bot]'];
-const GATE_BOT_SKIP = 'if [ "$user_type" = "Bot" ]; then';
 const GATE_PERMISSIONS = { actions: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
 // The guard queues at job level (a skipped comment run never enters the
 // queue), one group per head and one for the sweep, never cancelled.
@@ -702,34 +781,10 @@ function check(dir) {
         if (body.uses) fail('b', `${GATE} calls the reusable workflow ${body.uses}`);
         for (const step of steps) {
           if (step.uses !== undefined) fail('b', `${GATE} uses ${step.uses}; it checks out and runs nothing`);
-          const run = String(step.run ?? '');
-          if (BUILD_OR_TEST_COMMAND.test(run)) fail('b', `${GATE} builds or tests`);
-          if (/\bgit\s+(clone|fetch|checkout)\b|\bgh\s+(pr\s+checkout|repo\s+clone)\b/.test(run)) fail('b', `${GATE} fetches code`);
-          const lines = run.split('\n').map((l) => l.trim());
-          const dispatches = lines.filter((l) => START_WORKFLOW_COMMAND.test(l));
-          if (JSON.stringify(dispatches) !== JSON.stringify([GATE_DISPATCH]) || !lines.includes(GATE_READ) || !lines.includes(GATE_SKIP_CHECK)) {
-            fail('b', `${GATE} must read the workflow at the head (${GATE_READ}), skip a file without the inputs (${GATE_SKIP_CHECK}) and start workflows only with: ${GATE_DISPATCH} (never without inputs)`);
-          }
-          if (!lines.includes('for wf in $LIGHT_WORKFLOWS; do')) fail('b', `${GATE} must dispatch in a loop over LIGHT_WORKFLOWS`);
-          if (!lines.includes(GATE_HEAD_CHECK)) fail('b', `${GATE} must keep the head check: ${GATE_HEAD_CHECK}`);
-          if (!lines.includes(GATE_SECOND_RUN)) fail('b', `${GATE} must keep the second-run check: ${GATE_SECOND_RUN}`);
-          if (!lines.includes(GATE_SELECT)) fail('b', `${GATE} must select comments exactly with: ${GATE_SELECT}`);
-          if (!lines.includes(GATE_BOT_SKIP)) fail('b', `${GATE} must skip the permission read only for a platform App: ${GATE_BOT_SKIP}`);
-          for (const app of PLATFORM_APPS) {
-            if (!run.includes(`.user.type == "Bot" and .user.login == "${app}"`)) fail('b', `${GATE} must select the platform App ${app} by login and type Bot`);
-          }
-          if (!lines.includes(GATE_PERMISSION) || !lines.includes(GATE_PERMISSION_CHECK)) {
-            fail('b', `${GATE} must check the poster's permission exactly with: ${GATE_PERMISSION} and ${GATE_PERMISSION_CHECK}`);
-          }
-          if (/\/dispatches\b/.test(run)) fail('b', `${GATE} sends a dispatch event`);
-          // No other way to start a run: no writing gh api call, no curl or
-          // wget, no other gh run/workflow command.
-          if (/\bgh\s+api\b[^\n]*(\s-X\s|\s--method[\s=]|\s-X[A-Z])/.test(run)) fail('b', `${GATE} sends a writing API call (gh api -X/--method)`);
-          if (/\b(curl|wget)\b/.test(run)) fail('b', `${GATE} calls curl or wget`);
-          if (/\bgh\s+(run\s+\w+|workflow\s+(enable|disable|run))\b/.test(run.replace(GATE_DISPATCH, ''))) fail('b', `${GATE} uses another gh run/workflow command`);
-          // Exactly one light-workflow list: the step env, never reassigned.
-          if (/\bLIGHT_WORKFLOWS\s*\+?=/.test(run) || /(^|[\s;])(export|declare|readonly|local)\s+[^\n]*\bLIGHT_WORKFLOWS\b/.test(run)) fail('b', `${GATE} reassigns LIGHT_WORKFLOWS`);
-          if (/(^|[\s;(])wf\s*=/.test(run)) fail('b', `${GATE} assigns wf outside the loop over LIGHT_WORKFLOWS`);
+          const keys = Object.keys(step).sort();
+          if (JSON.stringify(keys) !== JSON.stringify(['env', 'name', 'run'])) fail('b', `${GATE}: its step must have exactly the keys env, name and run (found ${keys.join(', ')})`);
+          if (JSON.stringify(step.env ?? {}) !== JSON.stringify(GATE_STEP_ENV)) fail('b', `${GATE}: its step env must be exactly ${JSON.stringify(GATE_STEP_ENV)}`);
+          if (normalise(step.run ?? '') !== normalise(GATE_RUN)) fail('b', `${GATE}: its run text must be exactly the pinned gate script (whitespace normalised), no other line`);
         }
         if ((workflow.env && 'LIGHT_WORKFLOWS' in workflow.env) || (body.env && 'LIGHT_WORKFLOWS' in body.env)) {
           fail('b', `${GATE} must define LIGHT_WORKFLOWS only once, in the env of its step`);
@@ -1215,6 +1270,17 @@ const MUTATIONS = [
   { id: 'light-head-step-if-padded', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: '      - name: Require the dispatched head to be the branch head\n        if: " ${{ true }}"\n', rule: 'c' },
   // the light job depends on nothing
   { id: 'light-job-needs', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    needs: [lint]\n', rule: 'b' },
+  // partial-check bypasses (app exhaustive pass 14): the whole gate run text is pinned
+  { id: 'gate-light-list-append', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          LIGHT_WORKFLOWS+=" heavy.yml"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-api-rerun-f', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh api "repos/${REPO}/actions/runs/1/rerun" -f x=1\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-api-xpost-joined', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh api -XPOST "repos/${REPO}/actions/runs/1/rerun"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-workflow-run-quoted', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh workflow "run" heavy.yml --repo "$REPO" --ref "$head_ref"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
+  { id: 'gate-override-found', file: GATE_FILE, from: '          if [ -z "$found" ]; then\n', to: '          found=yes\n          if [ -z "$found" ]; then\n', rule: 'b' },
+  { id: 'gate-override-draft', file: GATE_FILE, from: '          if [ "$draft" = "true" ] && [ "$has_ci" != "true" ]; then\n', to: '          draft=false\n          if [ "$draft" = "true" ] && [ "$has_ci" != "true" ]; then\n', rule: 'b' },
+  { id: 'gate-override-state', file: GATE_FILE, from: '          if [ "$state" != "open" ]; then\n', to: '          state=open\n          if [ "$state" != "open" ]; then\n', rule: 'b' },
+  { id: 'gate-override-head', file: GATE_FILE, from: '          if [ "$state" != "open" ]; then\n', to: "          head_sha=$(jq -r '.base.sha' \"$workdir/pr.json\")\n          if [ \"$state\" != \"open\" ]; then\n", rule: 'b' },
+  { id: 'gate-step-env-pr', file: GATE_FILE, from: 'PR: ${{ github.event.issue.number || inputs.pr }}', to: 'PR: ${{ inputs.pr || github.event.issue.number }}', rule: 'b' },
+  { id: 'gate-step-shell', file: GATE_FILE, from: '      - name: Dispatch the light checks of the reviewed head\n', to: '      - name: Dispatch the light checks of the reviewed head\n        shell: sh\n', rule: 'b' },
   // the gate starts runs only with the one pinned dispatch, from one light list
   { id: 'gate-api-method-post', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh api --method POST "repos/${REPO}/actions/runs/1/rerun"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
   { id: 'gate-api-x-post', file: GATE_FILE, from: '          for wf in $LIGHT_WORKFLOWS; do\n', to: '          gh api -X POST "repos/${REPO}/actions/runs/1/rerun-failed-jobs"\n          for wf in $LIGHT_WORKFLOWS; do\n', rule: 'b' },
