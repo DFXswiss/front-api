@@ -78,7 +78,7 @@ The suite of the shared core package `packages/core` is `test/core-suite.sh`
 (build, unit tests with its own 100% coverage gate, architecture check and the
 pins of its publish workflow). It runs inside `bash test/test-server.sh` as
 that script's last arm `core_package`, so the `test` job and `npm test` run it
-with the six commands above. It is named `core-suite.sh`, not `test-*.sh`,
+with the seven commands above. It is named `core-suite.sh`, not `test-*.sh`,
 because it is no command of its own in that list; run it alone with
 `bash test/core-suite.sh`.
 
