@@ -3,14 +3,18 @@
 // ci_start_rule of test/test-a38-guard.sh. It parses every workflow with a
 // YAML parser and fails when:
 //   a) a job outside the LIGHT, CONTROL and DEPLOY lists below can start on an
-//      automatic trigger (anything but workflow_dispatch and workflow_call);
+//      automatic trigger (anything but workflow_dispatch and workflow_call),
+//      or a light workflow starts on anything but pull_request, push to
+//      listed long-lived branches, workflow_dispatch and workflow_call;
 //   b) a light job has services, a container or a Docker build/compose step;
 //   c) a job of a pull_request(_target) workflow outside CONTROL lacks the
 //      exact draft/label gate, or the pull_request types are not listed or
-//      include more than the five the rule allows;
+//      are not exactly the five the rule names;
 //   d) a workflow on pull_request(_target) or push outside DEPLOY and the
 //      named serialized control workflows lacks a cancelling concurrency group
-//      keyed by the pull request number and the ref;
+//      keyed by the pull request number and the ref, or a DEPLOY or
+//      serialized control workflow cancels (front-api-stg and
+//      auto-release-pr keep their fixed groups with cancel-in-progress false);
 //   e) a workflow outside CONTROL has schedule or workflow_run, or an if:
 //      names a label other than `ci` (no `ci:full`).
 // A new heavy suite is a workflow with `on: workflow_dispatch` (and
@@ -44,7 +48,15 @@ const DEPLOY = new Set([
 // release automation must not cancel a run that is opening a pull request.
 const SERIALIZED_CONTROL = new Set(['a38-guard.yml', 'auto-release-pr.yaml']);
 
+// Fixed groups of the serialized workflows; a newer run queues behind them.
+const SERIALIZED_GROUPS = {
+  'front-api-stg.yaml': 'front-api-stg',
+  'auto-release-pr.yaml': 'auto-release-pr',
+};
+
 const MANUAL_TRIGGERS = new Set(['workflow_dispatch', 'workflow_call']);
+const LIGHT_TRIGGERS = new Set(['pull_request', 'push', 'workflow_dispatch', 'workflow_call']);
+const LONG_LIVED_BRANCHES = new Set(['develop', 'staging', 'main']);
 const PR_TRIGGERS = ['pull_request', 'pull_request_target'];
 const ALLOWED_PR_TYPES = ['opened', 'synchronize', 'reopened', 'ready_for_review', 'labeled'];
 // Every `labeled` event re-runs the light checks of a pull request that is not
@@ -119,6 +131,43 @@ function check(dir) {
       }
     }
 
+    // a) a light workflow starts only on pull_request (gated), push to the
+    //    long-lived branches, workflow_dispatch and workflow_call
+    const isLight = jobKeys.some((k) => LIGHT.has(k));
+    if (isLight && !isControl) {
+      for (const trigger of triggerNames) {
+        if (!LIGHT_TRIGGERS.has(trigger)) fail('a', `${file} is light but starts on ${trigger}`);
+      }
+      if ('push' in triggers) {
+        const branches = triggers.push?.branches;
+        if (!Array.isArray(branches) || branches.length === 0) {
+          fail('a', `${file}: push must list its branches`);
+        } else {
+          const other = branches.filter((b) => !LONG_LIVED_BRANCHES.has(b));
+          if (other.length > 0) fail('a', `${file}: push branches ${other.join(', ')} are not develop, staging or main`);
+        }
+      }
+    }
+
+    // d) deploy and serialized control workflows never cancel a run
+    if (isDeploy || SERIALIZED_CONTROL.has(file)) {
+      const concurrency = workflow.concurrency;
+      if (typeof concurrency === 'object' && concurrency?.['cancel-in-progress'] !== undefined && concurrency['cancel-in-progress'] !== false) {
+        fail('d', `${file} is serialized by design and must not cancel (cancel-in-progress: false)`);
+      }
+      for (const [job, body] of Object.entries(jobs)) {
+        if (body.concurrency?.['cancel-in-progress'] !== undefined && body.concurrency['cancel-in-progress'] !== false) {
+          fail('d', `${file}:${job} is serialized by design and must not cancel`);
+        }
+      }
+    }
+    if (file in SERIALIZED_GROUPS) {
+      const concurrency = workflow.concurrency;
+      if (concurrency?.group !== SERIALIZED_GROUPS[file] || concurrency?.['cancel-in-progress'] !== false) {
+        fail('d', `${file} must keep the group ${SERIALIZED_GROUPS[file]} with cancel-in-progress: false`);
+      }
+    }
+
     // c) pull request workflows: explicit types and the exact gate on every job
     if (prTriggers.length > 0 && !isControl) {
       for (const trigger of prTriggers) {
@@ -129,6 +178,8 @@ function check(dir) {
         }
         const extra = types.filter((t) => !ALLOWED_PR_TYPES.includes(t));
         if (extra.length > 0) fail('c', `${file}: ${trigger} types ${extra.join(', ')} are not allowed`);
+        const missing = ALLOWED_PR_TYPES.filter((t) => !types.includes(t));
+        if (missing.length > 0) fail('c', `${file}: ${trigger} types must include ${missing.join(', ')}`);
       }
       for (const [job, body] of Object.entries(jobs)) {
         if (CONTROL.has(`${file}:${job}`)) continue;

@@ -24,7 +24,11 @@ deadline on known routes. A coverage miss, catalog miss, or a known-route
 helper round-trip over 100ms is a red job, not a review note.
 
 - `skipped` does not count as green unless this repository documents that skip
-  as expected. Today: `test` is not skipped on drafts.
+  as expected. A skipped `test` on a draft without the label `ci` is the
+  documented expected skip of the CI start rule (CONTRIBUTING.md) and no
+  green evidence: green means a real `success` run of `test` on the head,
+  from the label `ci`, a pull request that is not a draft, or the push run of
+  the head branch.
 - `cancelled` is not a test failure and also not evidence.
 - Image jobs (`front-api DEV` / `front-api STG` / `front-api PRD`) run on push
   to a branch, not on feature pull requests. They are not a gate for PRs into

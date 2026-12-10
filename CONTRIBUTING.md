@@ -116,10 +116,14 @@ Deploy workflows: `front-api DEV`, `front-api STG` and `front-api PRD`.
 How a pull request gets its checks: a draft runs nothing until Review 1 is
 done and a person or agent sets the label `ci`; then `test` runs, the guard
 sees the review record and the green required check and leaves draft. A
-release pull request is opened as a draft by the release automation with the
-workflow token, which starts no pull request run; its head is the tip of
-`develop` or `staging`, whose push run gives that commit its `test` check.
-Marking it ready for review runs `test` once more.
+release pull request is opened as a draft by the release automation with
+`GITHUB_TOKEN`. Its `pull_request` runs (`test`, `a38 pr event`, `Release
+source branch`) are created and held for approval ("Action required"). Once
+they are approved, by a person or by the guard's `workflow_approval`, `test`
+is skipped while the release pull request is a draft without `ci`; the
+required check `test` then comes from the push run of the head branch
+(`develop` or `staging`) on the same commit. Marking it ready for review
+starts a real `test` run that becomes the newest suite.
 
 The workflows follow one pattern. A light workflow triggers on
 `pull_request` with the types `opened, synchronize, reopened,
@@ -139,8 +143,14 @@ merged, and leaving draft (`ready_for_review`) starts a new real run that
 becomes the newest suite. `test/ci-start-rule.test.js` (arm `ci_start_rule` of
 `test/test-a38-guard.sh`) parses every workflow with a YAML parser and fails
 on a job outside its light, control and deploy lists that starts by itself,
-on a light job with services, a container or a Docker build, on a missing
-gate or an extra pull request type, on a missing cancelling group, and on a
+on a light workflow with a trigger other than `pull_request`, `push` with
+listed branches out of `develop`, `staging` and `main`, `workflow_dispatch`
+and `workflow_call`, on a light job with services, a container or a Docker
+build, on a missing gate or pull request types other than exactly the five
+above, on a missing cancelling group, on a deploy or serialized control
+workflow that cancels (`front-api STG` keeps group `front-api-stg` and
+`Auto Release PR` group `auto-release-pr`, both with
+`cancel-in-progress: false`), and on a
 schedule, a `workflow_run` or a label other than `ci` outside the control
 workflows. A new workflow is added to one of its lists in the same pull
 request.
@@ -180,9 +190,12 @@ Required checks: `test` on `develop`; on `staging` and `main` `test` (from
 the push run on the head branch of the release pull request) and `Release
 source branch`. All of them are light or control checks; the CI start rule
 made no required check optional. The release pull requests are opened with
-`GITHUB_TOKEN` as drafts; their `test` check comes from the push run of the
-head branch, and marking them ready for review runs `test` on the pull
-request.
+`GITHUB_TOKEN` as drafts, so their `pull_request` runs are created and held
+for approval: a person clicks "Approve workflows to run" (or the guard's
+`workflow_approval` approves them). While the release pull request is a
+draft without `ci`, the approved `test` is skipped and its `test` check comes
+from the push run of the head branch; marking it ready for review starts a
+real `test` run that becomes the newest suite.
 
 A slow job is made faster, not given a higher limit. Each pushed branch has
 a `test` group of its own (never one per commit): a newer push to the same
