@@ -228,6 +228,28 @@ grep -Fq 'A pull request held Ready whose newest `test` check is skipped must no
 grep -Fxq '    types: [opened, synchronize, reopened]' "$test_wf" || fail "ci_start_rule: test.yml pull_request types must be exactly opened, synchronize, reopened"
 grep -Fxq '    branches: [staging, main]' "$test_wf" || fail "ci_start_rule: test.yml runs on pull requests only into staging and main"
 grep -Fq 'No CI before Review 1.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state no CI before Review 1"
+# Fork pull requests: never push a fork head into this repository and dispatch
+# it; a person takes the change over by a new commit after a review.
+grep -Fq 'A person with write access takes the change into a branch of this repository by a new commit, only after a review confirms that no `.github/` change and no workflow or script change of the fork is taken over unreviewed.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state how a fork change is taken over"
+if grep -Eq 'refs/heads/fork-pr-|--ref fork-pr-' "$contrib"; then
+  fail "ci_start_rule: CONTRIBUTING must not document pushing a fork head into this repository and dispatching it"
+fi
+# The comment runs of the review process (guard and gate).
+grep -Fq 'Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for trusted A38 review and local-report comments, as part of the review process, not as CI of the change.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the comment runs of the review process"
+grep -Fq 'text `"defects":0` (exactly so, without spaces)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the defects text of the gate condition"
+# Old branches: when the required check would never run, and the remedy.
+grep -Fq 'Only a branch whose light workflow at the head has no `workflow_dispatch` (or no light workflow at all) never gets the required check `test`: the gate skips it with a notice.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say when an old branch never gets the required check"
+grep -Fq "For such a branch the owner's order is to take \`develop\` into it once (a merge of \`develop\`); after that the gate dispatches as usual." "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the remedy for such an old branch"
+# The rule is stated without decision dates.
+ci_sections=$(awk '/^### CI start rule$/ { on = 1 } /^## Git & PRs$/ { on = 0 } on' "$contrib")
+if grep -Eq '20[0-9]{2}-[0-9]{2}-[0-9]{2}' <<<"$ci_sections"; then
+  fail "ci_start_rule: the CI start rule and CI runs sections state the rule without decision dates"
+fi
+for file in ci-after-review-1.yml cancel-light-test.yml; do
+  if grep -Eq '20[0-9]{2}-[0-9]{2}-[0-9]{2}' "$repo_root/.github/workflows/$file"; then
+    fail "ci_start_rule: ${file} states the rule without decision dates"
+  fi
+done
 # The second, narrow exception (owner decision): Release source branch runs
 # fail closed on a non-release pull request into staging or main.
 narrow='a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds'

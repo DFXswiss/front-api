@@ -27,7 +27,7 @@ on:
   workflow_run:
     # Only the pull request event signal, which runs only for the release pull
     # requests. A finished CI run (test) starts no guard run (the owner's
-    # lean-CI rule of 2026-12-09), so the guard runs once per release pull
+    # lean-CI rule), so the guard runs once per release pull
     # request event; the schedule above picks up a finished test run within
     # half an hour. Never list this guard workflow (loop).
     workflows: ["a38 pr event"]

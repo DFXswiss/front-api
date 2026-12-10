@@ -6,7 +6,8 @@ name: ci after review 1
 # on a new issue comment; its job takes a runner only for a comment on a pull
 # request that carries the A38 review marker and a first-review title of any
 # reviewer (`First review with ` / `Erster Review mit `: a local review run
-# names its reviewer, the platform `Review session <ID>`) and whose author is
+# names its reviewer, the platform `Review session <ID>`), the text
+# "defects":0, and whose author is
 # OWNER, MEMBER or COLLABORATOR (every other comment gives a skipped job). It
 # checks out nothing and runs no pull request code: it reads the pull request
 # and the comment with the API, and when the comment's JSON names the current
@@ -38,7 +39,7 @@ jobs:
     name: ci after review 1
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && contains(github.event.comment.body, '"defects":0') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -109,7 +110,7 @@ jobs:
             # before this gate has the old one, without inputs.
             if ! gh api "repos/${REPO}/contents/.github/workflows/${wf}?ref=${head_sha}" >"$workdir/wf.json" 2>"$workdir/wf.err"; then
               if grep -q 'HTTP 404' "$workdir/wf.err"; then
-                echo "::notice::${head_ref} has no .github/workflows/${wf} at ${head_sha}; ${wf} not dispatched."
+                echo "::notice::${head_ref} has no .github/workflows/${wf} at ${head_sha}; ${wf} not dispatched. Take develop into the branch once (CONTRIBUTING.md, CI start rule)."
                 continue
               fi
               cat "$workdir/wf.err" >&2
@@ -117,7 +118,7 @@ jobs:
             fi
             jq -r '.content' "$workdir/wf.json" | base64 -d >"$workdir/wf.yml"
             if ! grep -Eq '^[^#]*\bworkflow_dispatch\b' "$workdir/wf.yml"; then
-              echo "::notice::${wf} on ${head_ref} at ${head_sha} has no workflow_dispatch; not dispatched, a person starts its CI."
+              echo "::notice::${wf} on ${head_ref} at ${head_sha} has no workflow_dispatch; not dispatched. Take develop into the branch once (CONTRIBUTING.md, CI start rule)."
               continue
             fi
             if awk "$inputs_awk" "$workdir/wf.yml"; then

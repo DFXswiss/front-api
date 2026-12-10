@@ -32,7 +32,12 @@
 //   f) a job other than the owner of a required check carries a required check
 //      name (a skipped job of that name counts as passed);
 //   g) a light workflow has not exactly one canceller: on push with
-//      branches-ignore exactly develop, staging, main, and only skipped jobs.
+//      branches-ignore exactly develop, staging, main, and only skipped jobs;
+//   h) a workflow's complete trigger set (with push branches, pull request
+//      bases and types, crons, workflow_run sources, manual input names)
+//      differs from TRIGGER_ALLOWLIST, an unlisted workflow starts other than
+//      by hand, or any workflow uses status, check_suite, check_run,
+//      merge_group, pull_request_target or pull_request_review(_comment).
 // A new heavy suite is a workflow with `on: workflow_dispatch` (and
 // workflow_call) only; it needs no entry here.
 //
@@ -125,7 +130,7 @@ const RELEASE_ONLY_IF = {
 // would count as passed.
 const RELEASE_FAIL_CLOSED = new Set(['release-source-branch.yml:release-source']);
 const TRUSTED_AUTHOR = `contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)`;
-const GATE_IF = `github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && ${TRUSTED_AUTHOR})`;
+const GATE_IF = `github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && contains(github.event.comment.body, '"defects":0') && ${TRUSTED_AUTHOR})`;
 const GUARD = 'a38-guard.yml:guard';
 const GUARD_IF = `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ${TRUSTED_AUTHOR}) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'a38 pr event' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))`;
 const GUARD_WORKFLOW_RUN = ['a38 pr event'];
@@ -148,6 +153,60 @@ const GATE_SECOND_RUN = `second_run=$(grep -cE '"id"[[:space:]]*:[[:space:]]*"(c
 // The comments the script considers: trusted author, marker, first-review title of any reviewer.
 const GATE_SELECT = `done < <(jq -c '.[] | select((.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))) | .body' "$workdir/comments.json")`;
 const GATE_PERMISSIONS = { actions: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
+
+// h) The complete trigger set of every workflow, with its filters (push
+//    branches, pull request bases and types, crons, workflow_run sources) and
+//    the input names of a manual trigger. A workflow not listed here may only
+//    start by hand (workflow_dispatch, workflow_call: a heavy suite).
+const TRIGGER_ALLOWLIST = {
+  'test.yml': {
+    push: { branches: ['develop', 'staging', 'main'] },
+    pull_request: { branches: ['staging', 'main'], types: ['opened', 'synchronize', 'reopened'] },
+    workflow_dispatch: { inputs: ['pr', 'head'] },
+  },
+  'cancel-light-test.yml': { push: { 'branches-ignore': ['develop', 'staging', 'main'] } },
+  'ci-after-review-1.yml': { issue_comment: { types: ['created'] }, workflow_dispatch: { inputs: ['pr'] } },
+  'a38-pr-event.yml': {
+    pull_request: { branches: ['staging', 'main'], types: ['opened', 'reopened', 'synchronize', 'edited', 'ready_for_review'] },
+  },
+  'a38-guard.yml': {
+    issue_comment: { types: ['created', 'edited', 'deleted'] },
+    schedule: [{ cron: '17,47 * * * *' }],
+    workflow_dispatch: { inputs: ['pr', 'all_open'] },
+    workflow_run: { workflows: ['a38 pr event'], types: ['completed'] },
+  },
+  'release-source-branch.yml': {
+    pull_request: {
+      branches: ['staging', 'main'],
+      types: ['opened', 'synchronize', 'reopened', 'ready_for_review', 'edited', 'labeled', 'unlabeled'],
+    },
+  },
+  'auto-release-pr.yaml': { push: { branches: ['develop', 'staging'] }, workflow_dispatch: { inputs: [] } },
+  'front-api-dev.yaml': { push: { branches: ['develop'] }, workflow_dispatch: { inputs: [] } },
+  'front-api-stg.yaml': { push: { branches: ['staging'] }, workflow_dispatch: { inputs: [] } },
+  'front-api-prd.yaml': { push: { branches: ['main'] }, workflow_dispatch: { inputs: [] } },
+};
+// Never a trigger of this repository: they start runs on events of other
+// workflows or checks of a pull request.
+const REFUSED_TRIGGERS = ['status', 'check_suite', 'check_run', 'merge_group', 'pull_request_target', 'pull_request_review', 'pull_request_review_comment'];
+
+function canonicalTriggers(triggers) {
+  const sortDeep = (value) => {
+    if (Array.isArray(value)) {
+      const items = value.map(sortDeep);
+      return items.every((x) => typeof x === 'string') ? [...items].sort() : items;
+    }
+    if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((k) => [k, sortDeep(value[k])]));
+    return value;
+  };
+  const shaped = {};
+  for (const [name, body] of Object.entries(triggers)) {
+    const inputs = Array.isArray(body?.inputs) ? body.inputs : Object.keys(body?.inputs ?? {});
+    shaped[name] = MANUAL_TRIGGERS_FOR_SHAPE.has(name) ? { inputs } : body ?? null;
+  }
+  return JSON.stringify(sortDeep(shaped));
+}
+const MANUAL_TRIGGERS_FOR_SHAPE = new Set(['workflow_dispatch', 'workflow_call']);
 
 const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 const fileOf = (key) => key.split(':')[0];
@@ -217,6 +276,18 @@ function check(dir) {
     const isDeploy = jobKeys.length > 0 && jobKeys.every((k) => DEPLOY.has(k));
     const isLight = jobKeys.some((k) => LIGHT.has(k));
     const isCanceller = file in CANCELLERS;
+
+    // h) the complete trigger set of every workflow
+    for (const refused of REFUSED_TRIGGERS) {
+      if (refused in triggers) fail('h', `${file} starts on ${refused}, which no workflow of this repository may use`);
+    }
+    if (file in TRIGGER_ALLOWLIST) {
+      const actual = canonicalTriggers(triggers);
+      const expected = canonicalTriggers(TRIGGER_ALLOWLIST[file]);
+      if (actual !== expected) fail('h', `${file} triggers ${actual} differ from the allowlist ${expected}`);
+    } else if (automatic.length > 0) {
+      fail('h', `${file} is not in the trigger allowlist but starts on ${automatic.join(', ')}; an unlisted workflow starts only by hand`);
+    }
 
     // a) only listed jobs may start by themselves
     if (automatic.length > 0) {
@@ -478,6 +549,10 @@ function check(dir) {
     const cancellers = Object.entries(CANCELLERS).filter(([, light]) => light === lightFile).map(([c]) => c);
     if (cancellers.length !== 1 || !files.includes(cancellers[0])) fail('g', `${lightFile} needs exactly one canceller workflow`);
   }
+  // h) every allowlisted workflow exists
+  for (const listed of Object.keys(TRIGGER_ALLOWLIST)) {
+    if (!files.includes(listed)) fail('h', `${listed} is in the trigger allowlist but does not exist`);
+  }
   // every listed workflow exists, so no list entry outlives its file
   for (const key of [...LIGHT, GATE, ...CANCELLER_KEYS, ...CONTROL, ...DEPLOY]) {
     if (!files.includes(fileOf(key))) fail('a', `${key} is listed but ${fileOf(key)} does not exist`);
@@ -665,6 +740,7 @@ const MUTATIONS = [
   { id: 'canceller-missing', file: 'cancel-light-test.yml', remove: true, rule: 'g' },
   // gate
   { id: 'gate-any-author', file: GATE_FILE, from: ` && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
+  { id: 'gate-no-defects-text', file: GATE_FILE, from: ` && contains(github.event.comment.body, '"defects":0')`, to: '', rule: 'c' },
   { id: 'gate-no-marker', file: GATE_FILE, from: "contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && ", to: '', rule: 'c' },
   { id: 'gate-no-title', file: GATE_FILE, from: " && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit '))", to: '', rule: 'c' },
   { id: 'gate-issues', file: GATE_FILE, from: 'github.event.issue.pull_request && ', to: '', rule: 'c' },
@@ -725,6 +801,20 @@ const MUTATIONS = [
   { id: 'new-pr-workflow', file: 'codeql.yml', add: 'name: codeql\non:\n  pull_request:\njobs:\n  analyze:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n', rule: 'a' },
   { id: 'new-pr-workflow-c', file: 'notice.yml', add: "name: notice\non:\n  pull_request:\njobs:\n  notice:\n    if: github.event.pull_request.draft\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", rule: 'c' },
   { id: 'new-workflow-run', file: 'review-bot.yml', add: 'name: review bot\non:\n  workflow_run:\n    workflows: [test]\n    types: [completed]\njobs:\n  bot:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n', rule: 'e' },
+  // h) complete trigger sets
+  { id: 'trig-status', file: 'test.yml', from: 'on:\n', to: 'on:\n  status:\n', rule: 'h' },
+  { id: 'trig-merge-group', file: 'test.yml', from: 'on:\n', to: 'on:\n  merge_group:\n', rule: 'h' },
+  { id: 'trig-check-suite', file: 'auto-release-pr.yaml', from: 'on:\n', to: 'on:\n  check_suite:\n    types: [completed]\n', rule: 'h' },
+  { id: 'trig-check-run', file: 'front-api-dev.yaml', from: 'on:\n', to: 'on:\n  check_run:\n    types: [completed]\n', rule: 'h' },
+  { id: 'trig-pr-review', file: 'a38-guard.yml', from: 'on:\n', to: 'on:\n  pull_request_review:\n    types: [submitted]\n', rule: 'h' },
+  { id: 'trig-workflow-run-other', file: 'a38-guard.yml', from: 'workflows: ["a38 pr event"]', to: 'workflows: ["a38 pr event", "front-api DEV"]', rule: 'h' },
+  { id: 'trig-guard-cron', file: 'a38-guard.yml', from: "cron: '17,47 * * * *'", to: "cron: '*/5 * * * *'", rule: 'h' },
+  { id: 'trig-deploy-branch', file: 'front-api-dev.yaml', from: 'branches: [develop]', to: 'branches: [develop, feature]', rule: 'h' },
+  { id: 'trig-auto-release-main', file: 'auto-release-pr.yaml', from: 'branches: [develop, staging]', to: 'branches: [develop, staging, main]', rule: 'h' },
+  { id: 'trig-gate-input', file: GATE_FILE, from: '      pr:\n', to: '      ref:\n        type: string\n      pr:\n', rule: 'h' },
+  { id: 'trig-release-source-types', file: 'release-source-branch.yml', from: '      - unlabeled\n', to: '', rule: 'h' },
+  { id: 'trig-event-types', file: 'a38-pr-event.yml', from: 'types: [opened, reopened, synchronize, edited, ready_for_review]', to: 'types: [opened, reopened, synchronize, edited, ready_for_review, labeled]', rule: 'h' },
+  { id: 'trig-unlisted-push', file: 'notify.yml', add: 'name: notify\non:\n  push:\n    branches: [develop]\njobs: {}\n', rule: 'h' },
   { id: 'deploy-cancels', file: 'front-api-stg.yaml', from: 'cancel-in-progress: false', to: 'cancel-in-progress: true', rule: 'd' },
   { id: 'control-extra-step', file: 'auto-release-pr.yaml', from: '      - name: Open the missing release pull requests\n', to: '      - name: Extra\n        run: echo\n\n      - name: Open the missing release pull requests\n', rule: 'b' },
 ];

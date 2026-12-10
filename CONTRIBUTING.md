@@ -70,7 +70,7 @@ documented exception exclude.
 
 ### CI start rule
 
-No CI before Review 1. The owner's CI start rule of 2026-12-10 applies to every
+No CI before Review 1. The owner's CI start rule applies to every
 workflow of this repository:
 
 1. On a pull request no run that takes a runner starts before a Review 1
@@ -116,8 +116,8 @@ review run names its reviewer (for example a model name), the platform names
 (`.github/workflows/ci-after-review-1.yml`). It runs from the default branch
 on every new issue comment, but its one job takes a runner only for a
 comment on a pull request that holds `<!-- A38-REVIEW:v1 -->` and the title
-prefix `First review with ` or `Erster Review mit ` (any reviewer) and whose
-author is `OWNER`, `MEMBER` or `COLLABORATOR`; every other comment gives a
+prefix `First review with ` or `Erster Review mit ` (any reviewer) and the
+text `"defects":0` (exactly so, without spaces), and whose author is `OWNER`, `MEMBER` or `COLLABORATOR`; every other comment gives a
 skipped job (no runner). The job checks out
 nothing and runs no pull request code: with `gh api` it reads the pull
 request and the comment, rejects a second run, and checks that the comment's JSON names the current
@@ -140,10 +140,15 @@ dispatches without inputs and logs a notice that the branch predates the gate. T
 light workflow of `develop` runs its job on a dispatch without inputs (its
 condition starts with `github.event_name != 'pull_request' ||`;
 `test/fixtures/test-yml-before-gate.yml` pins that file). A file without
-`workflow_dispatch`, or no file at the head, is skipped with a notice (a
-person starts that CI); any other failure to read the file or to dispatch
-fails the gate run. No merge of
+`workflow_dispatch`, or no file at the head, is skipped with a notice; any
+other failure to read the file or to dispatch fails the gate run. No merge of
 `develop` into such a branch is needed.
+
+Old branches and required checks: on a branch created from `develop` before
+the gate, no required workflow is skipped. Its pull request events use the
+workflows of the merge with `develop` (no run before Review 1), and the gate
+dispatches its old `test`, whose job runs on that dispatch. Only a branch whose light workflow at the head has no `workflow_dispatch` (or no light workflow at all) never gets the required check `test`: the gate skips it with a notice.
+For such a branch the owner's order is to take `develop` into it once (a merge of `develop`); after that the gate dispatches as usual.
 
 **How to start CI on a pull request:**
 
@@ -162,16 +167,13 @@ fails the gate run. No merge of
   (or Actions → `test` → Run workflow with those inputs). Without the
   current head SHA as `head` the job is skipped.
 - A pull request from a fork gets no dispatch (its head branch is not in
-  this repository, and its comments start nothing for it). A person with
-  write access starts its CI after reading the change: push its head to a
-  branch of this repository
-  (`git push origin <head sha>:refs/heads/fork-pr-<number>`), run
-  `gh workflow run test.yml --ref fork-pr-<number> -f pr=<number> -f head=<head sha>`,
-  and delete that branch afterwards. The check run lands on the head SHA and
-  shows on the pull request.
+  this repository). Its head is never pushed to a branch of this repository
+  and never dispatched as it is: that would run the fork's workflows and
+  scripts with this repository's rights and secrets. A person with write access takes the change into a branch of this repository by a new commit, only after a review confirms that no `.github/` change and no workflow or script change of the fork is taken over unreviewed.
+  That branch gets its own pull request, and its CI follows the gate.
 
-**What still runs before Review 1:** nothing on a pull request into
-`develop`. The one pull request run is the second, narrow exception of
+**What still runs before Review 1:** no CI on a pull request into
+`develop`; only the comment runs of the review process below. The one CI run is the second, narrow exception of
 item 5: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds; limit 5).
 A push to a
 feature branch starts `cancel older test run`, whose only job is skipped
@@ -180,10 +182,16 @@ feature branch starts `cancel older test run`, whose only job is skipped
 `front-api DEV` and `front-api PRD` limit 4, `front-api STG` limit 2;
 `Auto Release PR` on `develop` and `staging`, limit 4) and the guard's
 schedule sweep of all open pull requests at minutes 17 and 47 of each hour
-(limit 45). A comment that carries `<!-- A38-REVIEW:v1 -->` or the local CI
-report marker `<!-- DFX-LOCAL-CI:v1 -->` by `OWNER`, `MEMBER` or
-`COLLABORATOR` starts the guard (limit 3); that comment is Review 1 or comes
-after it.
+(limit 45).
+
+Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for trusted A38 review and local-report comments, as part of the review process, not as CI of the change.
+The guard runs (limit 3) for a comment by `OWNER`, `MEMBER` or `COLLABORATOR`
+that carries `<!-- A38-REVIEW:v1 -->` or the local CI report marker
+`<!-- DFX-LOCAL-CI:v1 -->`; such a comment may come before Review 1 (a review
+comment with defects, a local report). The gate runs (limit 2) only for a
+comment by those authors that carries `<!-- A38-REVIEW:v1 -->`, a first-review
+title prefix and the text `"defects":0`. Neither checks out or runs code of
+the pull request; every other comment gives a skipped job (no runner).
 
 Each workflow and its decision:
 
@@ -253,7 +261,11 @@ required check name, the control steps and actions, the deploy and
 serialized control groups, and the earlier rules (no service, container,
 Docker, browser or workflow start outside the gate and the deploy notice; no
 schedule or `workflow_run` outside control; no label other than `ci`). It
-also runs the gate's shell against a fake `gh` (29 cases), checks the fixture of the light workflow before the gate, and proves every
+pins the complete trigger set of every workflow in an allowlist (push
+branches, pull request bases and types, crons, `workflow_run` sources, input
+names); an unlisted workflow may start only by hand, and no workflow may use
+`status`, `check_suite`, `check_run`, `merge_group`, `pull_request_target` or
+`pull_request_review`. It also runs the gate's shell against a fake `gh` (29 cases), checks the fixture of the light workflow before the gate, and proves every
 rule with a mutation matrix: each mutation alone, on a copy of the
 workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new
@@ -270,8 +282,8 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 - A Review 1 comment starts the gate (2) and through it `test` (3): 5
   minutes. The guard runs beside them on the same comment (3), and may
   queue behind the guard run of the same pull request (3): 6 minutes. A
-  finished `test` run starts no guard run (the owner's lean-CI rule of
-  2026-12-09): the sweep at minutes 17 and 47 of each hour picks it up. Only
+  finished `test` run starts no guard run (the owner's lean-CI rule): the
+  sweep at minutes 17 and 47 of each hour picks it up. Only
   the scheduled or dispatched sweep of all open pull requests has 45.
 - A release pull request starts `test` (3), `Release source branch` (5) and
   the event signal `a38 pr event` (1), whose completion starts the guard on
