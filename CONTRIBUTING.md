@@ -138,18 +138,17 @@ label `ci` (or pushes a commit while it is not a draft) to get a real
 `test` check is skipped is not merged (REVIEW.md item 2). A
 release pull request is opened as a draft by the release automation with
 `GITHUB_TOKEN`. Its `pull_request` runs (`test`, `a38 pr event`, `Release
-source branch`) are created and held for approval ("Action required"). Once
-they are approved, by a person or by the guard's `workflow_approval`, `test`
-ends `skipped` while the release pull request is a draft without `ci`. That
-run is newer than the push run of the head branch on the same commit, so it
-is the `test` check that counts, and the skip is no evidence (REVIEW.md item
-2). The guard's lifecycle requires `success` of `test.yml` (`.github/pr-guard.json`,
-`required_workflows`), so it does not leave draft while `test` is skipped.
-A release pull request gets the label `ci` instead of being marked Ready by
-hand: marking it Ready starts no run and, under the write hold above, would
-leave it Ready on the skipped run. The label `ci` (or a new commit of its
-head branch pushed while it is not a draft) starts the real `test` run that
-decides the merge.
+source branch`) are created and held for approval ("Action required"); only
+a person approves them. Once approved, `test` ends `skipped` while the
+release pull request is a draft without `ci`. That run is newer than the
+push run of the head branch on the same commit, so it is the `test` check
+that counts, and the skip is no evidence (REVIEW.md item 2). The guard's
+lifecycle does not act on pull requests into `staging` and `main` (they are
+under `a38.exclude` in `.github/pr-guard.json`): no automatic Ready and no
+write hold; a release pull request stays as a person left it. The order is:
+a person approves the held runs, sets the label `ci`, waits for a real
+`success` run of `test` on the head, then marks the pull request Ready (which
+starts no run), then the merge.
 
 The workflows follow one pattern. A light workflow triggers on
 `pull_request` with the types `opened, synchronize, reopened, labeled` only
@@ -236,15 +235,14 @@ newest `test` run of the release pull request's head, a real run once it
 carries `ci`) and `Release source branch`. All of them are light or control checks; the CI start rule
 made no required check optional. The release pull requests are opened with
 `GITHUB_TOKEN` as drafts, so their `pull_request` runs are created and held
-for approval: a person clicks "Approve workflows to run" (or the guard's
-`workflow_approval` approves them). While the release pull request is a
-draft without `ci`, the approved `test` ends `skipped`; being newer than the
-push run of the head branch on the same commit, that skipped run is the
-`test` check that counts, and it is no evidence. The guard does not leave
-draft on it, and marking it Ready starts no run (and a Ready set by someone
-with write access is held on the skipped run), so a release pull request
-gets the label `ci` instead: that (or a new commit of the head branch while
-it is not a draft) starts the real `test` run that decides the merge.
+for approval: only a person clicks "Approve workflows to run". While the
+release pull request is a draft without `ci`, the approved `test` ends
+`skipped`; being newer than the push run of the head branch on the same
+commit, that skipped run is the `test` check that counts, and it is no
+evidence. The guard's lifecycle does not act on pull requests into `staging`
+and `main` (`a38.exclude`), so nothing leaves draft by itself and marking it
+Ready starts no run: a person sets the label `ci`, waits for a real
+`success` run of `test` on the head, then marks it Ready, then merges.
 
 A slow job is made faster, not given a higher limit. Each pushed branch has
 a `test` group of its own (never one per commit): a newer push to the same

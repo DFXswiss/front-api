@@ -36,7 +36,10 @@ helper round-trip over 100ms is a red job, not a review note.
   draft) and a real `success` run. A commit pushed to a draft without `ci`
   gives only another skipped run.
   On a release pull request a skipped run on the head is newer than the push
-  run of the head branch and hides it.
+  run of the head branch and hides it; the guard's lifecycle does not act on
+  pull requests into `staging` and `main`, so a release pull request marked
+  Ready whose newest `test` check is skipped is not merged either: it first
+  gets the label `ci` and a real `success` run.
 - `cancelled` is not a test failure and also not evidence.
 - Image jobs (`front-api DEV` / `front-api STG` / `front-api PRD`) run on push
   to a branch, not on feature pull requests. They are not a gate for PRs into
