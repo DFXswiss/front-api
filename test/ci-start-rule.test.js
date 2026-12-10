@@ -339,6 +339,17 @@ const STEP_CONDITION_CASES = [
 // Cleanup steps of a light job that may run after a failure, exactly
 // ({ name, if }); the light job test has none.
 const LIGHT_CLEANUP_STEPS = { 'test.yml:test': [] };
+// The exact actions (name@ref) a light job may use. A remote action can run a
+// pre: hook (JS runs.pre, container pre-entrypoint) before the fail-closed
+// first step and write BASH_ENV or PATH through $GITHUB_ENV / $GITHUB_PATH,
+// or start a container; every other uses:, local and docker:// ones included,
+// and a job-level reusable workflow are refused.
+const LIGHT_ACTIONS = {
+  'test.yml:test': [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce',
+  ],
+};
 // The exact workflow- and job-level env of each light job (none today).
 const LIGHT_ENV = { 'test.yml:test': { workflow: {}, job: {} } };
 const LIGHT_HEAD_CHECK ='if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_HEAD" != "$EVENT_SHA" ]; then';
@@ -574,6 +585,14 @@ function check(dir) {
         // defaults.run.shell (job or workflow) would replace the shell of the first step.
         if ('defaults' in body) fail('b', `${key} must not set defaults`);
         if ('defaults' in workflow) fail('b', `${file} must not set defaults (they reach the first step of ${key})`);
+        // Only the pinned actions; no reusable workflow at job level.
+        if (body.uses !== undefined) fail('b', `${key} must not call a reusable workflow (${body.uses})`);
+        const allowedActions = LIGHT_ACTIONS[key] ?? [];
+        for (const step of body.steps ?? []) {
+          if (step.uses !== undefined && !allowedActions.includes(String(step.uses))) {
+            fail('b', `${key} uses ${step.uses}, which is not a pinned light action (${allowedActions.join(', ')})`);
+          }
+        }
         // Inherited env reaches the first step too (BASH_ENV, ENV, SHELLOPTS,
         // BASHOPTS, BASH_FUNC_*, PATH, ...): workflow and job env must be
         // exactly the pinned maps (names and values).
@@ -1130,6 +1149,13 @@ const MUTATIONS = [
   { id: 'light-step-cancelled', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: cancelled()\n', rule: 'b' },
   { id: 'light-step-plain-condition-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: github.event_name == 'push'\n", allowed: true },
   { id: 'light-checkout-always', file: 'test.yml', from: '        with:\n          persist-credentials: false\n', to: "        if: always()\n        with:\n          persist-credentials: false\n", rule: 'b' },
+  // actions of the light job: only the pinned ones
+  { id: 'light-action-other', file: 'test.yml', from: '      - run: npm ci --no-audit --no-fund\n', to: '      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809\n      - run: npm ci --no-audit --no-fund\n', rule: 'b' },
+  { id: 'light-action-ref-changed', file: 'test.yml', from: 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', to: 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020', rule: 'b' },
+  { id: 'light-action-tag', file: 'test.yml', from: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', to: 'actions/checkout@v4', rule: 'b' },
+  { id: 'light-action-local', file: 'test.yml', from: '      - run: npm ci --no-audit --no-fund\n', to: '      - uses: ./.github/actions/setup\n      - run: npm ci --no-audit --no-fund\n', rule: 'b' },
+  { id: 'light-action-docker', file: 'test.yml', from: '      - run: npm ci --no-audit --no-fund\n', to: '      - uses: docker://alpine:3.20\n      - run: npm ci --no-audit --no-fund\n', rule: 'b' },
+  { id: 'light-job-reusable', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    uses: DFXswiss/front-api/.github/workflows/x.yml@3d3c42e5aac5ba805825da76410c181273ba90b1\n', rule: 'b' },
   // inherited env that reaches the first step
   { id: 'light-workflow-env-bash-env', file: 'test.yml', from: '\njobs:\n', to: "\nenv:\n  BASH_ENV: /tmp/x\n\njobs:\n", rule: 'b' },
   { id: 'light-job-env-bash-env', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    env:\n      BASH_ENV: /tmp/x\n', rule: 'b' },
