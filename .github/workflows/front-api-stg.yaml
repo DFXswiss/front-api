@@ -12,8 +12,9 @@ env:
   IMAGE: dfxswiss/front-api
   TAG: stg
 
-# Deploy workflow (CONTRIBUTING.md, CI start rule): serialized, never
-# cancelled; a newer push waits for the publish of the older one.
+# Deploy workflow (CONTRIBUTING.md, CI start rule): a run in progress is
+# never cancelled. The group holds one running and one waiting run: a newer
+# push replaces a still waiting run, so the newest commit is always published.
 concurrency:
   group: front-api-stg
   cancel-in-progress: false

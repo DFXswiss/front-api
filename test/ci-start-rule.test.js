@@ -26,7 +26,9 @@
 //   d) concurrency: a light workflow and its canceller have exactly the light
 //      group with cancel-in-progress true; the control signals keep one group
 //      per pull request or ref with cancel-in-progress true; deploy and the
-//      serialized control workflows never cancel and keep their groups;
+//      serialized control workflows cancel no run in progress
+//      (cancel-in-progress: false; a newer run replaces a waiting one) and
+//      keep their groups;
 //   e) a workflow outside CONTROL has schedule or workflow_run, an if: names a
 //      label other than `ci`, or a workflow names ci:full;
 //   f) a job other than the owner of a required check carries a required check
@@ -551,7 +553,8 @@ const BEFORE_GATE_IF =
   "github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')";
 const GATE_PERMISSIONS = { actions: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
 // The guard queues at job level (a skipped comment run never enters the
-// queue), one group per key and one for the sweep, never cancelled. The key
+// queue), one group per key and one for the sweep; a run in progress is never
+// cancelled, a newer run replaces a waiting one of the same key. The key
 // is the head SHA of the a38 pr event run, else the pull request number of
 // the comment or of the dispatch input pr, else the run ID; the guard does not
 // read workflow_run.pull_requests (GitHub fills it with the open pull requests
@@ -623,7 +626,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 const FILE_PINS = {
   'ci-after-review-1.yml': '44836f6f0d2754ac5b9376d098a9640046e0de4483fd6191d396f10bb4727728',
   'cancel-light-test.yml': '1c942f3c0fee849f41a14bedf4d79e0a1efc017e2936611e7950f91e12917e94',
-  'a38-guard.yml': '6ecc6878a78c30f57c9bd7a539a72d70d091b35b2970023260fb3e5bd999b132',
+  'a38-guard.yml': 'f62d6d658d95c4ac936bfbc7ff839feacf16f81682bd26ed27ea4d3dd018cda3',
   'a38-pr-event.yml': 'f76289892d8d1dbb301ae582ae09213a7b85dcb87c7db778204b850b164afdbb',
   'release-source-branch.yml': '44e2391aa67fca539fb7d0f5e771a65273f118b9b50fb9b95b2128fd2d9ec068',
 };
@@ -1010,15 +1013,16 @@ function check(dir) {
         if (body.permissions !== undefined) fail('b', `${file}:${job} must not set job permissions`);
       }
     }
-    // d) deploy and serialized control workflows never cancel a run
+    // d) deploy and serialized control workflows cancel no run in progress
+    //    (a newer run still replaces a waiting one in their group)
     if (isDeploy || SERIALIZED_CONTROL.has(file)) {
       const concurrency = workflow.concurrency;
       if (typeof concurrency === 'object' && concurrency?.['cancel-in-progress'] !== undefined && concurrency['cancel-in-progress'] !== false) {
-        fail('d', `${file} is serialized by design and must not cancel (cancel-in-progress: false)`);
+        fail('d', `${file} is serialized by design and must not cancel a run in progress (cancel-in-progress: false)`);
       }
       for (const [job, body] of Object.entries(jobs)) {
         if (body.concurrency?.['cancel-in-progress'] !== undefined && body.concurrency['cancel-in-progress'] !== false) {
-          fail('d', `${file}:${job} is serialized by design and must not cancel`);
+          fail('d', `${file}:${job} is serialized by design and must not cancel a run in progress`);
         }
       }
     }

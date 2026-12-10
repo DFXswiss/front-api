@@ -13,7 +13,7 @@
 #   the standard document is not copied into this repo no_copy
 #   hosted runners, job time limits, pinned actions    ci_workflows
 #   CI start rule: light, control, deploy, gate, groups ci_start_rule
-#   docs and workflows name no private repository     public_hygiene
+#   docs, workflows, tests name no private repository public_hygiene
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
@@ -281,7 +281,7 @@ This holds for drafts and for pull requests that are not drafts. The label `ci` 
 A new commit voids it until a Review 1 comment names the new head.
 2. After that comment only the light checks start by themselves; a draft also needs the label `ci`
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a person's explicit order). No suite is deleted; each stays runnable by hand.
-4. A newer commit cancels everything of the older one at once (the light group below). No deploy run is cancelled: `front-api STG` queues in its group `front-api-stg`; `front-api DEV` and `front-api PRD` have no group.
+4. A newer commit cancels everything of the older one at once (the light group below). No deploy run in progress is cancelled: `front-api DEV` and `front-api PRD` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer push replaces a still waiting one, so the newest commit is always published.
 No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
 The cancellers have four limits, each described with the canceller below: (1) a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller; (2) a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end; (3) a skip instruction in a commit message (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, or the trailer `skip-checks: true`/`skip-checks:true`) skips the cancellers of that commit, in the head commit of a pull request the close canceller too; (4) a branch created before this rule has no canceller and the old group until `develop` is merged into it once.
 5. Two exceptions, and no other:
@@ -420,7 +420,22 @@ fi
 grep -Fq '    # (workflow_run, release pull requests only), else the pull request number' "$wf" || fail "ci_start_rule: the guard comment must state its queue key"
 # The deploy workflows as they are: only front-api STG has a group (never
 # cancelled); DEV and PRD have none.
-grep -Fq '| runs on a push to its branch and by hand; `STG` queues in its group `front-api-stg`; `DEV` and `PRD` have no group; none is cancelled |' "$contrib" || fail "ci_start_rule: the deploy row must say STG queues in front-api-stg and DEV and PRD have no group"
+grep -Fq '| runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer push replaces a still waiting run, and the newest commit is published |' "$contrib" || fail "ci_start_rule: the deploy row must say STG queues in front-api-stg (a newer push replaces a waiting run) and DEV and PRD have no group"
+# A group with cancel-in-progress: false holds one running and one waiting
+# run; a newer run replaces a waiting one. Only the run in progress is safe.
+contrib_flat_now=$(tr -s '[:space:]' ' ' <"$contrib")
+grep -Fq 'The deploy workflows and `Auto Release PR` cancel no run in progress: a group with `cancel-in-progress: false` holds one running and one waiting run, and a newer run replaces a still waiting one. The guard likewise never cancels a run in progress; a newer run replaces a waiting run of the same key, and the newest run decides.' <<<"$contrib_flat_now" || fail "ci_start_rule: CONTRIBUTING must say what cancel-in-progress: false protects (the run in progress) and that a newer run replaces a waiting one"
+guard_flat=$(tr -s '[:space:]#' ' ' <"$wf")
+grep -Fq 'A run in progress is never cancelled; a newer run replaces a waiting run of the same key, and the newest run decides.' <<<"$guard_flat" || fail "ci_start_rule: the guard comment must say a newer run replaces a waiting run of the same key"
+stg_flat=$(tr -s '[:space:]#' ' ' <"$repo_root/.github/workflows/front-api-stg.yaml")
+grep -Fq 'a run in progress is never cancelled. The group holds one running and one waiting run: a newer push replaces a still waiting run, so the newest commit is always published.' <<<"$stg_flat" || fail "ci_start_rule: the front-api-stg comment must say a newer push replaces a waiting run"
+arp_flat=$(tr -s '[:space:]#' ' ' <"$repo_root/.github/workflows/auto-release-pr.yaml")
+grep -Fq 'The group holds one running and one waiting run; a newer run replaces a still waiting one' <<<"$arp_flat" || fail "ci_start_rule: the Auto Release PR comment must say a newer run replaces a waiting one"
+for claim in 'No deploy run is cancelled' 'none is cancelled' 'never cancel a run;' 'queues and never cancels' 'never cancelled, so no guard decision is lost' 'a newer push waits for the publish of the older one' 'runs queue instead of cancelling'; do
+  if grep -Fq -- "$claim" <<<"$contrib_flat_now $guard_flat $stg_flat $arp_flat"; then
+    fail "ci_start_rule: '${claim}' is false: a newer run replaces a waiting run in a group with cancel-in-progress: false"
+  fi
+done
 grep -Fxq '  group: front-api-stg' "$repo_root/.github/workflows/front-api-stg.yaml" || fail "ci_start_rule: front-api-stg.yaml must keep its group front-api-stg"
 for file in front-api-dev.yaml front-api-prd.yaml; do
   if grep -Eq '^[[:space:]]*concurrency:' "$repo_root/.github/workflows/$file"; then
@@ -430,11 +445,13 @@ done
 if grep -Fq 'serialized, never cancelled' "$contrib" || grep -Fq 'The deploy workflows keep their serialization.' "$contrib"; then
   fail "ci_start_rule: CONTRIBUTING must not call every deploy workflow serialized (only front-api STG has a group)"
 fi
-# public_hygiene: no doc or workflow names a private repository of the
-# organisation (CONTRIBUTING.md, Public repository hygiene). The list holds
-# only SHA-256 hashes of the lower-case owner/name of each private repository
-# and of the organisation that has only private repositories, so this check
-# names none of them; add the hash of a new private repository here.
+# public_hygiene: no file in CONTRIBUTING.md, REVIEW.md, README.md, .github/,
+# docs/ or test/ names a private repository of the organisation
+# (CONTRIBUTING.md, Public repository hygiene). The lists hold only SHA-256
+# hashes: of the lower-case owner/name of each private repository, of the
+# organisation that has only private repositories, and of bare repository
+# names used in review references; so this check names none of them in clear
+# text. Add the hash of a new private repository here.
 private_names=$(cd "$repo_root" && node -e '
   const fs = require("fs");
   const path = require("path");
@@ -457,6 +474,8 @@ private_names=$(cd "$repo_root" && node -e '
     "fb626cec3ae95d44e3a95ab26d6e6f89652c5ca424ca3961a2c59f640bd7228f",
     "d772e4562928368516c0a24938250635b4f055fdffb147ad21765e11912996dc",
   ]);
+  // bare repository names that are used in review references
+  const bareHashes = new Set(["10e08a419e850eba1ebba18fdd28eb7ec1b7e8baa9bcc3b973e2b8891ec726be"]);
   const sha = (s) => crypto.createHash("sha256").update(s.toLowerCase()).digest("hex");
   const files = ["CONTRIBUTING.md", "REVIEW.md", "README.md"];
   const walk = (dir) => {
@@ -467,6 +486,8 @@ private_names=$(cd "$repo_root" && node -e '
     }
   };
   walk(".github");
+  walk("docs");
+  walk("test");
   const out = [];
   for (const f of files) {
     if (!fs.existsSync(f)) continue;
@@ -480,8 +501,11 @@ private_names=$(cd "$repo_root" && node -e '
         const next = words[k + 1];
         if (next && line[w.end] === "/" && next.start === w.end + 1 && hashes.has(sha(`${w.text}/${next.text}`))) out.push(`${f}:${i + 1}`);
       });
-      // the bare name of the private API repository in a review reference
-      if (/\bbackend (Review|review|exhaustive|pass|repository|repo|pull request|PR)\b/.test(line)) out.push(`${f}:${i + 1}`);
+      // a bare private repository name in a review or repository reference:
+      // the word before such a noun, compared by hash
+      for (const m of line.matchAll(/([A-Za-z0-9_.-]+) (?:Review|review|exhaustive|pass|repository|repo|pull request|PR)\b/g)) {
+        if (bareHashes.has(sha(m[1]))) out.push(`${f}:${i + 1}`);
+      }
     });
   }
   process.stdout.write([...new Set(out)].join(" "));
