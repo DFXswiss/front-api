@@ -359,12 +359,22 @@ for file in ci-after-review-1.yml cancel-light-test.yml; do
     fail "ci_start_rule: ${file} states the rule without decision dates"
   fi
 done
-# The second, narrow exception (owner decision): Release source branch runs
+# The second, narrow exception (a fail-closed exception submitted to the owner
+# for confirmation, not yet an owner's ruling): Release source branch runs
 # fail closed on a non-release pull request into staging or main.
 narrow='a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds'
 grep -Fq '   The two exceptions are in item 5.' "$contrib" || fail "ci_start_rule: CONTRIBUTING item 1 must point to the two exceptions"
-grep -Fq "   - Second, narrow exception (owner decision): ${narrow})." "$contrib" || fail "ci_start_rule: CONTRIBUTING item 5 must state the second, narrow exception"
-grep -Fq "item 5: ${narrow}; limit 5)." "$contrib" || fail "ci_start_rule: 'What still runs before Review 1' must name the second, narrow exception"
+submitted='a fail-closed exception submitted to the owner for confirmation'
+grep -Fq "   - Second, narrow exception, ${submitted}: ${narrow})." "$contrib" || fail "ci_start_rule: CONTRIBUTING item 5 must state the second, narrow exception as submitted to the owner for confirmation"
+grep -Fq "item 5, ${submitted}: ${narrow}; limit 5)." "$contrib" || fail "ci_start_rule: 'What still runs before Review 1' must name the second, narrow exception as submitted to the owner for confirmation"
+grep -Fq "the second, narrow exception of item 5 (${submitted}); an ordinary pull request into \`develop\` never starts it |" "$contrib" || fail "ci_start_rule: the Release source branch table row must name the exception as submitted to the owner for confirmation"
+grep -Fq '# being skipped: the second, narrow exception, a fail-closed exception' "$repo_root/.github/workflows/release-source-branch.yml" || fail "ci_start_rule: release-source-branch.yml must name the exception as submitted to the owner for confirmation"
+# Not confirmed by the owner yet: no text may call it an owner decision.
+for doc in "$contrib" "$review" "$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml; do
+  if grep -Fiq 'owner decision' "$doc"; then
+    fail "ci_start_rule: $(basename "$doc") calls the Release source branch exception an owner decision; it is submitted to the owner for confirmation"
+  fi
+done
 # It fails in its first step, before any checkout (the order is pinned).
 first_step=$(awk '/^    steps:$/ { s = 1; next } s && /^      - name: / { sub(/^      - name: /, ""); print; exit }' "$repo_root/.github/workflows/release-source-branch.yml")
 [ "$first_step" = 'Reject any head other than the previous branch of the release path' ] || fail "ci_start_rule: Release source branch must reject a wrong head in its first step, before checkout"

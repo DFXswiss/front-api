@@ -18,8 +18,9 @@
 # rule. Any other pull request into staging or main is forbidden by this
 # repository's rules, and this required check is what rejects it, so it runs
 # there too (fail closed, in its first step, before any checkout) instead of
-# being skipped: the second, narrow exception, an owner decision. An ordinary
-# pull request into develop never starts it.
+# being skipped: the second, narrow exception, a fail-closed exception
+# submitted to the owner for confirmation. An ordinary pull request into
+# develop never starts it.
 
 name: Release source branch
 

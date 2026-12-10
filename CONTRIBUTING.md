@@ -95,7 +95,7 @@ workflow of this repository:
      By the rules of this repository they get no review comments, so they
      keep their light checks automatically, with no Review 1 comment and no
      label.
-   - Second, narrow exception (owner decision): a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds).
+   - Second, narrow exception, a fail-closed exception submitted to the owner for confirmation: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds).
      Such a pull request is not allowed. `Release source branch` is a
      required check of `staging` and `main`; a skipped job would count as
      passed and let it through, and no runner-free way keeps it blocked, so
@@ -179,7 +179,7 @@ For such a branch the owner's order is to take `develop` into it once (a merge o
 
 **What still runs before Review 1:** no CI on a pull request into
 `develop`; only the comment runs of the review process below. The one CI run is the second, narrow exception of
-item 5: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds; limit 5).
+item 5, a fail-closed exception submitted to the owner for confirmation: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds; limit 5).
 A push to a
 feature branch and the close of a pull request start `cancel older test run`, whose only job is skipped
 (`if: false`, no runner). Not pull request runs: the push runs on
@@ -209,7 +209,7 @@ Each workflow and its decision:
 | `cancel older test run` (`cancel-light-test.yml`), canceller | on the close of a pull request, and on a push to other branches; its job is always skipped (no runner) | new; enters the light group so a newer commit or the close cancels the light run |
 | `a38 pr event` (`a38-pr-event.yml`), control | release pull requests only | `pull_request` only into `staging` and `main`, and its job checks the release head; its first step repeats that check case-sensitively and fails a case-variant head (seconds, no checkout, no guard run follows); an ordinary pull request into `develop` gets no run |
 | `dfx pr guard` (`a38-guard.yml`), control | comments with a marker it consumes, of a human poster with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR` or of the platform App `dfx-agent[bot]` (user type `Bot`, any association); the successful event signal of a release pull request | job `if:` skips every other comment and every other `workflow_run`; its job-level concurrency keeps a skipped run out of the queue; schedule and dispatch stay |
-| `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | unchanged: it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (owner decision); an ordinary pull request into `develop` never starts it |
+| `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | unchanged: it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception submitted to the owner for confirmation); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | unchanged |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | unchanged, serialization kept |
 

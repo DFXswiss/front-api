@@ -621,7 +621,7 @@ const FILE_PINS = {
   'cancel-light-test.yml': '921c3c25c7d82c04d09ac83a7cfdee9a2932e89f50e6e1599cabbf8dc2867cad',
   'a38-guard.yml': '397fa83f5b3ad9fd1fac90c51a649b247879d4def94b4c6465e36e9ca1b1aadd',
   'a38-pr-event.yml': 'f76289892d8d1dbb301ae582ae09213a7b85dcb87c7db778204b850b164afdbb',
-  'release-source-branch.yml': '803904692506a04ef821aa87932937d87d54b1ac881a26f3aa89f04609e355eb',
+  'release-source-branch.yml': '44e2391aa67fca539fb7d0f5e771a65273f118b9b50fb9b95b2128fd2d9ec068',
 };
 const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
 // A condition value as written: without ${{ it is an expression; with ${{ it
