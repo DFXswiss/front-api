@@ -9,9 +9,11 @@ name: core publish
 # OIDC token and packs it; only the publish job, which runs no code of the
 # package's dependencies, may request the token and publishes that tarball.
 on:
+  # No paths filter (CONTRIBUTING.md, CI start rule item 4): every push to
+  # main builds the package, and the publish job skips a version that is
+  # already on npmjs.
   push:
     branches: [main]
-    paths: ['packages/core/**']
   workflow_dispatch:
 
 permissions:

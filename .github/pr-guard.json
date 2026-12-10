@@ -32,7 +32,9 @@
     ],
     "ignored_workflows": [
       ".github/workflows/a38-guard.yml",
-      ".github/workflows/a38-pr-event.yml"
+      ".github/workflows/a38-pr-event.yml",
+      ".github/workflows/ci-after-review-1.yml",
+      ".github/workflows/cancel-light-test.yml"
     ],
     "required_checks": {
       ".github/workflows/test.yml": [
