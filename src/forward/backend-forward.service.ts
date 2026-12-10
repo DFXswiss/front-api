@@ -7,6 +7,25 @@ import { FRONT_API_CONFIG } from '../config/boot.module';
 import { backendPortFor, FrontApiConfig } from '../config/config';
 import { canWrite } from '../http/response';
 
+const BACKEND_RETRY_FIRST_DELAY_MS = 100;
+const BACKEND_RETRY_MAX_DELAY_MS = 1000;
+const RETRYABLE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+
+export function hasRequestBody(req: http.IncomingMessage): boolean {
+  if (req.headers['transfer-encoding'] !== undefined) return true;
+  const length = req.headers['content-length'];
+  return length !== undefined && length !== '0';
+}
+
+export function isRetryableForward(req: http.IncomingMessage): boolean {
+  return RETRYABLE_METHODS.includes(req.method as string) && !hasRequestBody(req);
+}
+
+// Wait before retry number `attempt` + 1: 100, 200, 400, 800 ms, then 1000 ms.
+export function retryDelayMs(attempt: number): number {
+  return Math.min(BACKEND_RETRY_MAX_DELAY_MS, BACKEND_RETRY_FIRST_DELAY_MS * 2 ** attempt);
+}
+
 // Forwarding of every unlisted request to BACKEND_URL. The raw request is
 // piped unchanged (no body parsing, host rewritten), the upstream answer is
 // passed back without transfer-encoding. No response budget applies here.
@@ -24,44 +43,63 @@ export class BackendForwardService {
       method: req.method,
       headers: { ...req.headers, host: target.host },
     };
-    const p = http.request(opts, (up) => {
-      const chunks: Buffer[] = [];
-      up.on('data', (c: Buffer) => chunks.push(c));
-      up.on('end', () => {
-        if (!canWrite(res)) return;
-        const body = Buffer.concat(chunks);
-        const headers = { ...up.headers };
-        delete headers['transfer-encoding'];
-        res.writeHead(up.statusCode as number, headers);
-        res.end(body);
-      });
-    });
+    const isRetryable = isRetryableForward(req);
+    const startedAt = Date.now();
+    let attempt = 0;
+    let retryTimer: NodeJS.Timeout | undefined;
     // Set before p.destroy() cuts the upstream request for a client that went
     // away, so the "socket hang up" it then reports is not logged as an error.
     let isClientGone = false;
-    p.on('error', (err) => {
-      if (!isClientGone) console.error('proxy error', err.message);
-      if (!canWrite(res)) return;
-      res.writeHead(503, {
-        'content-type': 'application/json',
-        'retry-after': '30',
-        'access-control-allow-origin': '*',
+    let p: http.ClientRequest;
+    const forward = (): http.ClientRequest => {
+      p = http.request(opts, (up) => {
+        const chunks: Buffer[] = [];
+        up.on('data', (c: Buffer) => chunks.push(c));
+        up.on('end', () => {
+          if (!canWrite(res)) return;
+          const body = Buffer.concat(chunks);
+          const headers = { ...up.headers };
+          delete headers['transfer-encoding'];
+          res.writeHead(up.statusCode as number, headers);
+          res.end(body);
+        });
       });
-      res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
-    });
+      p.on('error', (err: NodeJS.ErrnoException) => {
+        // ECONNREFUSED means no byte reached the backend, so a bodyless
+        // GET/HEAD/OPTIONS is sent again while the backend restarts.
+        const remainingMs = this.config.backendRetryWindowMs - (Date.now() - startedAt);
+        if (isRetryable && err.code === 'ECONNREFUSED' && canWrite(res) && remainingMs > 0) {
+          retryTimer = setTimeout(() => forward().end(), Math.min(retryDelayMs(attempt), remainingMs));
+          retryTimer.unref();
+          attempt += 1;
+          return;
+        }
+        if (!isClientGone) console.error('proxy error', err.message);
+        if (!canWrite(res)) return;
+        res.writeHead(503, {
+          'content-type': 'application/json',
+          'retry-after': '30',
+          'access-control-allow-origin': '*',
+        });
+        res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
+      });
+      return p;
+    };
     res.on('finish', () => p.destroy());
     res.on('close', () => {
       // A response closed before it ended: the client went away.
       if (!res.writableEnded) isClientGone = true;
+      clearTimeout(retryTimer);
       p.destroy();
     });
     // An aborted request also closes its response; the flag is set here too so
     // the result does not depend on the order of the two events.
     req.on('aborted', () => {
       isClientGone = true;
+      clearTimeout(retryTimer);
       p.destroy();
     });
-    req.pipe(p);
+    req.pipe(forward());
   }
 
   // WebSocket and other upgrades of unlisted paths are tunnelled to
