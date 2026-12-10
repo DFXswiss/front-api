@@ -12,6 +12,12 @@ env:
   IMAGE: dfxswiss/front-api
   TAG: stg
 
+# Deploy workflow (CONTRIBUTING.md, CI start rule): a run in progress is
+# never cancelled. The group holds one running and one waiting run: a newer
+# run (push or dispatch) replaces a still waiting run, and the last run of the
+# group publishes its commit. A dispatch from a ref other than staging can
+# replace the waiting push run and then fails its branch check; the workflow
+# is then run again on staging.
 concurrency:
   group: front-api-stg
   cancel-in-progress: false

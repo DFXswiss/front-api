@@ -23,8 +23,19 @@ catalog check (`test/test-offered-routes.sh`), and the 100ms response
 deadline on known routes. A coverage miss, catalog miss, or a known-route
 helper round-trip over 100ms is a red job, not a review note.
 
-- `skipped` does not count as green unless this repository documents that skip
-  as expected. Today: `test` is not skipped on drafts.
+- `skipped` and a missing `test` check do not count as green. By the CI start
+  rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test`
+  run itself until a Review 1 comment names its current head (a draft also needs the
+  label `ci`). Check runs belong to the commit, so its head may already show a
+  `test` check of another run of the same commit; that does not count. Green means a real `success` run of `test` on the head as its
+  newest `test` check, dispatched by the gate `ci after review 1` or started
+  by a person for that head. A `test` that failed in its first step because
+  its branch moved after the gate's check is red, not a defect of the change:
+  that head needs its own Review 1 comment. A pull request held Ready whose newest `test` check is skipped must not be merged.
+  It first gets a Review 1 comment for its head (or a person's dispatch of
+  `test` for that head) and a real `success` run.
+  A release pull request runs `test` on its head once a person approved its
+  held runs; it is not merged before that run is `success`.
 - `cancelled` is not a test failure and also not evidence.
 - Image jobs (`front-api DEV` / `front-api STG` / `front-api PRD`) run on push
   to a branch, not on feature pull requests. They are not a gate for PRs into
@@ -44,9 +55,12 @@ when the head is this repository's `staging`, and each only as the automatic
 release PR. A manually opened PR into `staging` or `main` is fail — that part
 is a reviewer check, not CI. Job `Release source branch` enforces only that
 the head is the previous branch of the release path in this repository (not a
-fork), and for `main` that `staging` carries no non-merge commit outside
-`main` and `develop`. It cannot tell an automatic release PR from a manual
-one.
+fork), for `main` that `staging` carries no non-merge commit outside
+`main` and `develop`, and that head and base have exactly one merge base
+(for `main` also: no `main` commit outside `staging` but its release merges;
+`scripts/release-ancestry.sh`). It cannot tell an automatic release PR from a
+manual one. GitHub starts no run of it while it reports the pull request as
+conflicting; the failing `Auto Release PR` run is the signal then.
 
 ## 4. Mergeable, no conflicts
 
