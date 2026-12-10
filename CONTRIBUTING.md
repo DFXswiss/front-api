@@ -47,6 +47,10 @@ Employees are not required to run it locally; those seven commands are the
 local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
 `ci:full` label.
+Employees are not required to run it locally; those six commands are the
+local equivalent (`npm ci` first if `c8` or `yaml` is missing). A draft pull
+request without the label `ci` does not run `test`; see "CI start rule"
+below. No label starts a heavy suite; there is no `ci:full` label.
 
 ```bash
 bash test/test-server.sh
@@ -67,6 +71,142 @@ outside `test/` and `scripts/` into the report at 0% until tests exist.
 Production code must not be listed in `--exclude`; `scripts/` remains the
 documented exception exclude.
 
+### CI start rule
+
+The owner's CI start rule of 2026-12-10 applies to every workflow of this
+repository:
+
+1. A draft pull request without the label `ci` starts no CI job: no build,
+   lint, test or analysis takes a runner. A run whose jobs are all skipped by
+   their job-level `if:` is allowed.
+2. The label `ci` (draft or not) starts only the light checks. No label ever
+   starts a heavy suite.
+3. A pull request that is not a draft, also a release pull request
+   `develop` → `staging` or `staging` → `main`, starts only the light checks.
+   Leaving draft (ready for review) starts nothing at all: the light
+   workflow does not trigger on `ready_for_review`.
+4. A heavy suite never starts by itself (push, pull request, label, ready for
+   review, `workflow_run`, schedule, the A38 guard or a platform controller).
+   It starts only by hand: `workflow_dispatch` by a person or on a person's
+   explicit order. No suite is deleted; each stays runnable by hand.
+5. A new commit cancels the CI of the older commit at once: every
+   pull-request CI workflow has one concurrency group per pull request with
+   `cancel-in-progress: true`, and a newer push to `develop`, `staging` or
+   `main` cancels the older run of that branch. The deploy workflows
+   (`front-api DEV`, `front-api STG`, `front-api PRD`) are never cancelled:
+   `front-api STG` queues in its group `front-api-stg`
+   (`cancel-in-progress: false`), DEV and PRD have no group. The control
+   workflows `dfx pr guard` and `Auto Release PR` are serialized by design
+   (`cancel-in-progress: false`).
+
+Light checks of this repository (they start by themselves under points 2
+and 3, and on a push to `develop`, `staging` and `main`):
+
+- `test` (`.github/workflows/test.yml`): `npm ci` and the six bash commands
+  above, the unit and pin tests of `server.js` with its c8 coverage gate, no
+  service container, database, browser or Docker build. It has a limit of 3
+  minutes and takes about 1 to 1.5 minutes.
+
+Heavy suites of this repository: none. The full-stack E2E of the product runs
+by hand in the public app repository (its CONTRIBUTING.md, "Tests on
+demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
+`workflow_call` if another manual workflow reuses it) only, with
+`concurrency: group: ${{ github.workflow }}-${{ github.ref }}` and
+`cancel-in-progress: true`; it is started with
+`gh workflow run <file> --ref <branch>` or in Actions → the workflow → Run
+workflow. `test` can also be started that way
+(`gh workflow run test.yml --ref <branch>`).
+
+Control workflows build and test nothing and keep running by themselves:
+`a38 pr event`, `dfx pr guard`, `Release source branch` and `Auto Release PR`.
+Deploy workflows: `front-api DEV`, `front-api STG` and `front-api PRD`.
+
+How a pull request gets its checks: a draft runs nothing until Review 1 is
+done and a person or agent sets the label `ci`; then `test` runs, the guard
+sees the review record and the green required check and leaves draft, and
+the pull request stays Ready, because leaving draft starts no new run. The
+light workflow has no `ready_for_review` trigger on purpose, by the shared
+CI start rule of the five repositories: leaving draft must not start CI (the
+light checks of a draft come from the label `ci`), and where a guard acts
+with an App token, a run started by its Ready would make it return a
+pull request of a Triage or fork author to draft and set it Ready again once
+green, without end. In this repository the guard acts with `GITHUB_TOKEN`
+(`a38-guard.yml`), whose Ready starts no run at all. A commit pushed to a
+draft without `ci` gives only another skipped run; only the label `ci` gives
+a draft its real run. A person
+who marks a draft without `ci` Ready gets no run: the newest `test` run of
+the head stays the skipped draft run. The guard holds a Ready set by hand
+when the author has write access or a collaborator with write access marked
+it Ready, even while CI is not green; only a conflict or a review problem
+sends such a pull request back to draft. It then stays Ready on the skipped
+run, which GitHub counts as passing. Before it is merged, someone sets the
+label `ci` (or pushes a commit while it is not a draft) to get a real
+`success` run of `test` on the head; a pull request held Ready whose newest
+`test` check is skipped is not merged (REVIEW.md item 2). A
+release pull request is opened as a draft by the release automation with
+`GITHUB_TOKEN`. Its `pull_request` runs (`test`, `a38 pr event`, `Release
+source branch`) are created and held for approval ("Action required"). Once
+they are approved, by a person or by the guard's `workflow_approval`, `test`
+ends `skipped` while the release pull request is a draft without `ci`. That
+run is newer than the push run of the head branch on the same commit, so it
+is the `test` check that counts, and the skip is no evidence (REVIEW.md item
+2). The guard's lifecycle requires `success` of `test.yml` (`.github/pr-guard.json`,
+`required_workflows`), so it does not leave draft while `test` is skipped.
+A release pull request gets the label `ci` instead of being marked Ready by
+hand: marking it Ready starts no run and, under the write hold above, would
+leave it Ready on the skipped run. The label `ci` (or a new commit of its
+head branch pushed while it is not a draft) starts the real `test` run that
+decides the merge.
+
+The workflows follow one pattern. A light workflow triggers on
+`pull_request` with the types `opened, synchronize, reopened, labeled` only
+(never `ready_for_review`), on `push` to its long-lived branches and on
+`workflow_dispatch`; its group is
+`${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}`;
+and every job has the gate
+`if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')`.
+GitHub compares these names without case, so `CI` and `ci` are the same
+label. Every `labeled` event, of any label, re-runs the light checks of a
+pull request that is not a draft or carries `ci` (allowed by point 3); it
+never skips them there. This matters because a required check counts only
+the newest check suite of a workflow on a commit, and a job skipped by `if:`
+reports success: a skipped suite would hide an older red run of the same
+head. A skipped run arises only on a draft without `ci`; a draft cannot be
+merged, and the guard does not leave draft on a skipped run by itself. A
+pull request marked Ready by hand under the write hold can keep the skipped
+run as its newest `test` check; GitHub counts it as passing, so it is no
+evidence, and such a pull request gets the label `ci` (or a new commit
+pushed while it is not a draft) and a real `success` run before it is
+merged.
+`test/ci-start-rule.test.js` (arm `ci_start_rule` of
+`test/test-a38-guard.sh`) parses every workflow with a YAML parser and fails
+on a job outside its light, control and deploy lists that starts by itself,
+on a light workflow with a trigger other than `pull_request`, `push` with
+listed branches out of `develop`, `staging` and `main`, `workflow_dispatch`
+and `workflow_call`, or without `workflow_dispatch` or `push`, on a light,
+control or deploy job with services or a container, on a Docker build or a
+`uses: docker://` step outside the image build of a deploy job, on a light
+job that drives a browser (`playwright install`, `playwright test`,
+puppeteer, `browser-actions/`, cypress) or starts a service
+(`systemctl start`, `service … start`, `pg_ctl`), on a light, control or deploy job
+that starts another workflow run (`gh workflow run`, `gh run rerun`, a
+dispatch other than the image-published notice of a deploy job, a local
+workflow outside the light set), on a control job whose steps differ from
+its listed steps or that runs npm, npx, node, yarn, pnpm, make, docker or
+`bash test/` or uses an unlisted action, on a missing gate or pull request
+types other than exactly the four above, on a concurrency group of a
+workflow that is not deploy or serialized control other than exactly
+`${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}`
+(pull request workflows, control included) or
+`${{ github.workflow }}-${{ github.ref }}` (push only) with
+`cancel-in-progress: true`, on a deploy or serialized control
+workflow that cancels (`front-api STG` keeps group `front-api-stg` and
+`Auto Release PR` group `auto-release-pr`, both with
+`cancel-in-progress: false`), and on a
+schedule, a `workflow_run` or a label other than `ci` outside the control
+workflows. A new workflow is added to one of its lists in the same pull
+request.
+
 ### CI runs
 
 Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
@@ -75,33 +215,49 @@ Every run that a pull request, a comment or a push starts
 ends within ten minutes, together with the runs it starts and the waiting in
 concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 
-- A pull request starts `test` (3 minutes; a new commit cancels the older
-  run) and the event signal `a38 pr event` (1), whose completion starts the
+- A pull request that is not a draft, or carries the label `ci`, starts
+  `test` (3 minutes; a new commit cancels the older run); every pull request
+  starts the event signal `a38 pr event` (1), whose completion starts the
   guard on `workflow_run` (3), which may queue behind the guard run of the
   same head (3): 7 minutes. The guard has 3 minutes per event; only the
   scheduled or dispatched sweep of all open pull requests has 45. A finished
   `test` run starts no guard run (the guard's `workflow_run` names only the
   event signal, the owner's lean-CI rule of 2026-12-09): the sweep at minutes
   17 and 47 of each hour picks it up.
-- A push to `staging` starts `test` (3, a group of its own), `front-api STG`
-  (2, may queue: 2 + 2) and `Auto Release PR`.
+- A push to `staging` starts `test` (3; a newer push to the same branch
+  cancels the older run), `front-api STG` (2, may queue: 2 + 2) and `Auto
+  Release PR`.
+- `test`, `a38 pr event` and `Release source branch` have one concurrency
+  group per workflow and pull request or branch, never per commit, with
+  `cancel-in-progress: true`: a newer commit cancels every run of the older
+  one, and the run of the head is never cancelled. The deploy workflows and
+  `Auto Release PR` never cancel a run.
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4).
 - After a published image, the image jobs notify the deployment environment
   by `repository_dispatch`. That starts a run in another repository, outside
   this repository and outside these chains.
 
-Required checks: `test` on `develop`; on `staging` and `main` `test` (from
-the push run on the head branch of the release pull request) and `Release
-source branch`. The release pull requests are opened with `GITHUB_TOKEN`, so
-their `pull_request` runs are created and held for approval: a person clicks
-"Approve workflows to run" on the release pull request before the merge,
-which is a human decision anyway.
+Required checks: `test` on `develop`; on `staging` and `main` `test` (the
+newest `test` run of the release pull request's head, a real run once it
+carries `ci`) and `Release source branch`. All of them are light or control checks; the CI start rule
+made no required check optional. The release pull requests are opened with
+`GITHUB_TOKEN` as drafts, so their `pull_request` runs are created and held
+for approval: a person clicks "Approve workflows to run" (or the guard's
+`workflow_approval` approves them). While the release pull request is a
+draft without `ci`, the approved `test` ends `skipped`; being newer than the
+push run of the head branch on the same commit, that skipped run is the
+`test` check that counts, and it is no evidence. The guard does not leave
+draft on it, and marking it Ready starts no run (and a Ready set by someone
+with write access is held on the skipped run), so a release pull request
+gets the label `ci` instead: that (or a new commit of the head branch while
+it is not a draft) starts the real `test` run that decides the merge.
 
-A slow job is made faster, not given a higher limit. Each push to a branch
-has a `test` group of its own (branch and commit), so push runs do not queue,
-also when one commit reaches `develop` and `main`. Arm `ci_workflows` pins
-the exact limit of every job.
+A slow job is made faster, not given a higher limit. Each pushed branch has
+a `test` group of its own (never one per commit): a newer push to the same
+branch cancels the older run, and one commit that reaches `develop` and
+`main` runs once per branch. Arm `ci_workflows` pins the exact limit of every
+job and these groups.
 
 The job that runs pull request code (`test`) reads no secret, gets a
 read-only token (`contents: read`) and checks out without persisted
