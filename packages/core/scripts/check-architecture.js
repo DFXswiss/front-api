@@ -7,16 +7,18 @@
 // module, global and environment access. Every rule except the internal names
 // and forbidden words judges the TypeScript syntax tree (ts.createSourceFile),
 // not the text: names and string values are compared by their decoded text,
-// and an identifier written with a \u escape is itself a violation.
-// Spacing, comments and escapes cannot hide a name written as an identifier
-// or as a single string literal. A name assembled from parts (`+`, `join`,
-// template parts) is not seen by the rules that compare string values, so the
+// and an identifier written with a \u escape is itself a violation. Spacing,
+// comments and escapes cannot hide a name written as an identifier or as a
+// single string literal. A name assembled from parts (`+`, `join`, template
+// parts) is not seen by the rules that compare string values, so the
 // internal-name and forbidden-word rules miss it; code review covers that. A
 // regular-expression literal is read only as raw text, so an escaped name in
-// it is not decoded and gets through those two rules as well. An assembled
-// name cannot be used to load a module or to reach the global object or the
-// environment: a computed module name and a computed property key are both
-// refused, and the global object and `process` cannot be named.
+// it is not decoded and gets through those two rules as well. A computed
+// module name and a computed property key are refused, and the global object
+// and `process` cannot be named directly. An assembled name passed as an
+// argument to a runtime function (for example `__lookupGetter__` or
+// `Object.defineProperty`) is not seen and can reach them; the check is a
+// static guard, not a sandbox, and code review covers that.
 // What it is not: a sandbox for hostile code. A determined author can find
 // paths that no static check sees; code review and the review rules of this
 // repository keep such code out, this check catches what a review may

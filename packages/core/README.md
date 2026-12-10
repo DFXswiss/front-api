@@ -101,10 +101,11 @@ parts (`+`, `join`, template parts) is not seen by the rules that compare
 string values, so the internal-name and forbidden-word rules miss it; code
 review covers that. A regular-expression literal is read only as raw text, so
 an escaped name in it is not decoded and gets through those two rules as well.
-An assembled name cannot be used to load a module or to reach the global
-object or the environment: a computed module name and a computed property key
-are both refused, and the global object and `process` cannot be named. A file
-fails when it
+A computed module name and a computed property key are refused, and the global
+object and `process` cannot be named directly. An assembled name passed as an
+argument to a runtime function (for example `__lookupGetter__` or
+`Object.defineProperty`) is not seen and can reach them; the check is a static
+guard, not a sandbox, and code review covers that. A file fails when it
 
 - imports anything except `typeorm`, `bignumber.js` and relative paths that
   stay inside the scanned directory (`src` for a file of `src`, `dist` for a
@@ -200,7 +201,7 @@ token (`id-token: write`).
 
 ## Development
 
-Node.js 24 (CI and the publish workflow pin 24.24.0).
+Node.js 24 (the publish workflow pins 24.24.0; the test job uses the latest Node 24).
 
 ```bash
 npm ci
