@@ -118,10 +118,15 @@ How a pull request gets its checks: a draft runs nothing until Review 1 is
 done and a person or agent sets the label `ci`; then `test` runs, the guard
 sees the review record and the green required check and leaves draft, and
 the pull request stays Ready, because leaving draft starts no new run. The
-light workflow has no `ready_for_review` trigger on purpose: the guard sets
-Ready with its own token, a light run started by that event would still be
-running at the guard's next pass, and the guard would return the pull
-request to draft and set it Ready again once green, without end. A person
+light workflow has no `ready_for_review` trigger on purpose, by the shared
+CI start rule of the five repositories: leaving draft must not start CI (the
+light checks of a draft come from the label `ci`), and where a guard acts
+with an App token, a run started by its Ready would make it return a
+pull request of a Triage or fork author to draft and set it Ready again once
+green, without end. In this repository the guard acts with `GITHUB_TOKEN`
+(`a38-guard.yml`), whose Ready starts no run at all. A commit pushed to a
+draft without `ci` gives only another skipped run; only the label `ci` gives
+a draft its real run. A person
 who marks a draft without `ci` Ready gets no run: the newest `test` run of
 the head stays the skipped draft run. The guard holds a Ready set by hand
 when the author has write access or a collaborator with write access marked
@@ -163,8 +168,9 @@ head. A skipped run arises only on a draft without `ci`; a draft cannot be
 merged, and the guard does not leave draft on a skipped run by itself. A
 pull request marked Ready by hand under the write hold can keep the skipped
 run as its newest `test` check; GitHub counts it as passing, so it is no
-evidence, and such a pull request gets the label `ci` (or a new commit) and
-a real `success` run before it is merged.
+evidence, and such a pull request gets the label `ci` (or a new commit
+pushed while it is not a draft) and a real `success` run before it is
+merged.
 `test/ci-start-rule.test.js` (arm `ci_start_rule` of
 `test/test-a38-guard.sh`) parses every workflow with a YAML parser and fails
 on a job outside its light, control and deploy lists that starts by itself,

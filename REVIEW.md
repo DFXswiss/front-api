@@ -32,7 +32,9 @@ helper round-trip over 100ms is a red job, not a review note.
   a draft without `ci` that a person marks Ready still has only the skipped
   run; the guard holds that Ready when the author or the person who marked it
   has write access. A pull request held Ready whose newest `test` check is skipped must not be merged.
-  It first gets the label `ci` (or a new commit) and a real `success` run.
+  It first gets the label `ci` (or a new commit pushed while it is not a
+  draft) and a real `success` run. A commit pushed to a draft without `ci`
+  gives only another skipped run.
   On a release pull request a skipped run on the head is newer than the push
   run of the head branch and hides it.
 - `cancelled` is not a test failure and also not evidence.

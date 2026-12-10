@@ -100,9 +100,11 @@ const MANUAL_TRIGGERS = new Set(['workflow_dispatch', 'workflow_call']);
 const LIGHT_TRIGGERS = new Set(['pull_request', 'push', 'workflow_dispatch', 'workflow_call']);
 const LONG_LIVED_BRANCHES = new Set(['develop', 'staging', 'main']);
 const PR_TRIGGERS = ['pull_request', 'pull_request_target'];
-// No ready_for_review: the guard sets Ready with its own token, and a light
-// run started by that event would be in progress at the guard's next pass,
-// which then returns the pull request to draft (an endless loop).
+// No ready_for_review, by the shared CI start rule of the five repositories:
+// leaving draft must not start CI (a draft gets its light checks from the
+// label `ci`), and where a guard acts with an App token, a run started by its
+// Ready would make it return a Triage or fork pull request to draft without
+// end. Here the guard uses GITHUB_TOKEN, whose Ready starts no run.
 const ALLOWED_PR_TYPES = ['opened', 'synchronize', 'reopened', 'labeled'];
 // Every `labeled` event re-runs the light checks of a pull request that is not
 // a draft or carries `ci`; it never skips them there, because a newer suite of

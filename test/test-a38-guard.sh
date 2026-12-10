@@ -194,9 +194,11 @@ if [ ! -d "$repo_root/node_modules/yaml" ]; then
 fi
 node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/ci-start-rule.test.js failed"
 grep -Fq '### CI start rule' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the CI start rule"
-# Leaving draft starts no light run: the guard sets Ready itself, and a run
-# started by ready_for_review would send the pull request back to draft.
+# A pull request held Ready by hand on the skipped draft run is not merged
+# (the guard's write hold; REVIEW.md item 2).
 grep -Fq 'A pull request held Ready whose newest `test` check is skipped must not be merged.' "$review" || fail "ci_start_rule: REVIEW.md must forbid merging a pull request held Ready on a skipped test"
+# Leaving draft starts no light run: no ready_for_review in the types of
+# test.yml (CONTRIBUTING.md, CI start rule).
 grep -Fxq '    types: [opened, synchronize, reopened, labeled]' "$test_wf" || fail "ci_start_rule: test.yml pull_request types must be exactly opened, synchronize, reopened, labeled"
 if grep -Fq 'github.sha' "$test_wf"; then
   fail "ci_workflows: test.yml: a group per commit never cancels the run of an older commit"
