@@ -149,8 +149,11 @@ on a job outside its light, control and deploy lists that starts by itself,
 on a light workflow with a trigger other than `pull_request`, `push` with
 listed branches out of `develop`, `staging` and `main`, `workflow_dispatch`
 and `workflow_call`, or without `workflow_dispatch` or `push`, on a light,
-control or deploy job with services or a container, on a Docker build
-outside the image build of a deploy job, on a light, control or deploy job
+control or deploy job with services or a container, on a Docker build or a
+`uses: docker://` step outside the image build of a deploy job, on a light
+job that drives a browser (`playwright install`, `playwright test`,
+puppeteer, `browser-actions/`, cypress) or starts a service
+(`systemctl start`, `service … start`, `pg_ctl`), on a light, control or deploy job
 that starts another workflow run (`gh workflow run`, `gh run rerun`, a
 dispatch other than the image-published notice of a deploy job, a local
 workflow outside the light set), on a control job whose steps differ from

@@ -8,7 +8,9 @@
 //      listed long-lived branches, workflow_dispatch and workflow_call;
 //   b) a light, control or deploy job has services or a container, a light
 //      or control job (or a deploy job on pull requests) has a Docker
-//      build/compose step, any of them runs `gh workflow run`, `gh run
+//      build/compose step or `uses: docker://`, a light job drives a browser
+//      (playwright, puppeteer, browser-actions, cypress) or starts a service
+//      (systemctl start, service ... start, pg_ctl), any of them runs `gh workflow run`, `gh run
 //      rerun` or a dispatch (except the image-published notice of a deploy
 //      job) or calls a local workflow outside the light set, or a control job
 //      has other steps than its listed ones, a build/test command (npm, npx,
@@ -65,6 +67,9 @@ const CONTROL_STEPS = {
 const CONTROL_ACTIONS = ['actions/checkout', 'DFXswiss/agent/.github/actions/a38-guard'];
 // A control step never installs, builds, tests or runs a container.
 const BUILD_OR_TEST_COMMAND = /(^|[\s;&|(`$])(npm|npx|node|yarn|pnpm|make|docker|docker-compose)(\s|$)|bash\s+(\.\/)?test\//m;
+// A light job drives no browser and starts no service.
+const BROWSER_OR_SERVICE =
+  /playwright\s+(install|test)|puppeteer|browser-actions\/|cypress|systemctl\s+start|\bservice\s+\S+\s+start\b|pg_ctl/i;
 // No automatically started job starts another workflow run.
 const START_WORKFLOW_COMMAND = /\bgh\s+(workflow\s+run|run\s+rerun)\b/;
 // The one dispatch allowed: a deploy job tells the deployment environment
@@ -115,7 +120,14 @@ function triggersOf(workflow) {
 function isDockerStep(step) {
   const uses = String(step.uses ?? '');
   const run = String(step.run ?? '');
-  return /^docker\//.test(uses) || /\bdocker(\s+(build|buildx|compose|run)|-compose)\b/.test(run);
+  return /^docker(\/|:\/\/)/.test(uses) || /\bdocker(\s+(build|buildx|compose|run)|-compose)\b/.test(run);
+}
+
+function kindOf(key) {
+  if (LIGHT.has(key)) return 'light';
+  if (CONTROL.has(key)) return 'control';
+  if (DEPLOY.has(key)) return 'deploy';
+  return null;
 }
 
 function labelNamesIn(expression) {
@@ -163,8 +175,16 @@ function check(dir) {
     //    reusable workflow outside the light set.
     for (const [job, body] of Object.entries(jobs)) {
       const key = `${file}:${job}`;
-      const kind = LIGHT.has(key) ? 'light' : CONTROL.has(key) ? 'control' : DEPLOY.has(key) ? 'deploy' : null;
+      const kind = kindOf(key);
       if (kind === null) continue;
+      if (kind === 'light') {
+        for (const step of body.steps ?? []) {
+          const command = `${step.uses ?? ''}\n${step.run ?? ''}`;
+          if (BROWSER_OR_SERVICE.test(command)) {
+            fail('b', `${key} is light but uses a browser or starts a service (${step.name ?? step.uses ?? step.run})`);
+          }
+        }
+      }
       if (body.services) fail('b', `${key} is ${kind} but has services`);
       if (body.container) fail('b', `${key} is ${kind} but runs in a container`);
       const dockerAllowed = kind === 'deploy' && prTriggers.length === 0;
