@@ -715,6 +715,17 @@ function check(dir) {
     for (const refused of REFUSED_TRIGGERS) {
       if (refused in triggers) fail('h', `${file} starts on ${refused}, which no workflow of this repository may use`);
     }
+    // No path filter on any trigger: a newer commit of a (release) pull request
+    // or branch that drops every matching change would start no newer run, and
+    // the older run would not be cancelled ("a newer commit cancels everything
+    // of the older one at once").
+    for (const [name, body] of Object.entries(triggers)) {
+      for (const filter of ['paths', 'paths-ignore']) {
+        if (body && typeof body === 'object' && filter in body) {
+          fail('h', `${file}: ${name} has a ${filter} filter; a newer commit without a matching change would start no run and leave the older run uncancelled`);
+        }
+      }
+    }
     if (file in TRIGGER_ALLOWLIST) {
       const actual = canonicalTriggers(triggers);
       const expected = canonicalTriggers(TRIGGER_ALLOWLIST[file]);
@@ -1402,6 +1413,13 @@ const MUTATIONS = [
   { id: 'light-pr-this-repo-from-head', file: 'test.yml', from: 'THIS_REPO: ${{ github.repository }}', to: 'THIS_REPO: ${{ github.event.pull_request.head.repo.full_name }}', rule: 'b' },
   { id: 'cond-light-pr-no-exit', file: 'test.yml', from: "branch names are case-sensitive).\"\n                exit 1\n", to: "branch names are case-sensitive).\"\n", cond: true },
   // the event signal fails a case variant of a release head in its first step
+  // no path filter on a trigger (release pull requests and pushes): a newer commit must always start a run
+  { id: 'paths-light-release-pr', file: 'test.yml', from: '    types: [opened, synchronize, reopened]\n', to: "    types: [opened, synchronize, reopened]\n    paths: ['server.js']\n", rule: 'h' },
+  { id: 'paths-ignore-light-release-pr', file: 'test.yml', from: '    types: [opened, synchronize, reopened]\n', to: "    types: [opened, synchronize, reopened]\n    paths-ignore: ['**.md']\n", rule: 'h' },
+  { id: 'paths-light-push', file: 'test.yml', from: '    branches: [develop, staging, main]\n', to: "    branches: [develop, staging, main]\n    paths-ignore: ['**.md']\n", rule: 'h' },
+  { id: 'paths-event-release-pr', file: 'a38-pr-event.yml', from: '    types: [opened, reopened, synchronize, edited, ready_for_review]\n', to: "    types: [opened, reopened, synchronize, edited, ready_for_review]\n    paths: ['.github/**']\n", rule: 'h' },
+  { id: 'paths-release-source', file: 'release-source-branch.yml', from: '      - unlabeled\n', to: "      - unlabeled\n    paths-ignore:\n      - '**.md'\n", rule: 'h' },
+  { id: 'paths-canceller-push', file: 'cancel-light-test.yml', from: 'branches-ignore: [develop, staging, main]\n', to: "branches-ignore: [develop, staging, main]\n    paths-ignore: ['**.md']\n", rule: 'h' },
   // the user type check in front of the association list (a bot may be CONTRIBUTOR), static form
   { id: 'gate-bot-by-association-static', file: GATE_FILE, from: "github.event.comment.user.type != 'Bot' && ", to: '', rule: 'c' },
   { id: 'guard-bot-by-association-static', file: 'a38-guard.yml', from: "github.event.comment.user.type != 'Bot' && ", to: '', rule: 'c' },

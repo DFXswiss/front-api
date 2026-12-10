@@ -251,6 +251,7 @@ A new commit voids it until a Review 1 comment names the new head.
 2. After that comment only the light checks start by themselves; a draft also needs the label `ci`
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a person's explicit order). No suite is deleted; each stays runnable by hand.
 4. A newer commit cancels everything of the older one at once (the light group below). The deploy workflows keep their serialization.
+No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
 5. Two exceptions, and no other:
 - The release pull requests `develop` → `staging` and `staging` → `main`, opened by the release automation from this repository's own branches. By the rules of this repository they get no review comments, so they keep their light checks automatically, with no Review 1 comment and no label.
 SENTENCES
