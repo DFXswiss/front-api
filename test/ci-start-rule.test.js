@@ -219,7 +219,7 @@ function runExpressionCases() {
 // structural and independent of any event: a condition without a status
 // function is allowed (GitHub reads it as success() && (...)); one with a
 // status function (any case, ${{ }} unwrapped) is allowed only as exactly
-// success(), exactly cancelled(), or a top-level conjunction whose first
+// success() or a top-level conjunction whose first
 // operand is exactly success() (the whole may be in parentheses). Everything
 // else, and anything that does not tokenize, is refused.
 const STATUS_FUNCTION = /\b(success|failure|always|cancelled)\s*\(/i;
@@ -250,7 +250,9 @@ function stepConditionAllowed(condition) {
     return true;
   };
   while (enclosed(tokens)) tokens = tokens.slice(1, -1);
-  if (isCall(tokens, 'success') || isCall(tokens, 'cancelled')) return true;
+  // cancelled() is no allowed form: it runs after a failed first step when
+  // the run is then cancelled (only an exactly listed cleanup step may)
+  if (isCall(tokens, 'success')) return true;
   // split at the top level: no || there, the first && operand exactly success()
   const operands = [[]];
   let depth = 0;
@@ -268,7 +270,8 @@ const STEP_CONDITION_CASES = [
   ['success()', true],
   ['Success()', true],
   ['${{ success() }}', true],
-  ['cancelled()', true],
+  ['cancelled()', false],
+  ['Cancelled()', false],
   ["success() && github.event_name == 'push'", true],
   ["success() && (github.ref == 'refs/heads/main' || always())", true],
   ["(success() && github.actor == 'x')", true],
@@ -1064,6 +1067,7 @@ const MUTATIONS = [
   { id: 'light-step-failure-and-actor', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: failure() && github.actor == 'x'\n", rule: 'b' },
   { id: 'light-step-success-and-or-always', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && github.ref == 'x' || always()\n", rule: 'b' },
   // a template inside the condition: GitHub drops the implicit success() &&
+  { id: 'cond-guard-cancelled-signal', file: 'a38-guard.yml', from: "github.event.workflow_run.conclusion == 'success'", to: "github.event.workflow_run.conclusion != 'skipped'", cond: true },
   { id: 'light-step-template-always', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && '${{ always() }}'\n", rule: 'b' },
   { id: 'light-step-template-success', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && '${{ success() }}'\n", rule: 'b' },
   { id: 'light-step-template-compare', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && github.ref != '${{ always() }}'\n", rule: 'b' },
@@ -1073,7 +1077,7 @@ const MUTATIONS = [
   // allowed: these conditions cannot be true after a failed step
   { id: 'light-step-success-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: success()\n', allowed: true },
   { id: 'light-step-success-and-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: ${{ success() && github.event_name == 'push' }}\n", allowed: true },
-  { id: 'light-step-cancelled-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: cancelled()\n', allowed: true },
+  { id: 'light-step-cancelled', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: cancelled()\n', rule: 'b' },
   { id: 'light-step-plain-condition-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: github.event_name == 'push'\n", allowed: true },
   { id: 'light-checkout-always', file: 'test.yml', from: '        with:\n          persist-credentials: false\n', to: "        if: always()\n        with:\n          persist-credentials: false\n", rule: 'b' },
   { id: 'light-head-step-if', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: "      - name: Require the dispatched head to be the branch head\n        if: inputs.head != ''\n", rule: 'b' },
@@ -1418,6 +1422,9 @@ const CONDITION_CASES = [
   ['a38-guard.yml', 'guard', 'an untrusted report is skipped', commentEvent('<!-- DFX-LOCAL-CI:v1 -->', 'NONE'), false],
   ['a38-guard.yml', 'guard', 'the release signal runs', workflowRunEvent('a38 pr event', 'success')],
   ['a38-guard.yml', 'guard', 'a skipped signal is skipped', workflowRunEvent('a38 pr event', 'skipped'), false],
+  ['a38-guard.yml', 'guard', 'a cancelled signal is skipped', workflowRunEvent('a38 pr event', 'cancelled'), false],
+  ['a38-guard.yml', 'guard', 'a cancelled dispatched light run is skipped', workflowRunEvent('test', 'cancelled', 'feature-x', 'workflow_dispatch'), false],
+  ['a38-guard.yml', 'guard', 'a successful dispatched light run is skipped (the guard follows no light run)', workflowRunEvent('test', 'success', 'feature-x', 'workflow_dispatch'), false],
   ['a38-guard.yml', 'guard', 'a signal of a feature head is skipped', workflowRunEvent('a38 pr event', 'success', 'feature-x'), false],
   ['a38-guard.yml', 'guard', 'the sweep runs', { github: { event_name: 'schedule' } }],
   ['test.yml', 'test', 'push to develop runs', pushEvent('develop')],

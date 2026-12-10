@@ -117,7 +117,7 @@ review run names its reviewer (for example a model name), the platform names
 on every new issue comment, but its one job takes a runner only for a
 comment on a pull request that holds `<!-- A38-REVIEW:v1 -->` and the title
 prefix `First review with ` or `Erster Review mit ` (any reviewer) and the
-text `"defects":0` (exactly so, without spaces), and whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`; every other comment gives a
+text `"defects":0` (exactly so, without spaces), and whose poster is a human (user type not `Bot`) with the author association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (the job then checks the write permission) or the platform App `dfx-agent[bot]` (user type `Bot`, association `NONE`, no write check); every other comment gives a
 skipped job (no runner). `CONTRIBUTOR` is in that list because an organization member with private membership shows as `CONTRIBUTOR`; the association alone never counts, the poster's permission does.
 Platform App allowlist: a comment of the platform App `dfx-agent[bot]` (user type `Bot`) also counts, in the gate's and the guard's job condition and in the gate's job without the collaborator permission read, because that App authors pull requests and posts their Review 1 and local CI report comments (the guard counts only the author's review comments) and is no collaborator. Any other bot is refused, also one whose association is `CONTRIBUTOR`.
 The job checks out
@@ -188,13 +188,15 @@ schedule sweep of all open pull requests at minutes 17 and 47 of each hour
 (limit 45).
 
 Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for A38 review and local-report comments of a human poster with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of the platform App `dfx-agent[bot]`, as part of the review process, not as CI of the change. The association does not make a comment count: the gate counts a human poster's Review 1 comment only after the write check (`permission` `admin`, `maintain` or `write`).
-The guard runs (limit 3) for a comment by `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`
+The guard runs (limit 3) for a comment of a human poster with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of the platform App `dfx-agent[bot]` (association `NONE`),
 that carries `<!-- A38-REVIEW:v1 -->` or the local CI report marker
 `<!-- DFX-LOCAL-CI:v1 -->`; such a comment may come before Review 1 (a review
 comment with defects, a local report). The gate runs (limit 2) only for a
-comment by those authors (its job then checks the poster's write permission) that carries `<!-- A38-REVIEW:v1 -->`, a first-review
-title prefix and the text `"defects":0`. Neither checks out or runs code of
+comment of those posters that carries `<!-- A38-REVIEW:v1 -->`, a first-review
+title prefix and the text `"defects":0`; its job counts a human poster's comment only after the write check, and the App's comment without it.
+Neither checks out or runs code of
 the pull request; every other comment gives a skipped job (no runner).
+The guard follows no light run: its `workflow_run` branch runs only for a successful `a38 pr event` run of a release pull request, never for a cancelled or skipped run.
 
 Each workflow and its decision:
 
@@ -204,7 +206,7 @@ Each workflow and its decision:
 | `ci after review 1` (`ci-after-review-1.yml`), gate | on a Review 1 comment (job skipped for every other comment) | new; dispatches the light workflows |
 | `cancel older test run` (`cancel-light-test.yml`), canceller | on the close of a pull request, and on a push to other branches; its job is always skipped (no runner) | new; enters the light group so a newer commit or the close cancels the light run |
 | `a38 pr event` (`a38-pr-event.yml`), control | release pull requests only | `pull_request` only into `staging` and `main`, and its job checks the release head; an ordinary pull request gets no run |
-| `dfx pr guard` (`a38-guard.yml`), control | comments with a marker it consumes by `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR`; the event signal of a release pull request | job `if:` skips every other comment and every other `workflow_run`; its job-level concurrency keeps a skipped run out of the queue; schedule and dispatch stay |
+| `dfx pr guard` (`a38-guard.yml`), control | comments with a marker it consumes, of a human poster with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR` or of the platform App `dfx-agent[bot]` (association `NONE`); the successful event signal of a release pull request | job `if:` skips every other comment and every other `workflow_run`; its job-level concurrency keeps a skipped run out of the queue; schedule and dispatch stay |
 | `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | unchanged: it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (owner decision); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | unchanged |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | unchanged, serialization kept |
@@ -238,7 +240,7 @@ dispatch. Its first step, `Require the dispatched head to be the branch head`,
 runs before any checkout and fails a dispatch whose `inputs.head` is not
 `github.sha`. That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.
 No later step of a light job runs after a failed step, by a rule that does not depend on any event. A later step's condition (with `${{ }}` unwrapped, function names in any case) without a status function is allowed, because GitHub reads it as `success() && …`.
-With a status function it is allowed only as exactly `success()`, exactly `cancelled()`, or a top-level conjunction that starts with `success() &&` (also `success() && (…)`, and the whole in parentheses); everything else is refused, for example `always()`, `Always()`, `!success()`, `success() || true`, `always() == 1` or `always() && github.ref == 'refs/heads/main'`, except a cleanup step listed exactly in `test/ci-start-rule.test.js` (none today).
+With a status function it is allowed only as exactly `success()` or a top-level conjunction that starts with `success() &&` (also `success() && (…)`, and the whole in parentheses); everything else is refused, for example `always()`, `Always()`, `cancelled()` (it runs after a failed first step when the run is then cancelled), `!success()`, `success() || true`, `always() == 1` or `always() && github.ref == 'refs/heads/main'`, except a cleanup step listed exactly in `test/ci-start-rule.test.js` (none today).
 After one outer `${{ }}` around the whole condition is removed, a condition that still contains `${{` or `}}` anywhere, also inside a string such as `success() && '${{ always() }}'`, is refused: GitHub's template reader turns such a value into `format(…)`, drops the implicit `success() &&` and runs the step.
 Its group is one string
 per head branch, a release pull request keyed by its number and a fork pull
