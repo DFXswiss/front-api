@@ -8,13 +8,14 @@ The target for customer endpoints is [docs/target.md](docs/target.md). That page
 
 ## Run
 
-After cloning the repository, start the front API and its loopback-only HTTP stub with one command:
+The process is a NestJS application written in TypeScript (`src/`, compiled to `dist/`; Node.js 24). After cloning the repository, install the dependencies once, then start the front API and its loopback-only HTTP stub with one command:
 
 ```bash
+npm ci
 npm start
 ```
 
-The default path needs no dependency installation: the start helpers use only the Node.js standard library, and `server.js` loads `pg` only when `SQL_HOST` is set. Run `npm ci` when you want to use the test suite.
+`npm start` builds `dist/` first (`npm run build`). The local stub uses only the Node.js standard library, and the process loads `pg` only when `SQL_HOST` is set. The same `npm ci` installs the test suite.
 
 By default, the front API listens on `http://127.0.0.1:3000` and the stub listens on `http://127.0.0.1:3004`. Set `BACKEND_URL` to use an upstream HTTP backend and skip the local stub:
 
@@ -28,15 +29,15 @@ Local start settings:
 - `BIND` sets the front API bind address and defaults to `127.0.0.1` for `npm start`.
 - `LOCAL_BACKEND_PORT` sets the stub port and defaults to `3004`.
 
-Direct production start does not create a stub and remains available with an explicit upstream HTTP backend:
+Direct production start does not create a stub and remains available with an explicit upstream HTTP backend, after `npm run build`:
 
 ```bash
-BACKEND_URL=http://127.0.0.1:4000 node server.js
+BACKEND_URL=http://127.0.0.1:4000 node dist/main.js
 ```
 
-Direct `node server.js` continues to default `BIND` to `0.0.0.0`; the loopback bind default applies only to `npm start`.
+Direct `node dist/main.js` continues to default `BIND` to `0.0.0.0`; the loopback bind default applies only to `npm start`.
 
-Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
+Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `BACKEND_RETRY_WINDOW_MS` (default 6000; how long a forwarded GET/HEAD/OPTIONS without a body is retried with a short backoff while `BACKEND_URL` refuses the connection, before the usual `503` `backend-api unavailable`; `0` turns the retry off), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
 
 `FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`) selects the versioned feature configuration in `config/features/` once at boot; any other set value stops the boot. While it is unset or empty, every feature is off and the boot logs one line saying so. Feature switches live only in those files; connection settings and secrets such as `BACKEND_URL`, `WALLET_API_URL` and `SQL_*` stay environment variables. No feature exists yet. See [CONTRIBUTING.md](CONTRIBUTING.md), Development and release workflow.
 
