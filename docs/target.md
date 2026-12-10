@@ -6,30 +6,40 @@ This page is the target. It is not what the process does today. Today, listed ro
 
 Every customer API endpoint will be answered by this process. Endpoints move one at a time. A customer endpoint does not stay on the upstream as the lasting place that answers it.
 
-Staff and operator tools are not customer endpoints. This repository does not name them.
+Staff and operator tools are not customer endpoints. This repository does not name them. They move later to a separate staff API, which is not this process.
 
-## Two instances
+## One database
 
-Two instances of this process run at the same time. The public edge sends each customer to one of them. If one instance restarts, the other keeps answering.
+This process reads and writes the backend database directly. There is no read copy per instance and no write log. Every read selects the fields it needs and nothing more.
+
+A write that changes only rows of this database and fits in the time budget is done in the request itself, for example a profile setting. It needs no command.
+
+## Commands
+
+Work that needs anything outside the database, or more time than the budget allows, is not done here. Examples are a bank, a chain, an exchange, an identification provider or a mail. The call validates the request and stores a command in the database in the same transaction, and answers at once with the ID of that command. A client sends an idempotency key, so a retry never runs a command twice.
+
+The worker, a background process of the backend, executes each command once and stores its result in the database. This process never calls an outside service. Money moves only when the worker executes a command.
+
+A client follows its command through two generic endpoints of this process, the same for every command. The status endpoint answers at once with the state `pending`, `done` or `failed`, an error code when the state is `failed`, and a reference to the resource the command concerns. The wait endpoint holds the request until the command has finished or its timeout ends, and then answers like the status endpoint. The data itself comes from the endpoint of that resource, not from the command.
+
+Events from outside, such as an incoming payment, a chain confirmation or an identification result, need no new mechanism. The client reads the status of the resource from this process.
 
 ## One tenth of a second
 
-A customer call finishes within 100 ms. The call reads and writes only the local databases on the machine where this process runs. It does not wait on the upstream for that answer.
+A customer call finishes within 100 ms. The call needs only this process and the database. It does not wait on the upstream for that answer.
 
-A route that stays open while it waits for an event is not this target. The wait-endpoint exception on the front page stays until that route has moved. After it has moved, the call still finishes within 100 ms.
+A route that stays open while it waits for an event is allowed only as a wait endpoint under the wait-endpoint exception on the front page. It logs its waiting time and answers with the current status when its timeout ends, never with an error because the worker has not finished the command.
 
-## Two local databases
+## When the backend or the worker is down
 
-Each instance has both of these. They are not the same database.
+An update of the backend or of the worker is not visible to the customer.
 
-The read copy is a full copy of the upstream database. Display comes from it, for example a transaction list. The newest row may be missing. That is the display. It is not money that failed to arrive.
+While the worker is down, a new command stays in the database as `pending` and is executed when the worker runs again. The customer sees `pending`, not an error.
 
-The write log only accepts commands. It does nothing else. A sync carries those rows to the upstream. The upstream applies each command once and stores the result in the upstream database. The read copy is then refreshed from the upstream. The customer is told about the result by a push or a webhook.
+Values the worker keeps current, such as prices, fees and limits, are read from the database. What one endpoint does when such a value is too old is decided by that endpoint, for example refusing a quote instead of computing it with an old price. There is no default value as a fallback.
 
-Money moves only when the upstream applies the command. The same command is not applied twice. Without the upstream database, a payout does not run.
+A change of the database schema is rolled out in steps that work with the code of every service that runs at that moment: first add, then switch the code, then remove the old form. A restart of the database itself stays visible to customers.
 
-## When the upstream is down
+## Later
 
-What one endpoint does when only the local databases are reachable is decided by that endpoint. There is no single rule for every endpoint.
-
-Reads can still come from the read copy. New commands wait in the write log until the upstream accepts them. A restart of the upstream does not have to look like a failed call to the customer. A payout that leaves a few minutes later is not the same thing as this process being down.
+Two instances of this process come later, once the customer endpoints are answered here. The public edge will then send each customer to one of them, and if one instance restarts, the other keeps answering.

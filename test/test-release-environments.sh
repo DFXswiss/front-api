@@ -588,8 +588,11 @@ grep -Fq '## Release environments' "$readme" || fail "admin_docs: README Release
 for row in '`production`: deployment branch `main`' '`staging`: deployment branch `staging`' '`development`: deployment branch `develop`'; do
   grep -Fq "$row" "$readme" || fail "admin_docs: README must list ${row}"
 done
+# The section is read once into a variable: `awk | grep -q` under pipefail
+# fails at random when grep exits on its first match and awk gets SIGPIPE.
+release_section=$(awk '/^## Release environments/,/^## Contributing/' "$readme")
 for secret in DOCKER_USERNAME DOCKER_PASSWORD DISPATCH_TOKEN DISPATCH_REPO; do
-  awk '/^## Release environments/,/^## Contributing/' "$readme" | grep -Fq "\`${secret}\`" || fail "admin_docs: README must name ${secret}"
+  grep -Fq "\`${secret}\`" <<< "$release_section" || fail "admin_docs: README must name ${secret}"
 done
 # shellcheck disable=SC2016
 grep -Fq 'Delete `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `DISPATCH_TOKEN` and `DISPATCH_REPO` from the repository secrets' "$readme" || fail "admin_docs: README must say to remove the repository-level secrets"

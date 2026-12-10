@@ -20,6 +20,11 @@
       "reason": "The report guard itself. It is a trusted pinned workflow that audits pull requests. It is not an author test of this process."
     },
     {
+      "workflow": ".github/workflows/a38-pr-event.yml",
+      "job": "event",
+      "reason": "Only names a pull request event so that the dfx pr guard runs through workflow_run. It is not an author test."
+    },
+    {
       "workflow": ".github/workflows/auto-release-pr.yaml",
       "job": "create-release-pr",
       "reason": "Opens the release pull requests develop -> staging and staging -> main after a push to develop or staging. It is housekeeping, not an author test."

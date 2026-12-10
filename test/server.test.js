@@ -102,6 +102,28 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function waitFor(check, ms) {
+  const until = Date.now() + ms;
+  while (!check() && Date.now() < until) await sleep(5);
+  return check();
+}
+
+// Records what is written to stderr (console.error included) and still passes it on.
+function captureStderr() {
+  const lines = [];
+  const write = process.stderr.write;
+  process.stderr.write = function captured(chunk, ...rest) {
+    lines.push(String(chunk));
+    return write.call(process.stderr, chunk, ...rest);
+  };
+  return {
+    lines,
+    restore() {
+      process.stderr.write = write;
+    },
+  };
+}
+
 function fakeRes() {
   return {
     headersSent: false,
@@ -1033,7 +1055,12 @@ async function main() {
     const blockedProxy = fakeRes();
     blockedProxy.headersSent = true;
     proxy({ method: 'GET', url: '/v1/other', headers: {}, pipe() {} }, blockedProxy);
+    const deadLog = captureStderr();
     got = await request(port, 'PUT', '/v1/other', { n: 1 }, undefined, 0);
+    deadLog.restore();
+    if (!deadLog.lines.some((line) => line.includes('proxy error'))) {
+      fail('client_gone_quiet: a refused backend connection while the client waits must still log a proxy error');
+    }
     if (got.status !== 503) fail('unknown_forward dead backend');
     if (!got.body.includes('backend-api unavailable')) fail('unknown_forward dead body');
     if (got.body.includes('not served')) fail('unknown dead backend must still be forwarded');
@@ -1069,6 +1096,35 @@ async function main() {
     got = await request(port, 'GET', '/v1/coin');
     if (got.status !== 503 || got.body.indexOf('not served') < 0) fail('hanging backend must not be contacted');
     if (heldHang.length !== 0) fail('hanging backend must receive no client request');
+
+    // client_gone_quiet: clients that leave while the backend has not answered yet.
+    const goneLog = captureStderr();
+    const goneGet = http.request({ hostname: '127.0.0.1', port, path: '/v1/other', method: 'GET' });
+    goneGet.on('error', () => {});
+    goneGet.end();
+    const goneGetForwarded = await waitFor(() => heldHang.length === 1, 1000);
+    goneGet.destroy();
+    const goneBody = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/v1/other',
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'content-length': 10 },
+    });
+    goneBody.on('error', () => {});
+    goneBody.write('{"n"');
+    const goneBodyForwarded = await waitFor(() => heldHang.length === 2, 1000);
+    goneBody.destroy();
+    for (const c of heldHang) c.resume();
+    const upstreamCut = await waitFor(() => heldHang.every((c) => c.destroyed), 1000);
+    await sleep(20);
+    goneLog.restore();
+    if (!goneGetForwarded || !goneBodyForwarded) fail('client_gone_quiet: both requests must reach the hanging backend');
+    if (!upstreamCut) fail('client_gone_quiet: a client that leaves must cut the upstream request');
+    if (goneLog.lines.some((line) => line.includes('proxy error'))) {
+      fail('client_gone_quiet: a client that left before the backend answered must not log a proxy error');
+    }
+
     await refreshSwagger();
     for (const c of heldHang) c.destroy();
     await close(hang);

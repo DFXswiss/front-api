@@ -21,13 +21,14 @@ jobs:
   create-release-pr:
     name: Create Release PR
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The auto-release-pr group may queue one run behind another: 4 + 4 minutes.
+    timeout-minutes: 4
     env:
       # head:base, in the order of the release path
       PAIRS: 'develop:staging staging:main'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
