@@ -228,6 +228,15 @@ grep -Fq 'A pull request held Ready whose newest `test` check is skipped must no
 grep -Fxq '    types: [opened, synchronize, reopened]' "$test_wf" || fail "ci_start_rule: test.yml pull_request types must be exactly opened, synchronize, reopened"
 grep -Fxq '    branches: [staging, main]' "$test_wf" || fail "ci_start_rule: test.yml runs on pull requests only into staging and main"
 grep -Fq 'No CI before Review 1.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state no CI before Review 1"
+# The second, narrow exception (owner decision): Release source branch runs
+# fail closed on a non-release pull request into staging or main.
+narrow='a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds'
+grep -Fq '   The two exceptions are in item 5.' "$contrib" || fail "ci_start_rule: CONTRIBUTING item 1 must point to the two exceptions"
+grep -Fq "   - Second, narrow exception (owner decision): ${narrow})." "$contrib" || fail "ci_start_rule: CONTRIBUTING item 5 must state the second, narrow exception"
+grep -Fq "item 5: ${narrow}; limit 5)." "$contrib" || fail "ci_start_rule: 'What still runs before Review 1' must name the second, narrow exception"
+# It fails in its first step, before any checkout (the order is pinned).
+first_step=$(awk '/^    steps:$/ { s = 1; next } s && /^      - name: / { sub(/^      - name: /, ""); print; exit }' "$repo_root/.github/workflows/release-source-branch.yml")
+[ "$first_step" = 'Reject any head other than the previous branch of the release path' ] || fail "ci_start_rule: Release source branch must reject a wrong head in its first step, before checkout"
 grep -Fq 'counts qualifies, not only those of the platform: the title starts with' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the gate accepts every Review 1 comment the guard counts"
 grep -Fq 'prefix `First review with ` or `Erster Review mit ` (any reviewer)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the title prefixes of the gate"
 grep -Fq 'gh workflow run ci-after-review-1.yml -f pr=<number>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual gate command"
