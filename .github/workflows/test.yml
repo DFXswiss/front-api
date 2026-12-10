@@ -1,22 +1,31 @@
 name: test
 
+# Light CI (CONTRIBUTING.md, CI start rule): the unit and pin tests of this
+# process, no service container, database, browser or Docker build. A
+# draft pull request without the label `ci` starts no job; the label `ci` or a
+# pull request that is not a draft starts this light check. No label starts a
+# heavy suite; this repository has none of its own.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   push:
     branches: [develop, staging, main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# One group per pull request or pushed branch, never per commit: a newer
-# commit of a pull request or a newer push to the same branch cancels the
-# older run. The run of the head is never cancelled and never queued.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # One group per pull request (or pushed ref): a newer commit cancels the run of the older one at once.
+  # A `labeled` event for another label gets a group of its own, so it cancels nothing.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   test:
+    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`;
+    # a `labeled` event only for the label `ci`.
+    if: github.event_name != 'pull_request' || ((!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || github.event.label.name == 'ci'))
     runs-on: ubuntu-latest
     # A lean check. The guard does not follow this run (no workflow_run);
     # 3 + 3 + 3 minutes stays under ten in any order.

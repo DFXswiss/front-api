@@ -12,6 +12,7 @@
 #   contributing pointer names the config files        contributing
 #   the standard document is not copied into this repo no_copy
 #   hosted runners, job time limits, pinned actions    ci_workflows
+#   CI start rule: light, control, deploy, gate, groups ci_start_rule
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
@@ -180,12 +181,26 @@ for file in "${workflows[@]}"; do
 done
 grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
 # A newer commit cancels every run of the older one, for pull_request and push:
-# one group per workflow and pull request or branch, never per commit.
+# one group per workflow and pull request or branch, never per commit. In
+# test.yml a `labeled` event for a label other than `ci` gets a group of its
+# own (CI start rule), so it cancels nothing.
 for file in "$test_wf" "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_root/.github/workflows/release-source-branch.yml"; do
   base=$(basename "$file")
   grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older run"
-  grep -Fxq "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}" "$file" || fail "ci_workflows: ${base}: the group must be the workflow and the pull request or branch"
+  if [ "$file" = "$test_wf" ]; then
+    group="  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}\${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-label-{0}', github.run_id) || '' }}"
+  else
+    group="  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}"
+  fi
+  grep -Fxq "$group" "$file" || fail "ci_workflows: ${base}: the group must be the workflow and the pull request or branch"
 done
+# ci_start_rule: the CI start rule (CONTRIBUTING.md), parsed with a YAML
+# parser by test/ci-start-rule.test.js.
+if [ ! -d "$repo_root/node_modules/yaml" ]; then
+  (cd "$repo_root" && npm ci --no-audit --no-fund) || fail "ci_start_rule: npm ci failed"
+fi
+node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/ci-start-rule.test.js failed"
+grep -Fq '### CI start rule' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the CI start rule"
 if grep -Fq 'github.sha' "$test_wf"; then
   fail "ci_workflows: test.yml: a group per commit never cancels the run of an older commit"
 fi

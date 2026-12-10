@@ -32,6 +32,9 @@ on:
     workflows: ["a38 pr event"]
     types: [completed]
 
+# Control workflow, serialized by design (CONTRIBUTING.md, CI start rule): one
+# queue per head and one for the sweep, never cancelled, so no guard decision
+# is lost. It checks out and tests nothing.
 concurrency:
   group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.event.issue.number || github.event.inputs.pr || github.run_id) }}
   cancel-in-progress: false

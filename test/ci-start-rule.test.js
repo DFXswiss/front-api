@@ -1,0 +1,186 @@
+'use strict';
+// Enforcement of the CI start rule (CONTRIBUTING.md, CI start rule), arm
+// ci_start_rule of test/test-a38-guard.sh. It parses every workflow with a
+// YAML parser and fails when:
+//   a) a job outside the LIGHT, CONTROL and DEPLOY lists below can start on an
+//      automatic trigger (anything but workflow_dispatch and workflow_call);
+//   b) a light job has services, a container or a Docker build/compose step;
+//   c) a job of a pull_request(_target) workflow outside CONTROL lacks the
+//      exact draft/label gate, or the pull_request types are not listed or
+//      include more than the five the rule allows;
+//   d) a workflow on pull_request(_target) or push outside DEPLOY and the
+//      named serialized control workflows lacks a cancelling concurrency group
+//      keyed by the pull request number and the ref;
+//   e) a workflow outside CONTROL has schedule or workflow_run, or an if:
+//      names a label other than `ci` (no `ci:full`).
+// A new heavy suite is a workflow with `on: workflow_dispatch` (and
+// workflow_call) only; it needs no entry here.
+
+const fs = require('fs');
+const path = require('path');
+const YAML = require('yaml');
+
+const repoRoot = path.resolve(__dirname, '..');
+const workflowDir = path.join(repoRoot, '.github', 'workflows');
+
+// file:job. Light: format, lint, types, build, unit tests without any service,
+// normally under five minutes on the runner.
+const LIGHT = new Set(['test.yml:test']);
+// Control workflows run no build and no test of the change.
+const CONTROL = new Set([
+  'a38-guard.yml:guard',
+  'a38-pr-event.yml:event',
+  'release-source-branch.yml:release-source',
+  'auto-release-pr.yaml:create-release-pr',
+]);
+// Deploy workflows keep their serialization and never cancel a publish.
+const DEPLOY = new Set([
+  'front-api-dev.yaml:build-and-push',
+  'front-api-stg.yaml:build-and-push',
+  'front-api-prd.yaml:build-and-push',
+]);
+// Control workflows serialized by design (cancel-in-progress: false), exempt
+// from rule d: the guard queues its events per head and sweeps alone; the
+// release automation must not cancel a run that is opening a pull request.
+const SERIALIZED_CONTROL = new Set(['a38-guard.yml', 'auto-release-pr.yaml']);
+
+const MANUAL_TRIGGERS = new Set(['workflow_dispatch', 'workflow_call']);
+const PR_TRIGGERS = ['pull_request', 'pull_request_target'];
+const ALLOWED_PR_TYPES = ['opened', 'synchronize', 'reopened', 'ready_for_review', 'labeled'];
+const GATE =
+  "github.event_name != 'pull_request' || ((!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')) && (github.event.action != 'labeled' || github.event.label.name == 'ci'))";
+
+const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
+const fileOf = (key) => key.split(':')[0];
+
+function triggersOf(workflow) {
+  // YAML 1.1 parsers read `on` as true; the yaml package reads 1.2, keep both.
+  const on = workflow.on ?? workflow[true];
+  if (typeof on === 'string') return { [on]: null };
+  if (Array.isArray(on)) return Object.fromEntries(on.map((t) => [t, null]));
+  return on ?? {};
+}
+
+function isDockerStep(step) {
+  const uses = String(step.uses ?? '');
+  const run = String(step.run ?? '');
+  return /^docker\//.test(uses) || /\bdocker(\s+(build|buildx|compose|run)|-compose)\b/.test(run);
+}
+
+function labelNamesIn(expression) {
+  const text = String(expression);
+  const names = [];
+  for (const m of text.matchAll(/label\.name\s*[!=]=\s*'([^']*)'/g)) names.push(m[1]);
+  for (const m of text.matchAll(/labels\.\*\.name\s*,\s*'([^']*)'/g)) names.push(m[1]);
+  for (const m of text.matchAll(/'([^']*)'\s*[!=]=\s*github\.event\.label\.name/g)) names.push(m[1]);
+  return names;
+}
+
+function check(dir) {
+  const problems = [];
+  const fail = (rule, message) => problems.push(`${rule}) ${message}`);
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .sort();
+  if (files.length === 0) fail('a', 'no workflow found');
+
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(dir, file), 'utf8');
+    const workflow = YAML.parse(text) ?? {};
+    const triggers = triggersOf(workflow);
+    const triggerNames = Object.keys(triggers);
+    const automatic = triggerNames.filter((t) => !MANUAL_TRIGGERS.has(t));
+    const prTriggers = PR_TRIGGERS.filter((t) => t in triggers);
+    const jobs = workflow.jobs ?? {};
+    const jobKeys = Object.keys(jobs).map((job) => `${file}:${job}`);
+    const isControl = jobKeys.length > 0 && jobKeys.every((k) => CONTROL.has(k));
+    const isDeploy = jobKeys.length > 0 && jobKeys.every((k) => DEPLOY.has(k));
+
+    // a) only listed jobs may start by themselves
+    if (automatic.length > 0) {
+      for (const key of jobKeys) {
+        if (!LIGHT.has(key) && !CONTROL.has(key) && !DEPLOY.has(key)) {
+          fail('a', `${key} is not light, control or deploy but starts on ${automatic.join(', ')}; a heavy suite is workflow_dispatch/workflow_call only`);
+        }
+      }
+    }
+
+    // b) a light job uses no service, container or Docker build
+    for (const [job, body] of Object.entries(jobs)) {
+      if (!LIGHT.has(`${file}:${job}`)) continue;
+      if (body.services) fail('b', `${file}:${job} is light but has services`);
+      if (body.container) fail('b', `${file}:${job} is light but runs in a container`);
+      for (const step of body.steps ?? []) {
+        if (isDockerStep(step)) fail('b', `${file}:${job} is light but builds or runs Docker (${step.name ?? step.uses ?? step.run})`);
+      }
+    }
+
+    // c) pull request workflows: explicit types and the exact gate on every job
+    if (prTriggers.length > 0 && !isControl) {
+      for (const trigger of prTriggers) {
+        const types = triggers[trigger]?.types;
+        if (!Array.isArray(types) || types.length === 0) {
+          fail('c', `${file}: ${trigger} must list its types explicitly`);
+          continue;
+        }
+        const extra = types.filter((t) => !ALLOWED_PR_TYPES.includes(t));
+        if (extra.length > 0) fail('c', `${file}: ${trigger} types ${extra.join(', ')} are not allowed`);
+      }
+      for (const [job, body] of Object.entries(jobs)) {
+        if (CONTROL.has(`${file}:${job}`)) continue;
+        if (normalise(body.if ?? '') !== normalise(GATE)) {
+          fail('c', `${file}:${job} lacks the draft/label gate of the CI start rule`);
+        }
+      }
+    }
+
+    // d) a newer commit cancels the older run
+    const needsGroup = (prTriggers.length > 0 || 'push' in triggers) && !isDeploy && !SERIALIZED_CONTROL.has(file);
+    if (needsGroup) {
+      const concurrency = workflow.concurrency;
+      const group = typeof concurrency === 'string' ? concurrency : concurrency?.group;
+      const cancels = typeof concurrency === 'object' && concurrency?.['cancel-in-progress'] === true;
+      if (!group) {
+        fail('d', `${file} has no workflow concurrency group`);
+      } else {
+        if (prTriggers.length > 0 && !String(group).includes('github.event.pull_request.number')) {
+          fail('d', `${file}: the concurrency group must be keyed by github.event.pull_request.number`);
+        }
+        if (!String(group).includes('github.ref')) fail('d', `${file}: the concurrency group must be keyed by github.ref`);
+      }
+      if (!cancels) fail('d', `${file}: concurrency must have cancel-in-progress: true`);
+    }
+
+    // e) no schedule or workflow_run outside control, no label but `ci`
+    for (const trigger of ['schedule', 'workflow_run']) {
+      if (trigger in triggers && !isControl) fail('e', `${file} starts on ${trigger} but is no control workflow`);
+    }
+    if (/ci:full/i.test(text)) fail('e', `${file} names ci:full; no label starts a heavy suite`);
+    for (const [job, body] of Object.entries(jobs)) {
+      const conditions = [body.if, ...(body.steps ?? []).map((s) => s.if)].filter((c) => c !== undefined);
+      for (const condition of conditions) {
+        for (const name of labelNamesIn(condition)) {
+          if (name.toLowerCase() !== 'ci') fail('e', `${file}:${job} tests the label '${name}'; only the label ci is allowed`);
+        }
+      }
+    }
+  }
+
+  // every listed workflow exists, so no list entry outlives its file
+  for (const key of [...LIGHT, ...CONTROL, ...DEPLOY]) {
+    if (!files.includes(fileOf(key))) fail('a', `${key} is listed but ${fileOf(key)} does not exist`);
+  }
+  return problems;
+}
+
+module.exports = { check, GATE, LIGHT, CONTROL, DEPLOY, SERIALIZED_CONTROL };
+
+if (require.main === module) {
+  const problems = check(process.argv[2] ?? workflowDir);
+  if (problems.length > 0) {
+    for (const p of problems) console.error(`FAIL: ci_start_rule: ${p}`);
+    process.exit(1);
+  }
+  console.log('ok front-api ci start rule');
+}
