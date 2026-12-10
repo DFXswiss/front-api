@@ -340,6 +340,21 @@ function check(dir) {
         ) {
           fail('b', `${key}: the first step must be '${LIGHT_HEAD_STEP}' with ${LIGHT_HEAD_CHECK} and exit 1, before any checkout`);
         }
+        // Exactly name, env and run: continue-on-error (also as an
+        // expression), shell, timeout-minutes or working-directory could turn
+        // its failure into a pass or keep it from running as written.
+        const keys = Object.keys(first).sort();
+        if (JSON.stringify(keys) !== JSON.stringify(['env', 'name', 'run'])) {
+          fail('b', `${key}: the first step must have exactly the keys env, name and run (found ${keys.join(', ')})`);
+        }
+        for (const refused of ['continue-on-error', 'shell', 'timeout-minutes', 'working-directory']) {
+          if (refused in first) fail('b', `${key}: the first step must not set ${refused}`);
+        }
+        // A job that continues on error would turn the failed first step into a pass.
+        if ('continue-on-error' in body) fail('b', `${key} must not set continue-on-error`);
+        // defaults.run.shell (job or workflow) would replace the shell of the first step.
+        if ('defaults' in body) fail('b', `${key} must not set defaults`);
+        if ('defaults' in workflow) fail('b', `${file} must not set defaults (they reach the first step of ${key})`);
       }
       if (body.services) fail('b', `${key} is ${kind} but has services`);
       if (body.container) fail('b', `${key} is ${kind} but runs in a container`);
@@ -811,6 +826,14 @@ const MUTATIONS = [
   { id: 'light-dispatch-skips-older-head', file: 'test.yml', from: "      || github.event_name == 'workflow_dispatch'\n", to: "      || (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)\n", rule: 'c' },
   { id: 'light-head-step-renamed', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: '      - name: Check the head\n', rule: 'b' },
   { id: 'light-head-step-after-checkout', file: 'test.yml', from: '    steps:\n      - name: Require', to: '    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - name: Require', rule: 'b' },
+  { id: 'light-head-step-continue-on-error', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: '      - name: Require the dispatched head to be the branch head\n        continue-on-error: true\n', rule: 'b' },
+  { id: 'light-head-step-continue-on-error-expr', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: "      - name: Require the dispatched head to be the branch head\n        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}\n", rule: 'b' },
+  { id: 'light-head-step-shell', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: "      - name: Require the dispatched head to be the branch head\n        shell: 'true {0}'\n", rule: 'b' },
+  { id: 'light-head-step-timeout', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: '      - name: Require the dispatched head to be the branch head\n        timeout-minutes: 1\n', rule: 'b' },
+  { id: 'light-head-step-working-directory', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: '      - name: Require the dispatched head to be the branch head\n        working-directory: /tmp\n', rule: 'b' },
+  { id: 'light-job-continue-on-error', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    continue-on-error: true\n', rule: 'b' },
+  { id: 'light-job-defaults-shell', file: 'test.yml', from: '    timeout-minutes: 3\n', to: "    timeout-minutes: 3\n    defaults:\n      run:\n        shell: 'true {0}'\n", rule: 'b' },
+  { id: 'light-workflow-defaults-shell', file: 'test.yml', from: '\njobs:\n', to: "\ndefaults:\n  run:\n    shell: 'true {0}'\n\njobs:\n", rule: 'b' },
   { id: 'light-head-step-if', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: "      - name: Require the dispatched head to be the branch head\n        if: inputs.head != ''\n", rule: 'b' },
   { id: 'light-no-fork-check', file: 'test.yml', from: "|| (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ", to: "|| (github.event_name == 'pull_request' && ", rule: 'c' },
   { id: 'light-any-head', file: 'test.yml', from: "github.event.pull_request.head.ref == 'develop'", to: "github.event.pull_request.head.ref != ''", rule: 'c' },

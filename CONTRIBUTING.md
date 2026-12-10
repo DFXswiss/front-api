@@ -235,7 +235,8 @@ branches, for a release pull request (base `staging` with head `develop`, or
 base `main` with head `staging`, head repository this repository) and for a
 dispatch. Its first step, `Require the dispatched head to be the branch head`,
 runs before any checkout and fails a dispatch whose `inputs.head` is not
-`github.sha`. Its group is one string
+`github.sha`. That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.
+Its group is one string
 per head branch, a release pull request keyed by its number and a fork pull
 request by its number (so a fork branch named like a branch of this
 repository never cancels its runs). A pull request whose head is `develop`, `staging` or `main` is keyed by its number as well (`branch-pr-<number>`), so its close never cancels the push run of that branch:
