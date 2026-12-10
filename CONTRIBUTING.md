@@ -119,11 +119,12 @@ comment on a pull request that holds `<!-- A38-REVIEW:v1 -->` and the title
 prefix `First review with ` or `Erster Review mit ` (any reviewer) and the
 text `"defects":0` (exactly so, without spaces), and whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`; every other comment gives a
 skipped job (no runner). `CONTRIBUTOR` is in that list because an organization member with private membership shows as `CONTRIBUTOR`; the association alone never counts, the poster's permission does.
+Platform App allowlist: a comment of the platform App `dfx-agent[bot]` (user type `Bot`) also counts, in the gate's and the guard's job condition and in the gate's job without the collaborator permission read, because that App authors pull requests and posts their Review 1 and local CI report comments (the guard counts only the author's review comments) and is no collaborator. Any other bot is refused, also one whose association is `CONTRIBUTOR`.
 The job checks out
 nothing and runs no pull request code: with `gh api` it reads the pull
 request and the comment, rejects a second run, and checks that the comment's JSON names the current
 head with 0 defects, that the pull request is open, that its head is a branch
-of this repository and, on a draft, that it carries the label `ci`. Before it counts the comment it reads the poster's permission (`gh api repos/<repo>/collaborators/<login>/permission`); only `write`, `maintain` or `admin` count, otherwise it logs a notice and dispatches nothing.
+of this repository and, on a draft, that it carries the label `ci`. Before it counts the comment it reads the poster's permission (`gh api repos/<repo>/collaborators/<login>/permission`); only `write`, `maintain` or `admin` count, otherwise it logs a notice and dispatches nothing. It decides on the `permission` field of that answer, so a custom repository role on the write base counts and a role named like write on a read base does not.
 Then it
 starts every light workflow on the head branch with
 `gh workflow run <file> --ref <head branch> -f pr=<number> -f head=<head sha>`
@@ -186,7 +187,7 @@ feature branch and the close of a pull request start `cancel older test run`, wh
 schedule sweep of all open pull requests at minutes 17 and 47 of each hour
 (limit 45).
 
-Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for trusted A38 review and local-report comments, as part of the review process, not as CI of the change.
+Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for A38 review and local-report comments of a human poster with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of the platform App `dfx-agent[bot]`, as part of the review process, not as CI of the change. The association does not make a comment count: the gate counts a human poster's Review 1 comment only after the write check (`permission` `admin`, `maintain` or `write`).
 The guard runs (limit 3) for a comment by `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`
 that carries `<!-- A38-REVIEW:v1 -->` or the local CI report marker
 `<!-- DFX-LOCAL-CI:v1 -->`; such a comment may come before Review 1 (a review
@@ -236,6 +237,7 @@ base `main` with head `staging`, head repository this repository) and for a
 dispatch. Its first step, `Require the dispatched head to be the branch head`,
 runs before any checkout and fails a dispatch whose `inputs.head` is not
 `github.sha`. That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.
+No later step of a light job runs after a failed step: a step condition with `always()`, `failure()` or `cancelled()` (also `!cancelled()`) is refused, except a cleanup step listed exactly in `test/ci-start-rule.test.js` (none today).
 Its group is one string
 per head branch, a release pull request keyed by its number and a fork pull
 request by its number (so a fork branch named like a branch of this

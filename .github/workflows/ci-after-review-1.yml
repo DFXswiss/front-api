@@ -9,8 +9,11 @@ name: ci after review 1
 # names its reviewer, the platform `Review session <ID>`), the text
 # "defects":0, and whose author is OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR
 # (a private organization member shows as CONTRIBUTOR; every other comment
-# gives a skipped job). Inside, the poster's permission on this repository
-# must be write, maintain or admin, else the comment does not count. It
+# gives a skipped job), or that the platform App dfx-agent[bot] posted (type
+# Bot; it posts the Review 1 of the pull requests it authors). Inside, a
+# human poster's permission on this repository must be write, maintain or
+# admin, else the comment does not count; the App needs none. Any other bot
+# is refused. It
 # checks out nothing and runs no pull request code: it reads the pull request
 # and the comment with the API, and when the comment's JSON names the current
 # head with 0 defects and is no second run (no lane conformity-b or logic-b,
@@ -41,7 +44,7 @@ jobs:
     name: ci after review 1
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && contains(github.event.comment.body, '"defects":0') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && contains(github.event.comment.body, '"defects":0') && ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -86,21 +89,28 @@ jobs:
           while IFS= read -r comment_json; do
             body=$(jq -r '.body' <<<"$comment_json")
             login=$(jq -r '.login' <<<"$comment_json")
+            user_type=$(jq -r '.type' <<<"$comment_json")
             heads=$(grep -oE '"head"[[:space:]]*:[[:space:]]*"[0-9a-f]{40}"' <<<"$body" | grep -oE '[0-9a-f]{40}' | sort -u || true)
             defects=$(grep -oE '"defects"[[:space:]]*:[[:space:]]*[0-9]+' <<<"$body" | grep -oE '[0-9]+$' | sort -u || true)
             # A second run (lanes conformity-b/logic-b, blocks_merge) is no Review 1.
             second_run=$(grep -cE '"id"[[:space:]]*:[[:space:]]*"(conformity|logic)-b"|"blocks_merge"[[:space:]]*:' <<<"$body" || true)
             if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ] && [ "$second_run" = "0" ]; then
+              # A platform App of the allowlist (selected below by login and
+              # type Bot) is no collaborator: it counts without a permission read.
+              if [ "$user_type" = "Bot" ]; then
+                found=yes
+                break
+              fi
               # The author association does not show a private organization
               # membership (CONTRIBUTOR): the poster's permission decides.
-              permission=$(gh api "repos/${REPO}/collaborators/${login}/permission" --jq '[.permission, .role_name] | map(select(. == "admin" or . == "maintain" or . == "write")) | length')
+              permission=$(gh api "repos/${REPO}/collaborators/${login}/permission" --jq '[.permission] | map(select(. == "admin" or . == "maintain" or . == "write")) | length')
               if [ "$permission" -gt 0 ]; then
                 found=yes
                 break
               fi
               echo "::notice::The Review 1 comment of ${login} names ${head_sha}, but ${login} has no write, maintain or admin permission; it does not count."
             fi
-          done < <(jq -c '.[] | select((.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR") and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))) | {login: .user.login, body: .body}' "$workdir/comments.json")
+          done < <(jq -c '.[] | select(((.user.type != "Bot" and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR")) or (.user.type == "Bot" and .user.login == "dfx-agent[bot]")) and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))) | {login: .user.login, type: .user.type, body: .body}' "$workdir/comments.json")
           if [ -z "$found" ]; then
             echo "::notice::No Review 1 comment of a poster with write permission names the current head ${head_sha} of #${PR} with 0 defects; nothing dispatched."
             exit 0

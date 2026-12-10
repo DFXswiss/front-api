@@ -244,11 +244,22 @@ if grep -Eq 'refs/heads/fork-pr-|--ref fork-pr-' "$contrib"; then
   fail "ci_start_rule: CONTRIBUTING must not document pushing a fork head into this repository and dispatching it"
 fi
 # The comment runs of the review process (guard and gate).
-grep -Fq 'Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for trusted A38 review and local-report comments, as part of the review process, not as CI of the change.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the comment runs of the review process"
+grep -Fq 'Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for A38 review and local-report comments of a human poster with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of the platform App `dfx-agent[bot]`, as part of the review process, not as CI of the change. The association does not make a comment count: the gate counts a human poster'"'"'s Review 1 comment only after the write check (`permission` `admin`, `maintain` or `write`).' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the comment runs of the review process"
 grep -Fq 'text `"defects":0` (exactly so, without spaces)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the defects text of the gate condition"
 # Private organization members (CONTRIBUTOR) and the permission check.
 grep -Fq '`CONTRIBUTOR` is in that list because an organization member with private membership shows as `CONTRIBUTOR`; the association alone never counts, the poster'"'"'s permission does.' "$contrib" || fail "ci_start_rule: CONTRIBUTOR must be explained as a private member whose permission decides"
 grep -Fq 'Before it counts the comment it reads the poster'"'"'s permission (`gh api repos/<repo>/collaborators/<login>/permission`); only `write`, `maintain` or `admin` count, otherwise it logs a notice and dispatches nothing.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the gate's permission check"
+grep -Fq 'No later step of a light job runs after a failed step: a step condition with `always()`, `failure()` or `cancelled()` (also `!cancelled()`) is refused' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse later steps that run after a failure"
+# The write check decides on the permission field (custom roles on the write base count).
+grep -Fq 'It decides on the `permission` field of that answer, so a custom repository role on the write base counts and a role named like write on a read base does not.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the write check decides on the permission field"
+# (no pipe into grep -q: with pipefail its early exit would hide the match)
+ci_rule_text=$(awk '/^### CI start rule$/ { on = 1 } /^## Git & PRs$/ { on = 0 } on' "$contrib")
+if grep -Eiq '\btrusted\b[^.]*\b(comment|comments|commenter|poster|posters|author|authors)\b' <<<"$ci_rule_text"; then
+  fail "ci_start_rule: CONTRIBUTING must not call the comments trusted without naming the write check"
+fi
+# The platform App allowlist: dfx-agent[bot] counts without a permission read, any other bot is refused.
+grep -Fq 'Platform App allowlist: a comment of the platform App `dfx-agent[bot]` (user type `Bot`) also counts' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the platform App allowlist"
+grep -Fq 'Any other bot is refused, also one whose association is `CONTRIBUTOR`.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say any other bot is refused"
 # Fail closed on the race: a dispatch of an older head is red, never skipped.
 grep -Fq 'A dispatch is never skipped, because a skipped required check counts as passed.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say a dispatch is never skipped"
 grep -Fq 'When the branch moved between the gate'"'"'s check and the dispatch (`inputs.head` is not `github.sha`), the first step of `test`, before any checkout, fails the run: "the branch moved after the gate'"'"'s check; post Review 1 for the new head".' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state how the race fails closed"

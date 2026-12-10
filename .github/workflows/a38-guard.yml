@@ -47,14 +47,15 @@ jobs:
     # runner only for a comment that carries a marker it consumes (the Review
     # comment <!-- A38-REVIEW:v1 --> or the local CI report
     # <!-- DFX-LOCAL-CI:v1 -->) by OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR
-    # (a private organization member shows as CONTRIBUTOR), and for the
+    # (a private organization member shows as CONTRIBUTOR; no bot by that
+    # way) or by the platform App dfx-agent[bot] (type Bot), and for the
     # successful event signal of a release pull request of this repository.
     # The schedule sweep and a dispatch by a person always run. Every other
     # comment (also the guard's own) gives a skipped job, before the job-level
     # concurrency below, so it never replaces a waiting guard run.
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'a38 pr event' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))
     # Control workflow, serialized by design (CONTRIBUTING.md, CI start rule):
     # one queue per head and one for the sweep, never cancelled, so no guard
