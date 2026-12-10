@@ -12,6 +12,7 @@
 #   contributing pointer names the config files        contributing
 #   the standard document is not copied into this repo no_copy
 #   hosted runners, job time limits, pinned actions    ci_workflows
+#   CI start rule: light, control, deploy, gate, groups ci_start_rule
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
 set -euo pipefail
@@ -186,6 +187,19 @@ for file in "$test_wf" "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_ro
   grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older run"
   grep -Fxq "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}" "$file" || fail "ci_workflows: ${base}: the group must be the workflow and the pull request or branch"
 done
+# ci_start_rule: the CI start rule (CONTRIBUTING.md), parsed with a YAML
+# parser by test/ci-start-rule.test.js.
+if [ ! -d "$repo_root/node_modules/yaml" ]; then
+  (cd "$repo_root" && npm ci --no-audit --no-fund) || fail "ci_start_rule: npm ci failed"
+fi
+node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/ci-start-rule.test.js failed"
+grep -Fq '### CI start rule' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the CI start rule"
+# A pull request held Ready by hand on the skipped draft run is not merged
+# (the guard's write hold; REVIEW.md item 2).
+grep -Fq 'A pull request held Ready whose newest `test` check is skipped must not be merged.' "$review" || fail "ci_start_rule: REVIEW.md must forbid merging a pull request held Ready on a skipped test"
+# Leaving draft starts no light run: no ready_for_review in the types of
+# test.yml (CONTRIBUTING.md, CI start rule).
+grep -Fxq '    types: [opened, synchronize, reopened, labeled]' "$test_wf" || fail "ci_start_rule: test.yml pull_request types must be exactly opened, synchronize, reopened, labeled"
 if grep -Fq 'github.sha' "$test_wf"; then
   fail "ci_workflows: test.yml: a group per commit never cancels the run of an older commit"
 fi

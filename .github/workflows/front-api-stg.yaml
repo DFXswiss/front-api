@@ -12,6 +12,8 @@ env:
   IMAGE: dfxswiss/front-api
   TAG: stg
 
+# Deploy workflow (CONTRIBUTING.md, CI start rule): serialized, never
+# cancelled; a newer push waits for the publish of the older one.
 concurrency:
   group: front-api-stg
   cancel-in-progress: false
