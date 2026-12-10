@@ -123,12 +123,20 @@ does start runs). The light job runs only when `head` is still the branch
 head (`inputs.head == github.sha`): a newer commit between the check and the
 dispatch skips it, and that commit needs its own Review 1 comment.
 
-A branch created before the gate existed still has the old light workflow,
-without the inputs `pr` and `head`; GitHub refuses the dispatch with HTTP 422
-`Unexpected inputs`. The gate then dispatches the same workflow once more
-without inputs and logs a notice that the branch predates the gate; the old
-workflow on that branch runs its job on `workflow_dispatch`. No merge of
-`develop` into such a branch is needed. Any other refusal fails the gate run.
+Before each dispatch the gate reads the light workflow file as the head has
+it (`gh api repos/<repo>/contents/.github/workflows/<file>?ref=<head sha>`),
+because a branch created before the gate still has the old light workflow,
+without the inputs `pr` and `head`, and GitHub refuses inputs a workflow does
+not declare (HTTP 422). It dispatches with `-f pr -f head` only when the
+`workflow_dispatch` block of that file declares both inputs; otherwise it
+dispatches without inputs and logs a notice that the branch predates the gate. The old
+light workflow of `develop` runs its job on a dispatch without inputs (its
+condition starts with `github.event_name != 'pull_request' ||`;
+`test/fixtures/test-yml-before-gate.yml` pins that file). A file without
+`workflow_dispatch`, or no file at the head, is skipped with a notice (a
+person starts that CI); any other failure to read the file or to dispatch
+fails the gate run. No merge of
+`develop` into such a branch is needed.
 
 **How to start CI on a pull request:**
 
@@ -235,7 +243,7 @@ required check name, the control steps and actions, the deploy and
 serialized control groups, and the earlier rules (no service, container,
 Docker, browser or workflow start outside the gate and the deploy notice; no
 schedule or `workflow_run` outside control; no label other than `ci`). It
-also runs the gate's shell against a fake `gh` (25 cases) and proves every
+also runs the gate's shell against a fake `gh` (29 cases), checks the fixture of the light workflow before the gate, and proves every
 rule with a mutation matrix: each mutation alone, on a copy of the
 workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new

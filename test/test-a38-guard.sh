@@ -236,7 +236,9 @@ grep -Fq 'gh workflow run ci-after-review-1.yml -f pr=<number>' "$contrib" || fa
 grep -Fq 'The order is binding on a draft: set the label `ci` first, then post the Review 1 comment.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the binding order label ci, then Review 1"
 grep -Fq 'If the order was reversed, a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<number>`) or posts the Review 1 comment again.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the remedy for the reversed order"
 # A branch created before the gate: one dispatch without inputs after HTTP 422.
-grep -Fq 'without inputs and logs a notice that the branch predates the gate' "$contrib" || fail "ci_start_rule: CONTRIBUTING must document the dispatch fallback for branches that predate the gate"
+grep -Fq 'dispatches without inputs and logs a notice that the branch predates the gate' "$contrib" || fail "ci_start_rule: CONTRIBUTING must document the dispatch fallback for branches that predate the gate"
+grep -Fq '(`gh api repos/<repo>/contents/.github/workflows/<file>?ref=<head sha>`)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the gate reads the light workflow at the head"
+grep -Fq '`workflow_dispatch`, or no file at the head, is skipped with a notice' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say a workflow without workflow_dispatch is skipped"
 grep -Fq '`develop` into such a branch is needed.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say that no develop merge is needed for an old branch"
 grep -Fq 'gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual light command"
 if grep -E '^  group:.*github\.sha' "$test_wf"; then

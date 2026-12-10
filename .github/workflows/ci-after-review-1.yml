@@ -99,17 +99,34 @@ jobs:
             echo "::notice::Pull request #${PR} is a draft without the label ci; nothing dispatched. Set ci, then run this workflow by hand for #${PR}."
             exit 0
           fi
+          # True when the workflow_dispatch block of a workflow file declares
+          # both inputs pr and head (comments ignored). The awk program is
+          # single-quoted on purpose.
+          # shellcheck disable=SC2016
+          inputs_awk='/^[[:space:]]*#/ { next } { match($0, /^[[:space:]]*/); ind = RLENGTH } NF && in_wd && ind <= wd_ind { in_wd = 0 } in_wd && $1 == "pr:" { pr = 1 } in_wd && $1 == "head:" { head = 1 } /^[[:space:]]*workflow_dispatch:/ { in_wd = 1; wd_ind = ind } END { exit !(pr && head) }'
           for wf in $LIGHT_WORKFLOWS; do
-            if out=$(gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha" 2>&1); then
+            # Read the light workflow as the head has it: a branch created
+            # before this gate has the old one, without inputs.
+            if ! gh api "repos/${REPO}/contents/.github/workflows/${wf}?ref=${head_sha}" >"$workdir/wf.json" 2>"$workdir/wf.err"; then
+              if grep -q 'HTTP 404' "$workdir/wf.err"; then
+                echo "::notice::${head_ref} has no .github/workflows/${wf} at ${head_sha}; ${wf} not dispatched."
+                continue
+              fi
+              cat "$workdir/wf.err" >&2
+              exit 1
+            fi
+            jq -r '.content' "$workdir/wf.json" | base64 -d >"$workdir/wf.yml"
+            if ! grep -Eq '^[^#]*\bworkflow_dispatch\b' "$workdir/wf.yml"; then
+              echo "::notice::${wf} on ${head_ref} at ${head_sha} has no workflow_dispatch; not dispatched, a person starts its CI."
+              continue
+            fi
+            if awk "$inputs_awk" "$workdir/wf.yml"; then
+              gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"
               echo "Dispatched ${wf} on ${head_ref} for ${head_sha} (#${PR})."
-            elif grep -q 'HTTP 422' <<<"$out" && grep -qi 'Unexpected inputs' <<<"$out"; then
-              # A branch created before this gate has the old light workflow
-              # without inputs; that workflow runs its job on workflow_dispatch.
-              echo "::notice::${head_ref} predates the gate: its ${wf} has no inputs pr and head; dispatched it without inputs."
+            else
+              # The old light workflow runs its job on workflow_dispatch.
+              echo "::notice::${head_ref} predates the gate: its ${wf} declares no inputs pr and head; dispatched it without inputs."
               gh workflow run "$wf" --repo "$REPO" --ref "$head_ref"
               echo "Dispatched ${wf} on ${head_ref} without inputs (#${PR})."
-            else
-              echo "$out" >&2
-              exit 1
             fi
           done
