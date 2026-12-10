@@ -191,6 +191,17 @@ for text in '@dfx.swiss/api-core' 'Blockchain values outside the enum' '## What 
 done
 grep -Fq '## Shared core package' "$repo_root/README.md" || fail "core_docs: README must describe the core package"
 grep -Fq 'packages/core/README.md' "$repo_root/README.md" || fail "core_docs: README must point to packages/core/README.md"
+# A mapper is not a whole route, and the upstream backend does not consume the package yet.
+if grep -Eiq 'same bytes|byte for byte|byte-for-byte|answer (those|these|the) routes with the same' "$repo_root/README.md"; then
+  fail "core_docs: README must not claim the routes answer with the same bytes"
+fi
+if grep -Eiq '(consume|consumes|use|uses) the same package' "$repo_root/README.md"; then
+  fail "core_docs: README must not say the processes consume the package already"
+fi
+for text in "The mappers reproduce the JSON of the upstream backend's mappers." 'A mapper is not a whole route' 'This process uses its country and language entities and mappers for the database routes (see Database routes); the upstream backend is planned to consume it.'; do
+  grep -Fq "$text" "$repo_root/README.md" || fail "core_docs: README must say: ${text}"
+done
+grep -Fq 'A mapper is not a whole route.' "$core_readme" || fail "core_docs: packages/core/README.md must say a mapper is not a whole route"
 
 # core_build: test/test-server.sh runs this suite as its arm core_package, so
 # the test job and npm test run it.
