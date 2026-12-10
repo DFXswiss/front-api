@@ -237,6 +237,13 @@ fi
 # The comment runs of the review process (guard and gate).
 grep -Fq 'Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for trusted A38 review and local-report comments, as part of the review process, not as CI of the change.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the comment runs of the review process"
 grep -Fq 'text `"defects":0` (exactly so, without spaces)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the defects text of the gate condition"
+# Private organization members (CONTRIBUTOR) and the permission check.
+grep -Fq '`CONTRIBUTOR` is in that list because an organization member with private membership shows as `CONTRIBUTOR`; the association alone never counts, the poster'"'"'s permission does.' "$contrib" || fail "ci_start_rule: CONTRIBUTOR must be explained as a private member whose permission decides"
+grep -Fq 'Before it counts the comment it reads the poster'"'"'s permission (`gh api repos/<repo>/collaborators/<login>/permission`); only `write`, `maintain` or `admin` count, otherwise it logs a notice and dispatches nothing.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the gate's permission check"
+# Fail closed on the race: a dispatch of an older head is red, never skipped.
+grep -Fq 'A dispatch is never skipped, because a skipped required check counts as passed.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say a dispatch is never skipped"
+grep -Fq 'When the branch moved between the gate'"'"'s check and the dispatch (`inputs.head` is not `github.sha`), the first step of `test`, before any checkout, fails the run: "the branch moved after the gate'"'"'s check; post Review 1 for the new head".' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state how the race fails closed"
+grep -Fq 'This costs seconds of a runner only in that race; the newer commit needs its own Review 1 comment.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the cost of the race"
 # Old branches: when the required check would never run, and the remedy.
 grep -Fq 'Only a branch whose light workflow at the head has no `workflow_dispatch` (or no light workflow at all) never gets the required check `test`: the gate skips it with a notice.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say when an old branch never gets the required check"
 grep -Fq "For such a branch the owner's order is to take \`develop\` into it once (a merge of \`develop\`); after that the gate dispatches as usual." "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the remedy for such an old branch"

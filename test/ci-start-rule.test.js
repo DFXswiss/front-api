@@ -120,7 +120,13 @@ const RELEASE_PR =
   "github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.base.ref == 'staging' && github.event.pull_request.head.ref == 'develop') || (github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging'))";
 // The light job: push to a long-lived branch, a release pull request, or a
 // dispatch whose head is still the branch head.
-const LIGHT_IF = `(github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')) || (github.event_name == 'pull_request' && ${RELEASE_PR}) || (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)`;
+const LIGHT_IF = `(github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')) || (github.event_name == 'pull_request' && ${RELEASE_PR}) || github.event_name == 'workflow_dispatch'`;
+// A dispatch whose head is no longer the branch head is never skipped (a
+// skipped required check counts as passed): the first step of the light job,
+// before any checkout, fails it.
+const LIGHT_HEAD_STEP = 'Require the dispatched head to be the branch head';
+const LIGHT_HEAD_STEP_ENV = { EVENT_NAME: '${{ github.event_name }}', INPUT_HEAD: '${{ inputs.head }}', EVENT_SHA: '${{ github.sha }}' };
+const LIGHT_HEAD_CHECK = 'if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_HEAD" != "$EVENT_SHA" ]; then';
 // The event signal of the guard: release pull requests only.
 const RELEASE_ONLY_IF = {
   'a38-pr-event.yml:event': `github.event_name == 'pull_request' && ${RELEASE_PR}`,
@@ -129,7 +135,9 @@ const RELEASE_ONLY_IF = {
 // the required check that rejects a non-release pull request there; skipped, it
 // would count as passed.
 const RELEASE_FAIL_CLOSED = new Set(['release-source-branch.yml:release-source']);
-const TRUSTED_AUTHOR = `contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)`;
+// A private organization member shows as CONTRIBUTOR; the gate checks the
+// poster's permission inside its job.
+const TRUSTED_AUTHOR = `contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)`;
 const GATE_IF = `github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit ')) && contains(github.event.comment.body, '"defects":0') && ${TRUSTED_AUTHOR})`;
 const GUARD = 'a38-guard.yml:guard';
 const GUARD_IF = `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ${TRUSTED_AUTHOR}) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'a38 pr event' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))`;
@@ -151,7 +159,10 @@ const GATE_HEAD_CHECK = 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ] &
 // A second run (lanes conformity-b/logic-b, blocks_merge) is no Review 1.
 const GATE_SECOND_RUN = `second_run=$(grep -cE '"id"[[:space:]]*:[[:space:]]*"(conformity|logic)-b"|"blocks_merge"[[:space:]]*:' <<<"$body" || true)`;
 // The comments the script considers: trusted author, marker, first-review title of any reviewer.
-const GATE_SELECT = `done < <(jq -c '.[] | select((.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))) | .body' "$workdir/comments.json")`;
+const GATE_SELECT = `done < <(jq -c '.[] | select((.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR") and (.body | contains("<!-- A38-REVIEW:v1 -->")) and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))) | {login: .user.login, body: .body}' "$workdir/comments.json")`;
+// The poster of the Review 1 comment needs write, maintain or admin.
+const GATE_PERMISSION = `permission=$(gh api "repos/\${REPO}/collaborators/\${login}/permission" --jq '[.permission, .role_name] | map(select(. == "admin" or . == "maintain" or . == "write")) | length')`;
+const GATE_PERMISSION_CHECK = 'if [ "$permission" -gt 0 ]; then';
 const GATE_PERMISSIONS = { actions: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
 
 // h) The complete trigger set of every workflow, with its filters (push
@@ -310,6 +321,19 @@ function check(dir) {
             fail('b', `${key} is light but uses a browser or starts a service (${step.name ?? step.uses ?? step.run})`);
           }
         }
+        // the dispatched-head check is the first step, before any checkout
+        const first = (body.steps ?? [])[0] ?? {};
+        const lines = String(first.run ?? '').split('\n').map((l) => l.trim());
+        if (
+          first.name !== LIGHT_HEAD_STEP ||
+          first.uses !== undefined ||
+          first.if !== undefined ||
+          JSON.stringify(first.env ?? {}) !== JSON.stringify(LIGHT_HEAD_STEP_ENV) ||
+          !lines.includes(LIGHT_HEAD_CHECK) ||
+          !lines.includes('exit 1')
+        ) {
+          fail('b', `${key}: the first step must be '${LIGHT_HEAD_STEP}' with ${LIGHT_HEAD_CHECK} and exit 1, before any checkout`);
+        }
       }
       if (body.services) fail('b', `${key} is ${kind} but has services`);
       if (body.container) fail('b', `${key} is ${kind} but runs in a container`);
@@ -376,6 +400,9 @@ function check(dir) {
           if (!lines.includes(GATE_HEAD_CHECK)) fail('b', `${GATE} must keep the head check: ${GATE_HEAD_CHECK}`);
           if (!lines.includes(GATE_SECOND_RUN)) fail('b', `${GATE} must keep the second-run check: ${GATE_SECOND_RUN}`);
           if (!lines.includes(GATE_SELECT)) fail('b', `${GATE} must select comments exactly with: ${GATE_SELECT}`);
+          if (!lines.includes(GATE_PERMISSION) || !lines.includes(GATE_PERMISSION_CHECK)) {
+            fail('b', `${GATE} must check the poster's permission exactly with: ${GATE_PERMISSION} and ${GATE_PERMISSION_CHECK}`);
+          }
           if (/\/dispatches\b/.test(run)) fail('b', `${GATE} sends a dispatch event`);
         }
         const light = String(steps[0]?.env?.LIGHT_WORKFLOWS ?? '').split(/\s+/).filter(Boolean).sort();
@@ -586,7 +613,15 @@ const prJson = ({ state = 'open', draft = false, labels = [], repo = 'DFXswiss/f
   head: { sha: HEAD, ref: 'feature-x', repo: repo === null ? null : { full_name: repo } },
   labels: labels.map((name) => ({ name })),
 });
-const comment = (body, association = 'MEMBER') => ({ id: 77, body, author_association: association });
+const comment = (body, association = 'MEMBER', login = 'alice') => ({ id: 77, body, author_association: association, user: { login } });
+// Answers of the permission API per login (default: alice may write).
+const PERM = {
+  write: { permission: 'write', role_name: 'write' },
+  maintain: { permission: 'none', role_name: 'maintain' },
+  admin: { permission: 'admin', role_name: 'admin' },
+  read: { permission: 'read', role_name: 'read' },
+  triage: { permission: 'read', role_name: 'triage' },
+};
 const DISPATCH = `workflow run test.yml --repo DFXswiss/front-api --ref feature-x -f pr=5 -f head=${HEAD}`;
 const DISPATCH_OLD = 'workflow run test.yml --repo DFXswiss/front-api --ref feature-x';
 
@@ -604,7 +639,14 @@ const GATE_CASES = [
   { name: 'blocks_merge (second run) dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ extra: ',"blocks_merge":false' }))], dispatched: [] },
   { name: 'a second-run title dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ title: 'Second review with Review session 0193' }))], dispatched: [] },
   { name: 'no marker dispatches nothing', pr: prJson(), comments: [comment(reviewBody({ marker: false }))], dispatched: [] },
-  { name: 'an untrusted author dispatches nothing', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR')], dispatched: [] },
+  { name: 'an author association NONE dispatches nothing', pr: prJson(), comments: [comment(reviewBody(), 'NONE')], dispatched: [] },
+  { name: 'a private organization member (CONTRIBUTOR) with write dispatches', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR', 'bob')], perms: { bob: PERM.write }, dispatched: [DISPATCH] },
+  { name: 'a CONTRIBUTOR with read dispatches nothing and says why', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR', 'bob')], perms: { bob: PERM.read }, dispatched: [], stdout: /bob has no write, maintain or admin permission/ },
+  { name: 'a MEMBER with triage dispatches nothing', pr: prJson(), comments: [comment(reviewBody())], perms: { alice: PERM.triage }, dispatched: [] },
+  { name: 'a maintainer dispatches', pr: prJson(), comments: [comment(reviewBody())], perms: { alice: PERM.maintain }, dispatched: [DISPATCH] },
+  { name: 'an admin dispatches', pr: prJson(), comments: [comment(reviewBody(), 'OWNER')], perms: { alice: PERM.admin }, dispatched: [DISPATCH] },
+  { name: 'a failed permission read fails the gate', pr: prJson(), comments: [comment(reviewBody(), 'MEMBER', 'ghost')], perms: {}, dispatched: [], exit: 1 },
+  { name: 'a manual run skips a review without permission and finds one with it', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR', 'carol'), comment(reviewBody())], perms: { carol: PERM.read, alice: PERM.write }, manual: true, dispatched: [DISPATCH] },
   { name: 'a draft without ci dispatches nothing', pr: prJson({ draft: true, labels: ['bug'] }), comments: [comment(reviewBody())], dispatched: [] },
   { name: 'a draft with CI dispatches', pr: prJson({ draft: true, labels: ['CI'] }), comments: [comment(reviewBody())], dispatched: [DISPATCH] },
   { name: 'a closed pull request dispatches nothing', pr: prJson({ state: 'closed' }), comments: [comment(reviewBody())], dispatched: [] },
@@ -650,6 +692,14 @@ if [ "$1" = workflow ]; then
   echo "$*" >>"$FAKE_DIR/dispatch.log"
   exit 0
 fi
+if [ "$1" = api ] && [[ "$2" == repos/DFXswiss/front-api/collaborators/*/permission ]]; then
+  # The permission API: perm-<login>.json, or 404 for an unknown login.
+  login=\${2#repos/DFXswiss/front-api/collaborators/}
+  login=\${login%/permission}
+  [ -f "$FAKE_DIR/perm-$login.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+  if [ "\${3:-}" = --jq ]; then jq -r "$4" "$FAKE_DIR/perm-$login.json"; else cat "$FAKE_DIR/perm-$login.json"; fi
+  exit 0
+fi
 if [ "$1" = api ]; then
   case "$*" in
     "api repos/DFXswiss/front-api/contents/.github/workflows/test.yml?ref=$FAKE_HEAD")
@@ -680,6 +730,9 @@ function runGateCases(dir) {
     fs.writeFileSync(path.join(fake, 'comment.json'), JSON.stringify(c.comments[c.comments.length - 1] ?? {}));
     // the paginated answer comes as one array per page
     fs.writeFileSync(path.join(fake, 'comments.json'), c.comments.map((x) => JSON.stringify([x])).join('\n'));
+    for (const [login, answer] of Object.entries(c.perms ?? { alice: PERM.write })) {
+      fs.writeFileSync(path.join(fake, `perm-${login}.json`), JSON.stringify(answer));
+    }
     // the contents API answers base64 with line breaks, like GitHub
     const wfText =
       c.wf === 'before-gate' ? fs.readFileSync(BEFORE_GATE_FIXTURE, 'utf8') : WORKFLOW_TEXTS[c.wf] ?? fs.readFileSync(path.join(dir, LIGHT_FILES[0]), 'utf8');
@@ -732,7 +785,10 @@ const MUTATIONS = [
   { id: 'light-pr-develop', file: 'test.yml', from: '    branches: [staging, main]\n', to: '    branches: [staging, main, develop]\n', rule: 'c' },
   { id: 'light-pr-target', file: 'test.yml', from: 'on:\n', to: 'on:\n  pull_request_target:\n    branches: [staging, main]\n', rule: 'c' },
   { id: 'light-issue-comment', file: 'test.yml', from: 'on:\n', to: 'on:\n  issue_comment:\n    types: [created]\n', rule: 'c' },
-  { id: 'light-no-head-check', file: 'test.yml', from: "(github.event_name == 'workflow_dispatch' && inputs.head == github.sha)", to: "github.event_name == 'workflow_dispatch'", rule: 'c' },
+  { id: 'light-dispatch-skips-older-head', file: 'test.yml', from: "      || github.event_name == 'workflow_dispatch'\n", to: "      || (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)\n", rule: 'c' },
+  { id: 'light-head-step-renamed', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: '      - name: Check the head\n', rule: 'b' },
+  { id: 'light-head-step-after-checkout', file: 'test.yml', from: '    steps:\n      - name: Require', to: '    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - name: Require', rule: 'b' },
+  { id: 'light-head-step-if', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: "      - name: Require the dispatched head to be the branch head\n        if: inputs.head != ''\n", rule: 'b' },
   { id: 'light-no-fork-check', file: 'test.yml', from: "|| (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ", to: "|| (github.event_name == 'pull_request' && ", rule: 'c' },
   { id: 'light-any-head', file: 'test.yml', from: "github.event.pull_request.head.ref == 'develop'", to: "github.event.pull_request.head.ref != ''", rule: 'c' },
   { id: 'light-no-head-input', file: 'test.yml', from: '      head:\n', to: '      sha:\n', rule: 'a' },
@@ -752,7 +808,14 @@ const MUTATIONS = [
   { id: 'canceller-branches', file: 'cancel-light-test.yml', from: 'branches-ignore: [develop, staging, main]', to: 'branches-ignore: [develop, main]', rule: 'g' },
   { id: 'canceller-missing', file: 'cancel-light-test.yml', remove: true, rule: 'g' },
   // gate
-  { id: 'gate-any-author', file: GATE_FILE, from: ` && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
+  { id: 'gate-any-author', file: GATE_FILE, from: ` && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
+  { id: 'gate-permission-pin', file: GATE_FILE, from: 'collaborators/${login}/permission', to: 'collaborators/${GITHUB_ACTOR}/permission', rule: 'b' },
+  { id: 'gate-no-permission-check', file: GATE_FILE, from: 'if [ "$permission" -gt 0 ]; then', to: 'if true; then', gate: true },
+  { id: 'gate-permission-read', file: GATE_FILE, from: '. == "write"))', to: '. == "write" or . == "read" or . == "triage"))', gate: true },
+  { id: 'gate-permission-role-ignored', file: GATE_FILE, from: "--jq '[.permission, .role_name]", to: "--jq '[.permission]", gate: true },
+  { id: 'gate-script-no-contributor', file: GATE_FILE, from: ' or .author_association == "CONTRIBUTOR")', to: ')', gate: true },
+  { id: 'cond-gate-no-contributor', file: GATE_FILE, from: `"COLLABORATOR","CONTRIBUTOR"]`, to: `"COLLABORATOR"]`, cond: true },
+  { id: 'cond-guard-no-contributor', file: 'a38-guard.yml', from: `"COLLABORATOR","CONTRIBUTOR"]`, to: `"COLLABORATOR"]`, cond: true },
   { id: 'gate-no-defects-text', file: GATE_FILE, from: ` && contains(github.event.comment.body, '"defects":0')`, to: '', rule: 'c' },
   { id: 'gate-no-marker', file: GATE_FILE, from: "contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') && ", to: '', rule: 'c' },
   { id: 'gate-no-title', file: GATE_FILE, from: " && (contains(github.event.comment.body, 'First review with ') || contains(github.event.comment.body, 'Erster Review mit '))", to: '', rule: 'c' },
@@ -791,7 +854,7 @@ const MUTATIONS = [
   { id: 'gate-label-case', file: GATE_FILE, from: '.name | ascii_downcase == "ci"', to: '.name == "ci"', gate: true },
   { id: 'gate-no-state-check', file: GATE_FILE, from: 'if [ "$state" != "open" ]; then', to: 'if false; then', gate: true },
   { id: 'gate-no-fork-check', file: GATE_FILE, from: 'if [ "$head_repo" != "$REPO" ]; then', to: 'if false; then', gate: true },
-  { id: 'gate-script-any-author', file: GATE_FILE, from: '(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and ', to: '', gate: true },
+  { id: 'gate-script-any-author', file: GATE_FILE, from: '(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR") and ', to: '', gate: true },
   { id: 'gate-script-no-title', file: GATE_FILE, from: ' and ((.body | contains("First review with ")) or (.body | contains("Erster Review mit ")))', to: '', gate: true },
   { id: 'gate-script-no-marker', file: GATE_FILE, from: ' and (.body | contains("<!-- A38-REVIEW:v1 -->"))', to: '', gate: true },
   { id: 'gate-any-defects', file: GATE_FILE, from: '[ "$defects" = "0" ]', to: '[ -n "$defects" ]', gate: true },
@@ -803,7 +866,7 @@ const MUTATIONS = [
   { id: 'event-comment', file: 'a38-pr-event.yml', from: 'on:\n', to: 'on:\n  issue_comment:\n    types: [created]\n', rule: 'c' },
   { id: 'event-required-name', file: 'a38-pr-event.yml', from: '  event:\n', to: '  event:\n    name: Release source branch\n', rule: 'f' },
   { id: 'guard-no-if', file: 'a38-guard.yml', from: '    if: >-\n', to: '    xif: >-\n', rule: 'c' },
-  { id: 'guard-any-author', file: 'a38-guard.yml', from: ` && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
+  { id: 'guard-any-author', file: 'a38-guard.yml', from: ` && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
   { id: 'guard-any-comment', file: 'a38-guard.yml', from: "'<!-- DFX-LOCAL-CI:v1 -->'", to: "'<!--'", rule: 'c' },
   { id: 'guard-any-run', file: 'a38-guard.yml', from: " && github.event.workflow_run.conclusion == 'success'", to: '', rule: 'c' },
   { id: 'guard-follows-test', file: 'a38-guard.yml', from: 'workflows: ["a38 pr event"]', to: 'workflows: ["a38 pr event", "test"]', rule: 'c' },
@@ -824,7 +887,9 @@ const MUTATIONS = [
   { id: 'cond-gate-spaced-defects', file: GATE_FILE, from: `'"defects":0'`, to: `'"defects"'`, cond: true },
   { id: 'cond-gate-any-title', file: GATE_FILE, from: "contains(github.event.comment.body, 'First review with ')", to: "contains(github.event.comment.body, 'review')", cond: true },
   { id: 'cond-guard-any-association', file: 'a38-guard.yml', from: `, github.event.comment.author_association))`, to: `, 'MEMBER'))`, cond: true },
-  { id: 'cond-light-dispatch-any-head', file: 'test.yml', from: '(github.event_name == \'workflow_dispatch\' && inputs.head == github.sha)', to: "(github.event_name == 'workflow_dispatch')", cond: true },
+  { id: 'cond-light-head-step-no-exit', file: 'test.yml', from: "post Review 1 for the new head.\"\n            exit 1\n", to: "post Review 1 for the new head.\"\n", cond: true },
+  { id: 'cond-light-head-step-empty-only', file: 'test.yml', from: '[ "$INPUT_HEAD" != "$EVENT_SHA" ]', to: '[ -z "$INPUT_HEAD" ]', cond: true },
+  { id: 'cond-light-head-step-skips-dispatch', file: 'test.yml', from: '[ "$EVENT_NAME" = "workflow_dispatch" ] &&', to: '[ "$EVENT_NAME" = "push" ] &&', cond: true },
   { id: 'cond-group-no-fork-key', both: true, from: "github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr-{0}', github.event.pull_request.number) || ", to: '', cond: true },
   { id: 'cond-group-no-head-ref', both: true, from: ' || github.head_ref || github.ref_name }}', to: ' || github.ref_name }}', cond: true },
   { id: 'cond-group-release-by-branch', both: true, from: "github.base_ref != 'develop' && format('release-pr-{0}', github.event.pull_request.number)", to: "github.base_ref == 'never'", cond: true },
@@ -1021,7 +1086,9 @@ const CONDITION_CASES = [
   [GATE_FILE, 'gate', 'German title runs', commentEvent(reviewBody({ title: 'Erster Review mit Example Model 4.7' }))],
   [GATE_FILE, 'gate', 'second-run title is skipped', commentEvent(reviewBody({ title: 'Second review with Review session 1' })), false],
   [GATE_FILE, 'gate', 'no marker is skipped', commentEvent(reviewBody({ marker: false })), false],
-  [GATE_FILE, 'gate', 'a CONTRIBUTOR is skipped', commentEvent(reviewBody(), 'CONTRIBUTOR'), false],
+  [GATE_FILE, 'gate', 'a CONTRIBUTOR (private member) runs; the job checks the permission', commentEvent(reviewBody(), 'CONTRIBUTOR')],
+  [GATE_FILE, 'gate', 'an author association NONE is skipped', commentEvent(reviewBody(), 'NONE'), false],
+  [GATE_FILE, 'gate', 'a FIRST_TIME_CONTRIBUTOR is skipped', commentEvent(reviewBody(), 'FIRST_TIME_CONTRIBUTOR'), false],
   [GATE_FILE, 'gate', 'an issue is skipped', commentEvent(reviewBody(), 'MEMBER', false), false],
   [GATE_FILE, 'gate', 'a plain comment is skipped', commentEvent('looks good'), false],
   [GATE_FILE, 'gate', 'a manual run runs', { github: { event_name: 'workflow_dispatch' }, inputs: { pr: '5' } }],
@@ -1029,7 +1096,8 @@ const CONDITION_CASES = [
   ['a38-guard.yml', 'guard', 'a local report runs the guard', commentEvent('<!-- DFX-LOCAL-CI:v1 --> report')],
   ['a38-guard.yml', 'guard', "the guard's own comment is skipped", commentEvent('<!-- PR-GUARD:A38:v1 --> hi', 'NONE'), false],
   ['a38-guard.yml', 'guard', 'a plain comment is skipped', commentEvent('thanks'), false],
-  ['a38-guard.yml', 'guard', 'an untrusted report is skipped', commentEvent('<!-- DFX-LOCAL-CI:v1 -->', 'CONTRIBUTOR'), false],
+  ['a38-guard.yml', 'guard', 'a report of a private member (CONTRIBUTOR) runs the guard', commentEvent('<!-- DFX-LOCAL-CI:v1 -->', 'CONTRIBUTOR')],
+  ['a38-guard.yml', 'guard', 'an untrusted report is skipped', commentEvent('<!-- DFX-LOCAL-CI:v1 -->', 'NONE'), false],
   ['a38-guard.yml', 'guard', 'the release signal runs', workflowRunEvent('a38 pr event', 'success')],
   ['a38-guard.yml', 'guard', 'a skipped signal is skipped', workflowRunEvent('a38 pr event', 'skipped'), false],
   ['a38-guard.yml', 'guard', 'a signal of a feature head is skipped', workflowRunEvent('a38 pr event', 'success', 'feature-x'), false],
@@ -1037,8 +1105,8 @@ const CONDITION_CASES = [
   ['test.yml', 'test', 'push to develop runs', pushEvent('develop')],
   ['test.yml', 'test', 'push to a feature branch is skipped', pushEvent('feature-x'), false],
   ['test.yml', 'test', 'dispatch of the head runs', dispatchEvent('feature-x', HEAD)],
-  ['test.yml', 'test', 'dispatch of an older head is skipped', dispatchEvent('feature-x', OTHER), false],
-  ['test.yml', 'test', 'dispatch without head is skipped', dispatchEvent('feature-x', ''), false],
+  ['test.yml', 'test', 'dispatch of an older head runs (and fails in its first step, never skipped)', dispatchEvent('feature-x', OTHER)],
+  ['test.yml', 'test', 'dispatch without head runs (and fails in its first step)', dispatchEvent('feature-x', '')],
   ['test.yml', 'test', 'release pull request develop -> staging runs', prEvent('opened', { base: 'staging', head: 'develop' })],
   ['test.yml', 'test', 'release pull request staging -> main runs', prEvent('synchronize', { base: 'main', head: 'staging' })],
   ['test.yml', 'test', 'feature -> staging is skipped', prEvent('opened', { base: 'staging', head: 'feature-x' }), false],
@@ -1082,6 +1150,29 @@ function runConditionCases(dir) {
         if (group !== c.expected) failures.push(`${file} group for ${c.name}: ${group}, expected ${c.expected}`);
       } catch (error) {
         failures.push(`${file} group for ${c.name}: ${error.message}`);
+      }
+    }
+  }
+  // The first step of the light job, run with its env as GitHub sets it: a
+  // dispatch of an older head fails (red, never skipped); the rest passes.
+  const HEAD_STEP_CASES = [
+    ['dispatch of the branch head passes', dispatchEvent('feature-x', HEAD), 0],
+    ['dispatch of an older head fails', dispatchEvent('feature-x', OTHER), 1],
+    ['dispatch without head fails', dispatchEvent('feature-x', ''), 1],
+    ['push to develop passes', pushEvent('develop'), 0],
+    ['release pull request passes', prEvent('opened', { base: 'staging', head: 'develop' }), 0],
+  ];
+  for (const file of LIGHT_FILES) {
+    const job = Object.values(read(file).jobs ?? {})[0] ?? {};
+    const step = (job.steps ?? [])[0] ?? {};
+    for (const [name, context, expected] of HEAD_STEP_CASES) {
+      try {
+        const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, interpolate(v, context)]));
+        const result = spawnSync('bash', ['-c', String(step.run ?? '')], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+        if (result.status !== expected) failures.push(`${file} first step, ${name}: exit ${result.status}, expected ${expected}`);
+        if (expected === 1 && !/post Review 1 for the new head/.test(result.stdout)) failures.push(`${file} first step, ${name}: no error naming Review 1 for the new head`);
+      } catch (error) {
+        failures.push(`${file} first step, ${name}: ${error.message}`);
       }
     }
   }

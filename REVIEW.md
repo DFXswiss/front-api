@@ -28,8 +28,9 @@ helper round-trip over 100ms is a red job, not a review note.
   run until a Review 1 comment names its current head (a draft also needs the
   label `ci`); green means a real `success` run of `test` on the head as its
   newest `test` check, dispatched by the gate `ci after review 1` or started
-  by a person for that head. A `test` skipped because its branch moved after
-  the gate's check is no evidence either. A pull request held Ready whose newest `test` check is skipped must not be merged.
+  by a person for that head. A `test` that failed in its first step because
+  its branch moved after the gate's check is red, not a defect of the change:
+  that head needs its own Review 1 comment. A pull request held Ready whose newest `test` check is skipped must not be merged.
   It first gets a Review 1 comment for its head (or a person's dispatch of
   `test` for that head) and a real `success` run.
   A release pull request runs `test` on its head once a person approved its

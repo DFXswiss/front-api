@@ -101,7 +101,7 @@ workflow of this repository:
      the check runs there fail closed. Nothing else runs on it.
 
 A Review 1 comment for the head is an issue comment on the pull request by
-an author whose association is `OWNER`, `MEMBER` or `COLLABORATOR`, that
+an author with write, maintain or admin permission on this repository, that
 holds `<!-- A38-REVIEW:v1 -->`, a first-review title of any reviewer, and in
 its JSON `"head":"<40-hex>"` equal to the current head SHA of the pull
 request and `"defects":0` (exactly one head value and no other defects
@@ -117,18 +117,20 @@ review run names its reviewer (for example a model name), the platform names
 on every new issue comment, but its one job takes a runner only for a
 comment on a pull request that holds `<!-- A38-REVIEW:v1 -->` and the title
 prefix `First review with ` or `Erster Review mit ` (any reviewer) and the
-text `"defects":0` (exactly so, without spaces), and whose author is `OWNER`, `MEMBER` or `COLLABORATOR`; every other comment gives a
-skipped job (no runner). The job checks out
+text `"defects":0` (exactly so, without spaces), and whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`; every other comment gives a
+skipped job (no runner). `CONTRIBUTOR` is in that list because an organization member with private membership shows as `CONTRIBUTOR`; the association alone never counts, the poster's permission does.
+The job checks out
 nothing and runs no pull request code: with `gh api` it reads the pull
 request and the comment, rejects a second run, and checks that the comment's JSON names the current
 head with 0 defects, that the pull request is open, that its head is a branch
-of this repository and, on a draft, that it carries the label `ci`. Then it
+of this repository and, on a draft, that it carries the label `ci`. Before it counts the comment it reads the poster's permission (`gh api repos/<repo>/collaborators/<login>/permission`); only `write`, `maintain` or `admin` count, otherwise it logs a notice and dispatches nothing.
+Then it
 starts every light workflow on the head branch with
 `gh workflow run <file> --ref <head branch> -f pr=<number> -f head=<head sha>`
 (`GITHUB_TOKEN` with `actions: write`; a `workflow_dispatch` from that token
-does start runs). The light job runs only when `head` is still the branch
-head (`inputs.head == github.sha`): a newer commit between the check and the
-dispatch skips it, and that commit needs its own Review 1 comment.
+does start runs). A dispatch is never skipped, because a skipped required check counts as passed.
+When the branch moved between the gate's check and the dispatch (`inputs.head` is not `github.sha`), the first step of `test`, before any checkout, fails the run: "the branch moved after the gate's check; post Review 1 for the new head".
+This costs seconds of a runner only in that race; the newer commit needs its own Review 1 comment.
 
 Before each dispatch the gate reads the light workflow file as the head has
 it (`gh api repos/<repo>/contents/.github/workflows/<file>?ref=<head sha>`),
@@ -165,7 +167,7 @@ For such a branch the owner's order is to take `develop` into it once (a merge o
 - A person can also start a light workflow directly, without the gate:
   `gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>`
   (or Actions → `test` → Run workflow with those inputs). Without the
-  current head SHA as `head` the job is skipped.
+  current head SHA as `head` the job fails in its first step (never skipped).
 - A pull request from a fork gets no dispatch (its head branch is not in
   this repository). Its head is never pushed to a branch of this repository
   and never dispatched as it is: that would run the fork's workflows and
@@ -185,11 +187,11 @@ schedule sweep of all open pull requests at minutes 17 and 47 of each hour
 (limit 45).
 
 Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for trusted A38 review and local-report comments, as part of the review process, not as CI of the change.
-The guard runs (limit 3) for a comment by `OWNER`, `MEMBER` or `COLLABORATOR`
+The guard runs (limit 3) for a comment by `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`
 that carries `<!-- A38-REVIEW:v1 -->` or the local CI report marker
 `<!-- DFX-LOCAL-CI:v1 -->`; such a comment may come before Review 1 (a review
 comment with defects, a local report). The gate runs (limit 2) only for a
-comment by those authors that carries `<!-- A38-REVIEW:v1 -->`, a first-review
+comment by those authors (its job then checks the poster's write permission) that carries `<!-- A38-REVIEW:v1 -->`, a first-review
 title prefix and the text `"defects":0`. Neither checks out or runs code of
 the pull request; every other comment gives a skipped job (no runner).
 
@@ -201,7 +203,7 @@ Each workflow and its decision:
 | `ci after review 1` (`ci-after-review-1.yml`), gate | on a Review 1 comment (job skipped for every other comment) | new; dispatches the light workflows |
 | `cancel older test run` (`cancel-light-test.yml`), canceller | on the close of a pull request, and on a push to other branches; its job is always skipped (no runner) | new; enters the light group so a newer commit or the close cancels the light run |
 | `a38 pr event` (`a38-pr-event.yml`), control | release pull requests only | `pull_request` only into `staging` and `main`, and its job checks the release head; an ordinary pull request gets no run |
-| `dfx pr guard` (`a38-guard.yml`), control | comments with a marker it consumes by `OWNER`/`MEMBER`/`COLLABORATOR`; the event signal of a release pull request | job `if:` skips every other comment and every other `workflow_run`; its job-level concurrency keeps a skipped run out of the queue; schedule and dispatch stay |
+| `dfx pr guard` (`a38-guard.yml`), control | comments with a marker it consumes by `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR`; the event signal of a release pull request | job `if:` skips every other comment and every other `workflow_run`; its job-level concurrency keeps a skipped run out of the queue; schedule and dispatch stay |
 | `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | unchanged: it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (owner decision); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | unchanged |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | unchanged, serialization kept |
@@ -231,7 +233,9 @@ main]` and the types `opened, synchronize, reopened` only (no `labeled`, no
 `ready_for_review`). Its job condition is true only for a push to those
 branches, for a release pull request (base `staging` with head `develop`, or
 base `main` with head `staging`, head repository this repository) and for a
-dispatch whose `inputs.head` equals `github.sha`. Its group is one string
+dispatch. Its first step, `Require the dispatched head to be the branch head`,
+runs before any checkout and fails a dispatch whose `inputs.head` is not
+`github.sha`. Its group is one string
 per head branch, a release pull request keyed by its number and a fork pull
 request by its number (so a fork branch named like a branch of this
 repository never cancels its runs):
@@ -244,10 +248,11 @@ counts as passed). A new light workflow is added to the gate's
 `LIGHT_WORKFLOWS`, gets its own canceller and is listed in
 `test/ci-start-rule.test.js`.
 
-Known limit: when the gate's dispatch reaches a branch that moved after its
-check, the light job of the newer commit is skipped, and GitHub counts that
-skipped `test` as passing. It is no evidence (REVIEW.md item 2): that commit
-gets its own Review 1 comment, whose dispatch gives the real run.
+Fail closed on the race: when the gate's dispatch reaches a branch that moved
+after its check, `test` on the newer commit is red (its first step fails),
+never skipped, so it never counts as passed. That commit gets its own Review 1
+comment, whose dispatch gives the real run. A branch created before the gate
+still runs its old light workflow, which has no such step.
 
 `test/ci-start-rule.test.js` (arm `ci_start_rule` of
 `test/test-a38-guard.sh`) parses every workflow with a YAML parser and fails
@@ -276,7 +281,9 @@ It evaluates the job conditions of the gate, the guard, `test` and
 spaced `"defects": 0` gives a skipped gate job), and the light group of
 `test.yml` and its canceller (a push, a dispatch and the close of the pull
 request of one branch share one group; a release pull request and a fork
-pull request have their own). It also runs the gate's shell against a fake `gh` (29 cases), checks the fixture of the light workflow before the gate, and proves every
+pull request have their own). It runs the first step of `test` with the
+values GitHub sets (a dispatch of an older or no head fails, a dispatch of
+the branch head, a push and a release pull request pass). It also runs the gate's shell against a fake `gh` (36 cases, among them a private member with write permission, a poster with read or triage, and a failed permission read), checks the fixture of the light workflow before the gate, and proves every
 rule with a mutation matrix: each mutation alone, on a copy of the
 workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new

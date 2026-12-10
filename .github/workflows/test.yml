@@ -39,17 +39,29 @@ concurrency:
 jobs:
   test:
     # CI start rule (CONTRIBUTING.md): a push to develop, staging or main, a
-    # release pull request, or a dispatch whose head is still the branch head
-    # (a newer commit between the gate's check and the dispatch skips it).
+    # release pull request, or a dispatch. A dispatch whose head is no longer
+    # the branch head (a newer commit between the gate's check and the
+    # dispatch) is never skipped, because a skipped required check counts as
+    # passed: the first step fails it, before any checkout.
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main'))
       || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.base.ref == 'staging' && github.event.pull_request.head.ref == 'develop') || (github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')))
-      || (github.event_name == 'workflow_dispatch' && inputs.head == github.sha)
+      || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     # A lean check. The guard does not follow this run (no workflow_run);
     # the gate (2) + 3 stays under ten minutes.
     timeout-minutes: 3
     steps:
+      - name: Require the dispatched head to be the branch head
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_HEAD: ${{ inputs.head }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_HEAD" != "$EVENT_SHA" ]; then
+            echo "::error::The branch moved after the gate's check (dispatched for '${INPUT_HEAD}', branch head ${EVENT_SHA}); post Review 1 for the new head."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
