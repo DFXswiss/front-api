@@ -6,8 +6,11 @@
 //      automatic trigger (anything but workflow_dispatch and workflow_call),
 //      or a light workflow starts on anything but pull_request, push to
 //      listed long-lived branches, workflow_dispatch and workflow_call;
-//   b) a light or control job (or a deploy job on pull requests) has
-//      services, a container or a Docker build/compose step, or a control job
+//   b) a light, control or deploy job has services or a container, a light
+//      or control job (or a deploy job on pull requests) has a Docker
+//      build/compose step, any of them runs `gh workflow run`, `gh run
+//      rerun` or a dispatch (except the image-published notice of a deploy
+//      job) or calls a local workflow outside the light set, or a control job
 //      has other steps than its listed ones, a build/test command (npm, npx,
 //      node, yarn, pnpm, make, docker, bash test/) or an unlisted action;
 //      every light workflow also has workflow_dispatch and push (rule a);
@@ -15,8 +18,11 @@
 //      exact draft/label gate, or the pull_request types are not listed or
 //      are not exactly the five the rule names;
 //   d) a workflow on pull_request(_target) or push outside DEPLOY and the
-//      named serialized control workflows lacks a cancelling concurrency group
-//      keyed by the pull request number and the ref, or a DEPLOY or
+//      named serialized control workflows lacks cancel-in-progress true and
+//      the group exactly `${{ github.workflow }}-${{
+//      github.event.pull_request.number || github.ref }}` (pull request
+//      workflows) or `${{ github.workflow }}-${{ github.ref }}` (push only),
+//      control workflows included, or a DEPLOY or
 //      serialized control workflow cancels (front-api-stg and
 //      auto-release-pr keep their fixed groups with cancel-in-progress false);
 //   e) a workflow outside CONTROL has schedule or workflow_run, or an if:
@@ -34,6 +40,7 @@ const workflowDir = path.join(repoRoot, '.github', 'workflows');
 // file:job. Light: format, lint, types, build, unit tests without any service,
 // normally under five minutes on the runner.
 const LIGHT = new Set(['test.yml:test']);
+const LIGHT_FILES = new Set([...LIGHT].map((k) => k.split(':')[0]));
 // Control workflows run no build and no test of the change.
 const CONTROL = new Set([
   'a38-guard.yml:guard',
@@ -58,6 +65,14 @@ const CONTROL_STEPS = {
 const CONTROL_ACTIONS = ['actions/checkout', 'DFXswiss/agent/.github/actions/a38-guard'];
 // A control step never installs, builds, tests or runs a container.
 const BUILD_OR_TEST_COMMAND = /(^|[\s;&|(`$])(npm|npx|node|yarn|pnpm|make|docker|docker-compose)(\s|$)|bash\s+(\.\/)?test\//m;
+// No automatically started job starts another workflow run.
+const START_WORKFLOW_COMMAND = /\bgh\s+(workflow\s+run|run\s+rerun)\b/;
+// The one dispatch allowed: a deploy job tells the deployment environment
+// that its image is published (a repository_dispatch into another
+// repository, no CI run of this repository).
+const DEPLOY_NOTIFY = /-f\s+event_type=image-published\b/;
+const PR_GROUP = '${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}';
+const PUSH_GROUP = '${{ github.workflow }}-${{ github.ref }}';
 // Deploy workflows keep their serialization and never cancel a publish.
 const DEPLOY = new Set([
   'front-api-dev.yaml:build-and-push',
@@ -142,16 +157,31 @@ function check(dir) {
       }
     }
 
-    // b) a light job, a control job and a deploy job on pull requests use no
-    //    service, container or Docker build
+    // b) no light, control or deploy job uses a service or a container;
+    //    Docker only where a deploy job builds its image (and not on pull
+    //    requests). No such job starts another workflow or calls a local
+    //    reusable workflow outside the light set.
     for (const [job, body] of Object.entries(jobs)) {
       const key = `${file}:${job}`;
-      const kind = LIGHT.has(key) ? 'light' : CONTROL.has(key) ? 'control' : DEPLOY.has(key) && prTriggers.length > 0 ? 'deploy on pull requests' : null;
+      const kind = LIGHT.has(key) ? 'light' : CONTROL.has(key) ? 'control' : DEPLOY.has(key) ? 'deploy' : null;
       if (kind === null) continue;
       if (body.services) fail('b', `${key} is ${kind} but has services`);
       if (body.container) fail('b', `${key} is ${kind} but runs in a container`);
+      const dockerAllowed = kind === 'deploy' && prTriggers.length === 0;
+      if (typeof body.uses === 'string' && body.uses.startsWith('./') && !LIGHT_FILES.has(path.basename(body.uses))) {
+        fail('b', `${key} is ${kind} but calls the local workflow ${body.uses}, which is not light`);
+      }
       for (const step of body.steps ?? []) {
-        if (isDockerStep(step)) fail('b', `${key} is ${kind} but builds or runs Docker (${step.name ?? step.uses ?? step.run})`);
+        const label = step.name ?? step.uses ?? step.run;
+        if (isDockerStep(step) && !dockerAllowed) fail('b', `${key} is ${kind} but builds or runs Docker (${label})`);
+        if (typeof step.uses === 'string' && step.uses.startsWith('./.github/workflows/')) {
+          fail('b', `${key} is ${kind} but uses the local workflow ${step.uses}`);
+        }
+        const run = String(step.run ?? '');
+        if (START_WORKFLOW_COMMAND.test(run)) fail('b', `${key} is ${kind} but starts a workflow run (${label})`);
+        if (/\/dispatches\b/.test(run) && !(kind === 'deploy' && DEPLOY_NOTIFY.test(run))) {
+          fail('b', `${key} is ${kind} but sends a dispatch event (${label})`);
+        }
       }
     }
 
@@ -238,19 +268,18 @@ function check(dir) {
       }
     }
 
-    // d) a newer commit cancels the older run
+    // d) a newer commit cancels the older run: exactly one group per pull
+    //    request or pushed ref, also for control workflows
     const needsGroup = (prTriggers.length > 0 || 'push' in triggers) && !isDeploy && !SERIALIZED_CONTROL.has(file);
     if (needsGroup) {
       const concurrency = workflow.concurrency;
       const group = typeof concurrency === 'string' ? concurrency : concurrency?.group;
       const cancels = typeof concurrency === 'object' && concurrency?.['cancel-in-progress'] === true;
+      const expected = prTriggers.length > 0 ? PR_GROUP : PUSH_GROUP;
       if (!group) {
         fail('d', `${file} has no workflow concurrency group`);
-      } else {
-        if (prTriggers.length > 0 && !String(group).includes('github.event.pull_request.number')) {
-          fail('d', `${file}: the concurrency group must be keyed by github.event.pull_request.number`);
-        }
-        if (!String(group).includes('github.ref')) fail('d', `${file}: the concurrency group must be keyed by github.ref`);
+      } else if (normalise(group) !== expected) {
+        fail('d', `${file}: the concurrency group must be exactly ${expected}`);
       }
       if (!cancels) fail('d', `${file}: concurrency must have cancel-in-progress: true`);
     }

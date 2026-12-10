@@ -148,11 +148,20 @@ becomes the newest suite. `test/ci-start-rule.test.js` (arm `ci_start_rule` of
 on a job outside its light, control and deploy lists that starts by itself,
 on a light workflow with a trigger other than `pull_request`, `push` with
 listed branches out of `develop`, `staging` and `main`, `workflow_dispatch`
-and `workflow_call`, or without `workflow_dispatch` or `push`, on a light or
-control job with services, a container or a Docker build, on a control job
-whose steps differ from its listed steps or that runs npm, npx, node, yarn,
-pnpm, make, docker or `bash test/` or uses an unlisted action, on a missing gate or pull request types other than exactly the five
-above, on a missing cancelling group, on a deploy or serialized control
+and `workflow_call`, or without `workflow_dispatch` or `push`, on a light,
+control or deploy job with services or a container, on a Docker build
+outside the image build of a deploy job, on a light, control or deploy job
+that starts another workflow run (`gh workflow run`, `gh run rerun`, a
+dispatch other than the image-published notice of a deploy job, a local
+workflow outside the light set), on a control job whose steps differ from
+its listed steps or that runs npm, npx, node, yarn, pnpm, make, docker or
+`bash test/` or uses an unlisted action, on a missing gate or pull request
+types other than exactly the five above, on a concurrency group of a
+workflow that is not deploy or serialized control other than exactly
+`${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}`
+(pull request workflows, control included) or
+`${{ github.workflow }}-${{ github.ref }}` (push only) with
+`cancel-in-progress: true`, on a deploy or serialized control
 workflow that cancels (`front-api STG` keeps group `front-api-stg` and
 `Auto Release PR` group `auto-release-pr`, both with
 `cancel-in-progress: false`), and on a
