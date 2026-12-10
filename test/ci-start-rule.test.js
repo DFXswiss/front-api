@@ -307,6 +307,8 @@ const STEP_CONDITION_CASES = [
 // Cleanup steps of a light job that may run after a failure, exactly
 // ({ name, if }); the light job test has none.
 const LIGHT_CLEANUP_STEPS = { 'test.yml:test': [] };
+// The exact workflow- and job-level env of each light job (none today).
+const LIGHT_ENV = { 'test.yml:test': { workflow: {}, job: {} } };
 const LIGHT_HEAD_CHECK ='if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_HEAD" != "$EVENT_SHA" ]; then';
 // The event signal of the guard: release pull requests only.
 const RELEASE_ONLY_IF = {
@@ -540,6 +542,16 @@ function check(dir) {
         // defaults.run.shell (job or workflow) would replace the shell of the first step.
         if ('defaults' in body) fail('b', `${key} must not set defaults`);
         if ('defaults' in workflow) fail('b', `${file} must not set defaults (they reach the first step of ${key})`);
+        // Inherited env reaches the first step too (BASH_ENV, ENV, SHELLOPTS,
+        // BASHOPTS, BASH_FUNC_*, PATH, ...): workflow and job env must be
+        // exactly the pinned maps (names and values).
+        const pinnedEnv = LIGHT_ENV[key] ?? { workflow: {}, job: {} };
+        if (JSON.stringify(workflow.env ?? {}) !== JSON.stringify(pinnedEnv.workflow)) {
+          fail('b', `${file}: workflow env ${JSON.stringify(workflow.env ?? {})} must be exactly ${JSON.stringify(pinnedEnv.workflow)} (it reaches the first step of ${key})`);
+        }
+        if (JSON.stringify(body.env ?? {}) !== JSON.stringify(pinnedEnv.job)) {
+          fail('b', `${key}: job env ${JSON.stringify(body.env ?? {})} must be exactly ${JSON.stringify(pinnedEnv.job)} (it reaches the first step)`);
+        }
         // No later step runs after the failed first step: always(), failure()
         // or (!)cancelled() in a step condition are refused, except a cleanup
         // step listed exactly in LIGHT_CLEANUP_STEPS (none today).
@@ -1080,6 +1092,15 @@ const MUTATIONS = [
   { id: 'light-step-cancelled', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: cancelled()\n', rule: 'b' },
   { id: 'light-step-plain-condition-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: github.event_name == 'push'\n", allowed: true },
   { id: 'light-checkout-always', file: 'test.yml', from: '        with:\n          persist-credentials: false\n', to: "        if: always()\n        with:\n          persist-credentials: false\n", rule: 'b' },
+  // inherited env that reaches the first step
+  { id: 'light-workflow-env-bash-env', file: 'test.yml', from: '\njobs:\n', to: "\nenv:\n  BASH_ENV: /tmp/x\n\njobs:\n", rule: 'b' },
+  { id: 'light-job-env-bash-env', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    env:\n      BASH_ENV: /tmp/x\n', rule: 'b' },
+  { id: 'light-workflow-env-path', file: 'test.yml', from: '\njobs:\n', to: "\nenv:\n  PATH: /tmp/fake-bin\n\njobs:\n", rule: 'b' },
+  { id: 'light-job-env-path', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    env:\n      PATH: /tmp/fake-bin\n', rule: 'b' },
+  { id: 'light-job-env-shellopts', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    env:\n      SHELLOPTS: errexit\n', rule: 'b' },
+  { id: 'light-job-env-bash-func', file: 'test.yml', from: '    timeout-minutes: 3\n', to: "    timeout-minutes: 3\n    env:\n      'BASH_FUNC_exit%%': '() { :; }'\n", rule: 'b' },
+  { id: 'light-workflow-env-extra', file: 'test.yml', from: '\njobs:\n', to: "\nenv:\n  FOO: bar\n\njobs:\n", rule: 'b' },
+  { id: 'light-job-env-extra', file: 'test.yml', from: '    timeout-minutes: 3\n', to: '    timeout-minutes: 3\n    env:\n      FOO: bar\n', rule: 'b' },
   { id: 'light-head-step-if', file: 'test.yml', from: '      - name: Require the dispatched head to be the branch head\n', to: "      - name: Require the dispatched head to be the branch head\n        if: inputs.head != ''\n", rule: 'b' },
   { id: 'light-no-fork-check', file: 'test.yml', from: "|| (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ", to: "|| (github.event_name == 'pull_request' && ", rule: 'c' },
   { id: 'light-any-head', file: 'test.yml', from: "github.event.pull_request.head.ref == 'develop'", to: "github.event.pull_request.head.ref != ''", rule: 'c' },
