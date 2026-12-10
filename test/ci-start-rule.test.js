@@ -225,18 +225,36 @@ function runExpressionCases() {
 const STATUS_FUNCTION = /\b(success|failure|always|cancelled)\s*\(/i;
 function stepConditionAllowed(condition) {
   if (condition === undefined || typeof condition === 'boolean' || typeof condition === 'number') return true;
-  const text = String(condition).trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
-  // After the one outer ${{ }} is removed, any ${{ or }} left (also inside a
-  // string) makes GitHub's template reader split the value into format(...),
-  // which drops the implicit success() && and runs the step: refused.
+  // No trim: GitHub keeps text outside a template. A value with ${{ is read as
+  // an expression only when it is exactly ${{ ... }} with nothing before or
+  // after (not even a space or the newline of a block scalar); otherwise the
+  // template reader makes it format(...), which drops the implicit
+  // success() && and runs the step: refused.
+  const raw = String(condition);
+  let text = raw;
+  if (raw.includes('${{')) {
+    const whole = /^\$\{\{([\s\S]*)\}\}$/.exec(raw);
+    if (!whole) return false;
+    text = whole[1];
+  }
+  // Any ${{ or }} left after that one outer template (also inside a string)
+  // makes the template reader split the value the same way: refused.
   if (/\$\{\{|\}\}/.test(text)) return false;
-  if (!STATUS_FUNCTION.test(text)) return true;
   let tokens;
   try {
     tokens = tokenize(text);
   } catch {
     return false;
   }
+  // Unbalanced parentheses are refused.
+  let balance = 0;
+  for (const t of tokens) {
+    if (t.type === 'op' && t.value === '(') balance += 1;
+    if (t.type === 'op' && t.value === ')') balance -= 1;
+    if (balance < 0) return false;
+  }
+  if (balance !== 0) return false;
+  if (!STATUS_FUNCTION.test(text)) return true;
   const isCall = (ts, name) => ts.length === 3 && ts[0].type === 'word' && ts[0].value.toLowerCase() === name && ts[1].value === '(' && ts[2].value === ')';
   // strip parentheses that enclose the whole expression
   const enclosed = (ts) => {
@@ -303,6 +321,20 @@ const STEP_CONDITION_CASES = [
   ["github.ref == 'a}}b'", false],
   ['${{ success() }} && ${{ always() }}', false],
   ["${{ success() && github.ref == 'refs/heads/main' }}", true],
+  // text outside the one template (GitHub keeps it: format(...), no success() &&)
+  ['${{ success() }} ', false],
+  [' ${{ success() }}', false],
+  ['${{ success() }}\n', false],
+  ['\n${{ success() }}', false],
+  ["x${{ success() }}", false],
+  // unbalanced parentheses
+  ["success() && (github.ref == 'x'", false],
+  ["success() && github.ref == 'x')", false],
+  ['((success())', false],
+  ["github.ref == 'x')", false],
+  // whitespace around a plain expression is no template text
+  ['success()\n', true],
+  [' success() ', true],
 ];
 // Cleanup steps of a light job that may run after a failure, exactly
 // ({ name, if }); the light job test has none.
@@ -1085,6 +1117,12 @@ const MUTATIONS = [
   { id: 'light-step-template-compare', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && github.ref != '${{ always() }}'\n", rule: 'b' },
   { id: 'light-step-template-inner', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && 'x${{ failure() }}y'\n", rule: 'b' },
   { id: 'light-step-template-no-status', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: \"'${{ github.ref }}' == 'refs/heads/main'\"\n", rule: 'b' },
+  // text outside the one template, and unbalanced parentheses
+  { id: 'light-step-template-trailing-space', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: "${{ success() }} "\n', rule: 'b' },
+  { id: 'light-step-template-leading-space', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: " ${{ success() }}"\n', rule: 'b' },
+  { id: 'light-step-template-block-scalar', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: |\n          ${{ success() }}\n', rule: 'b' },
+  { id: 'light-step-unbalanced-parens', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && (github.ref == 'x'\n", rule: 'b' },
+  { id: 'light-step-template-exact-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: ${{ success() }}\n', allowed: true },
   { id: 'light-step-success-and-group-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: "      - run: bash test/test-server.sh\n        if: success() && (github.ref == 'refs/heads/main' || always())\n", allowed: true },
   // allowed: these conditions cannot be true after a failed step
   { id: 'light-step-success-allowed', file: 'test.yml', from: '      - run: bash test/test-server.sh\n', to: '      - run: bash test/test-server.sh\n        if: success()\n', allowed: true },
