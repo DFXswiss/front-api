@@ -2104,7 +2104,8 @@ if (require.main === module) {
   if (problems.length === 0 && process.argv[2] === undefined) {
     const { failures, rows } = runMutations(dir);
     problems.push(...failures.map((p) => `ci_start_rule: ${p}`));
-    if (process.env.CI_START_RULE_MATRIX) for (const row of rows) console.log(row);
+    // one line per row: a row message can contain a newline (a block-scalar condition)
+    if (process.env.CI_START_RULE_MATRIX) for (const row of rows) console.log(row.replace(/\n/g, '\\n'));
   }
   if (problems.length > 0) {
     for (const p of problems) console.error(`FAIL: ${p}`);

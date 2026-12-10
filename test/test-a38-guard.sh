@@ -309,6 +309,10 @@ grep -Fq 'whose poster is a human (user type not `Bot`) with the author associat
 grep -Fq 'The guard runs (limit 3) for a comment of a human poster with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of the platform App `dfx-agent[bot]` (user type `Bot`, any association),' "$contrib" || fail "ci_start_rule: the comment-run paragraph must name both poster kinds"
 grep -Fq 'The association never admits a bot: GitHub gives an App or bot account the association `CONTRIBUTOR` once one of its commits is on the default branch' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say a bot can have the association CONTRIBUTOR and is never admitted by it"
 grep -Fq '`renovate[bot]`, `dependabot[bot]` and `github-actions[bot]` start neither the gate nor the guard, with any association.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the bots that start neither the gate nor the guard"
+grep -Fq '(in this repository `dfx-agent[bot]` and `github-actions[bot]` comment with `NONE` today, which can change with any merged bot commit)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the bots' association in this repository as it is (NONE today)"
+if grep -Fq '`github-actions[bot]` comment with `CONTRIBUTOR`' "$contrib"; then
+  fail "ci_start_rule: CONTRIBUTING must not claim the bots comment with CONTRIBUTOR here (they comment with NONE today)"
+fi
 # An App account is not always NONE (it gets CONTRIBUTOR once a commit of it is on the default branch).
 if grep -Fq 'association `NONE`' "$contrib"; then
   fail "ci_start_rule: CONTRIBUTING must not say the platform App has the association NONE (it may be CONTRIBUTOR)"
