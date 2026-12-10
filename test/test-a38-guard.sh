@@ -264,8 +264,8 @@ while IFS= read -r sentence; do
 done <<'SENTENCES'
 Exception for release pull requests: GitHub starts no `pull_request` run while a pull request has a merge conflict, so when a newer commit on `develop` or `staging` leaves a release pull request conflicted, no `synchronize` run joins its groups (`test` in `release-pr:<number>`, `a38 pr event` and `Release source branch` per pull request); the older runs go on to their end, and their check runs stay on the old head, where they count for nothing on the new one.
 never cancelled, except while a pull request has a merge conflict: GitHub then starts no `pull_request` run, so the older runs of a conflicted release pull request go on to their end
-so a newer commit or the close cancels the light run (not while a pull request has a merge conflict: GitHub then starts no `pull_request` run)
-so a newer commit and the close of a pull request both cancel its light run (within the two conflict limits above)
+so a newer commit or the close cancels the light run (not while a pull request has a merge conflict: GitHub then starts no `pull_request` run; skip instructions and branches created before this rule are further limits, see the canceller)
+so a newer commit and the close of a pull request both cancel its light run (within the two conflict limits above, and the limits for skip instructions and for branches created before this rule)
 SENTENCES
 while IFS= read -r sentence; do
   [ -n "$sentence" ] || continue
@@ -358,8 +358,27 @@ grep -Fq 'The failed run starts no further run: the guard does not follow `test`
 grep -Fq 'The accepted cost of the race is exactly one `test` job that takes a runner for a few seconds' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the accepted race cost precisely"
 grep -Fq 'the gate (`issue_comment`) and the guard (`issue_comment`, `schedule`, `workflow_run`) always run the file of the default branch.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say which runs use the default branch's file"
 grep -Fq 'The canceller runs the file of the event'"'"'s commit: on `push` the pushed commit, on `pull_request` closed the pull request'"'"'s commit' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the canceller runs the event commit's file"
-grep -Fq 'A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]` or the trailer `skip-checks: true` starts no push workflow, so the canceller does not fire' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say skip markers stop the canceller"
-grep -Fq 'such markers must not be used in this repository.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must forbid skip markers"
+grep -Fq 'Skip instructions in commit messages (`[skip ci]` and the others listed in the canceller limits below) stop the cancellers; such markers must not be used in this repository.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must forbid skip markers and point to the canceller limits"
+# The limits of the cancellers: skip instructions (push and pull_request, the
+# close canceller included) and branches created before this rule.
+while IFS= read -r sentence; do
+  [ -n "$sentence" ] || continue
+  grep -Fq -- "$sentence" <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must state the canceller limit: ${sentence}"
+done <<'SENTENCES'
+Exception for skip instructions: a commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or the trailer `skip-checks: true` or `skip-checks:true`, skips the `push` and `pull_request` workflow runs of that commit (GitHub docs, "Skipping workflow runs").
+In a pushed commit it skips that push's canceller, so the light run of the older commit is not cancelled; in the head commit of a pull request it also skips the pull request's `pull_request` runs, the close canceller included, so closing such a pull request cancels nothing. Such instructions must not be used in this repository.
+Exception for branches created before this rule: their own commits carry the old `test.yml`, whose group is `test-<pull request number or ref>`, and no canceller, until `develop` is merged into the branch once.
+A run started there by hand runs in that old group, which neither the light group nor the canceller enters, so until that merge a newer commit or the close cancels no such run (the gate dispatches nothing for such a branch).
+Skip instructions in commit messages and branches created before this rule are two more limits of the cancellers (see the canceller below).
+SENTENCES
+# The workflow table states the present, not a change ("new", "unchanged").
+if grep -Eq '^\| `.*\| (new;|new \||unchanged)' "$contrib"; then
+  fail "ci_start_rule: the CONTRIBUTING workflow table must describe each workflow as it is, not as new or unchanged"
+fi
+# The workflow comments that say a newer commit or the close cancels the run
+# point to those limits.
+grep -Fxq '  # enters the same group), within the limits of the cancellers in' "$test_wf" || fail "ci_start_rule: the test.yml group comment must point to the limits of the cancellers"
+grep -Fxq '# a newer commit or the close cancels the light run at once, within the limits' "$repo_root/.github/workflows/cancel-light-test.yml" || fail "ci_start_rule: the canceller comment must point to the limits of the cancellers"
 grep -Fq 'That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the exact keys of the first step"
 # Old branches: when the required check would never run, and the remedy.
 # The rule is stated without decision dates.
