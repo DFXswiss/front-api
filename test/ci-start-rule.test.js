@@ -617,9 +617,9 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    needs a visible update of this table in the same pull request. test.yml
 //    keeps its structural checks instead.
 const FILE_PINS = {
-  'ci-after-review-1.yml': 'dd900fe1d4786a699264ac277aa6d52cb4bc9c456878d1ab785d451f1befd888',
+  'ci-after-review-1.yml': '44836f6f0d2754ac5b9376d098a9640046e0de4483fd6191d396f10bb4727728',
   'cancel-light-test.yml': '921c3c25c7d82c04d09ac83a7cfdee9a2932e89f50e6e1599cabbf8dc2867cad',
-  'a38-guard.yml': '91e098fd554095b1ce424e157e3377b89fec19b22687f64cc1af95e61bf4b52e',
+  'a38-guard.yml': '397fa83f5b3ad9fd1fac90c51a649b247879d4def94b4c6465e36e9ca1b1aadd',
   'a38-pr-event.yml': 'f76289892d8d1dbb301ae582ae09213a7b85dcb87c7db778204b850b164afdbb',
   'release-source-branch.yml': '803904692506a04ef821aa87932937d87d54b1ac881a26f3aa89f04609e355eb',
 };
@@ -1160,6 +1160,15 @@ const GATE_CASES = [
   { name: 'the platform App dfx-agent[bot] dispatches without a permission read', pr: prJson(), comments: [comment(reviewBody(), 'NONE', 'dfx-agent[bot]', 'Bot')], perms: {}, dispatched: [DISPATCH] },
   { name: 'another App (NONE) dispatches nothing', pr: prJson(), comments: [comment(reviewBody(), 'NONE', 'other-app[bot]', 'Bot')], perms: {}, dispatched: [] },
   { name: 'a bot with association CONTRIBUTOR dispatches nothing', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR', 'dependabot[bot]', 'Bot')], perms: { 'dependabot[bot]': PERM.write }, dispatched: [] },
+  { name: 'the platform App dfx-agent[bot] with association CONTRIBUTOR dispatches', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR', 'dfx-agent[bot]', 'Bot')], perms: {}, dispatched: [DISPATCH] },
+  // A bot gets the association CONTRIBUTOR once one of its commits is on the
+  // default branch: the association never admits a bot.
+  ...['github-actions[bot]', 'renovate[bot]', 'dependabot[bot]'].flatMap((login) =>
+    ['CONTRIBUTOR', 'MEMBER'].flatMap((association) => [
+      { name: `${login} with association ${association} dispatches nothing`, pr: prJson(), comments: [comment(reviewBody(), association, login, 'Bot')], perms: { [login]: PERM.write }, dispatched: [] },
+      { name: `a manual run skips ${login} with association ${association}`, pr: prJson(), comments: [comment(reviewBody(), association, login, 'Bot')], perms: { [login]: PERM.write }, manual: true, dispatched: [] },
+    ]),
+  ),
   { name: 'a manual run counts the platform App among the comments', pr: prJson(), comments: [comment('hello'), comment(reviewBody(), 'NONE', 'dfx-agent[bot]', 'Bot')], perms: {}, manual: true, dispatched: [DISPATCH] },
   { name: 'a private organization member (CONTRIBUTOR) with write dispatches', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR', 'bob')], perms: { bob: PERM.write }, dispatched: [DISPATCH] },
   { name: 'a CONTRIBUTOR with read dispatches nothing and says why', pr: prJson(), comments: [comment(reviewBody(), 'CONTRIBUTOR', 'bob')], perms: { bob: PERM.read }, dispatched: [], stdout: /bob has no write, maintain or admin permission/ },
@@ -1393,6 +1402,11 @@ const MUTATIONS = [
   { id: 'light-pr-this-repo-from-head', file: 'test.yml', from: 'THIS_REPO: ${{ github.repository }}', to: 'THIS_REPO: ${{ github.event.pull_request.head.repo.full_name }}', rule: 'b' },
   { id: 'cond-light-pr-no-exit', file: 'test.yml', from: "branch names are case-sensitive).\"\n                exit 1\n", to: "branch names are case-sensitive).\"\n", cond: true },
   // the event signal fails a case variant of a release head in its first step
+  // the user type check in front of the association list (a bot may be CONTRIBUTOR), static form
+  { id: 'gate-bot-by-association-static', file: GATE_FILE, from: "github.event.comment.user.type != 'Bot' && ", to: '', rule: 'c' },
+  { id: 'guard-bot-by-association-static', file: 'a38-guard.yml', from: "github.event.comment.user.type != 'Bot' && ", to: '', rule: 'c' },
+  { id: 'gate-script-bot-by-association-static', file: GATE_FILE, from: '(.user.type != "Bot" and (', to: '((', rule: 'b' },
+  { id: 'cond-gate-bot-type-or', file: GATE_FILE, from: "(github.event.comment.user.type != 'Bot' && contains(", to: "(github.event.comment.user.type != 'Bot' || contains(", cond: true },
   { id: 'event-step-removed', file: 'a38-pr-event.yml', from: '      - name: Require a release pull request, case-sensitively\n', to: '      - name: Require a release pull request, case-sensitively\n        if: false\n', rule: 'b' },
   { id: 'cond-event-step-nocasematch', file: 'a38-pr-event.yml', from: '        run: |\n          case "${BASE_REF}:${HEAD_REF}" in', to: '        run: |\n          shopt -s nocasematch\n          case "${BASE_REF}:${HEAD_REF}" in', cond: true },
   { id: 'event-step-nocasematch', file: 'a38-pr-event.yml', from: '        run: |\n          case "${BASE_REF}:${HEAD_REF}" in', to: '        run: |\n          shopt -s nocasematch\n          case "${BASE_REF}:${HEAD_REF}" in', rule: 'b' },
@@ -1805,6 +1819,16 @@ const CONDITION_CASES = [
   [GATE_FILE, 'gate', 'an author association NONE is skipped', commentEvent(reviewBody(), 'NONE'), false],
   [GATE_FILE, 'gate', 'the platform App dfx-agent[bot] runs', commentEvent(reviewBody(), 'NONE', true, 'dfx-agent[bot]', 'Bot')],
   [GATE_FILE, 'gate', 'another App is skipped', commentEvent(reviewBody(), 'NONE', true, 'other-app[bot]', 'Bot'), false],
+  [GATE_FILE, 'gate', 'the platform App with association CONTRIBUTOR runs', commentEvent(reviewBody(), 'CONTRIBUTOR', true, 'dfx-agent[bot]', 'Bot')],
+  ['a38-guard.yml', 'guard', 'a review of the platform App with association CONTRIBUTOR runs the guard', commentEvent(reviewBody(), 'CONTRIBUTOR', true, 'dfx-agent[bot]', 'Bot')],
+  // a bot with the association CONTRIBUTOR or MEMBER starts neither the gate nor the guard
+  ...['github-actions[bot]', 'renovate[bot]', 'dependabot[bot]'].flatMap((login) =>
+    ['CONTRIBUTOR', 'MEMBER'].flatMap((association) => [
+      [GATE_FILE, 'gate', `${login} with association ${association} is skipped`, commentEvent(reviewBody(), association, true, login, 'Bot'), false],
+      ['a38-guard.yml', 'guard', `a review of ${login} with association ${association} is skipped`, commentEvent(reviewBody(), association, true, login, 'Bot'), false],
+      ['a38-guard.yml', 'guard', `a local report of ${login} with association ${association} is skipped`, commentEvent('<!-- DFX-LOCAL-CI:v1 -->', association, true, login, 'Bot'), false],
+    ]),
+  ),
   [GATE_FILE, 'gate', 'a bot with association CONTRIBUTOR is skipped', commentEvent(reviewBody(), 'CONTRIBUTOR', true, 'dependabot[bot]', 'Bot'), false],
   [GATE_FILE, 'gate', 'a FIRST_TIME_CONTRIBUTOR is skipped', commentEvent(reviewBody(), 'FIRST_TIME_CONTRIBUTOR'), false],
   [GATE_FILE, 'gate', 'an issue is skipped', commentEvent(reviewBody(), 'MEMBER', false), false],

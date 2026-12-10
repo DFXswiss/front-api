@@ -7,10 +7,13 @@ name: ci after review 1
 # request that carries the A38 review marker and a first-review title of any
 # reviewer (`First review with ` / `Erster Review mit `: a local review run
 # names its reviewer, the platform `Review session <ID>`), the text
-# "defects":0, and whose author is OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR
-# (a private organization member shows as CONTRIBUTOR; every other comment
-# gives a skipped job), or that the platform App dfx-agent[bot] posted (type
-# Bot; it posts the Review 1 of the pull requests it authors). Inside, a
+# "defects":0, and whose author is a human (user type not Bot) with the
+# association OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (a private
+# organization member shows as CONTRIBUTOR; every other comment gives a
+# skipped job), or that the platform App dfx-agent[bot] posted (type Bot, any
+# association; it posts the Review 1 of the pull requests it authors). A bot
+# gets the association CONTRIBUTOR once one of its commits is on the default
+# branch, so the association never admits a bot. Inside, a
 # human poster's permission on this repository must be write, maintain or
 # admin, else the comment does not count; the App needs none. Any other bot
 # is refused. It

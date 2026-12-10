@@ -46,9 +46,11 @@ jobs:
     # CI start rule (CONTRIBUTING.md): on a pull request the guard takes a
     # runner only for a comment that carries a marker it consumes (the Review
     # comment <!-- A38-REVIEW:v1 --> or the local CI report
-    # <!-- DFX-LOCAL-CI:v1 -->) by OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR
-    # (a private organization member shows as CONTRIBUTOR; no bot by that
-    # way) or by the platform App dfx-agent[bot] (type Bot), and for the
+    # <!-- DFX-LOCAL-CI:v1 -->) by a human (user type not Bot) with the
+    # association OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (a private
+    # organization member shows as CONTRIBUTOR; a bot gets CONTRIBUTOR once
+    # one of its commits is on the default branch, so no bot by that way) or
+    # by the platform App dfx-agent[bot] (type Bot, any association), and for the
     # successful event signal of a release pull request of this repository.
     # The schedule sweep and a dispatch by a person always run. Every other
     # comment (also the guard's own) gives a skipped job, before the job-level

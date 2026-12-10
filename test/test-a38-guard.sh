@@ -237,6 +237,31 @@ grep -Fq 'A pull request held Ready whose newest `test` check is skipped must no
 grep -Fxq '    types: [opened, synchronize, reopened]' "$test_wf" || fail "ci_start_rule: test.yml pull_request types must be exactly opened, synchronize, reopened"
 grep -Fxq '    branches: [staging, main]' "$test_wf" || fail "ci_start_rule: test.yml runs on pull requests only into staging and main"
 grep -Fq 'No CI before Review 1.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state no CI before Review 1"
+# The rule sentences of items 1-5 and of REVIEW.md item 2, matched on the text
+# with line breaks and runs of spaces folded into one space (they wrap).
+contrib_flat=$(tr -s '[:space:]' ' ' <"$contrib")
+review_flat=$(tr -s '[:space:]' ' ' <"$review")
+while IFS= read -r sentence; do
+  [ -n "$sentence" ] || continue
+  grep -Fq -- "$sentence" <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING items 1-5 must state: ${sentence}"
+done <<'SENTENCES'
+1. On a pull request no run that takes a runner starts before a Review 1 comment for its **current head** exists on that pull request
+This holds for drafts and for pull requests that are not drafts. The label `ci` does not lift this gate.
+A new commit voids it until a Review 1 comment names the new head.
+2. After that comment only the light checks start by themselves; a draft also needs the label `ci`
+3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a person's explicit order). No suite is deleted; each stays runnable by hand.
+4. A newer commit cancels everything of the older one at once (the light group below). The deploy workflows keep their serialization.
+5. Two exceptions, and no other:
+- The release pull requests `develop` → `staging` and `staging` → `main`, opened by the release automation from this repository's own branches. By the rules of this repository they get no review comments, so they keep their light checks automatically, with no Review 1 comment and no label.
+SENTENCES
+while IFS= read -r sentence; do
+  [ -n "$sentence" ] || continue
+  grep -Fq -- "$sentence" <<<"$review_flat" || fail "ci_start_rule: REVIEW.md item 2 must state: ${sentence}"
+done <<'SENTENCES'
+- `skipped` and a missing `test` check do not count as green.
+Check runs belong to the commit, so its head may already show a `test` check of another run of the same commit; that does not count.
+Green means a real `success` run of `test` on the head as its newest `test` check, dispatched by the gate `ci after review 1` or started by a person for that head.
+SENTENCES
 # Fork pull requests: never push a fork head into this repository and dispatch
 # it; a person takes the change over by a new commit after a review.
 grep -Fq 'A person with write access takes the change into a branch of this repository by a new commit, only after a review confirms that no `.github/` change and no workflow or script change of the fork is taken over unreviewed.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state how a fork change is taken over"
@@ -280,10 +305,16 @@ grep -Fq 'No later step of a light job runs after a failed step, by a rule that 
 grep -Fq 'With a status function it is allowed only as exactly `success()` or a top-level conjunction that starts with `success() &&`' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the allowed later-step conditions"
 grep -Fq '`cancelled()` (it runs after a failed first step when the run is then cancelled)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse cancelled() as a later-step condition"
 # Both poster kinds, wherever CONTRIBUTING describes who starts the gate and the guard.
-grep -Fq 'whose poster is a human (user type not `Bot`) with the author association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (the job then checks the write permission) or the platform App `dfx-agent[bot]` (user type `Bot`, association `NONE`, no write check)' "$contrib" || fail "ci_start_rule: the gate paragraph must name both poster kinds"
-grep -Fq 'The guard runs (limit 3) for a comment of a human poster with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of the platform App `dfx-agent[bot]` (association `NONE`),' "$contrib" || fail "ci_start_rule: the comment-run paragraph must name both poster kinds"
+grep -Fq 'whose poster is a human (user type not `Bot`) with the author association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (the job then checks the write permission) or the platform App `dfx-agent[bot]` (user type `Bot`, any association, no write check)' "$contrib" || fail "ci_start_rule: the gate paragraph must name both poster kinds"
+grep -Fq 'The guard runs (limit 3) for a comment of a human poster with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of the platform App `dfx-agent[bot]` (user type `Bot`, any association),' "$contrib" || fail "ci_start_rule: the comment-run paragraph must name both poster kinds"
+grep -Fq 'The association never admits a bot: GitHub gives an App or bot account the association `CONTRIBUTOR` once one of its commits is on the default branch' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say a bot can have the association CONTRIBUTOR and is never admitted by it"
+grep -Fq '`renovate[bot]`, `dependabot[bot]` and `github-actions[bot]` start neither the gate nor the guard, with any association.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the bots that start neither the gate nor the guard"
+# An App account is not always NONE (it gets CONTRIBUTOR once a commit of it is on the default branch).
+if grep -Fq 'association `NONE`' "$contrib"; then
+  fail "ci_start_rule: CONTRIBUTING must not say the platform App has the association NONE (it may be CONTRIBUTOR)"
+fi
 grep -Fq 'its job counts a human poster'"'"'s comment only after the write check, and the App'"'"'s comment without it.' "$contrib" || fail "ci_start_rule: the comment-run paragraph must name the write check of human posters only"
-grep -Fq '| comments with a marker it consumes, of a human poster with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR` or of the platform App `dfx-agent[bot]` (association `NONE`);' "$contrib" || fail "ci_start_rule: the guard table row must name both poster kinds"
+grep -Fq '| comments with a marker it consumes, of a human poster with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR` or of the platform App `dfx-agent[bot]` (user type `Bot`, any association);' "$contrib" || fail "ci_start_rule: the guard table row must name both poster kinds"
 grep -Fq 'The guard follows no light run: its `workflow_run` branch runs only for a successful `a38 pr event` run of a release pull request, never for a cancelled, skipped or failed run. `a38 pr event` succeeds only for an exact release pull request: its first step fails a case-variant head such as `Develop` (item 5), so that run starts no guard run.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the guard never runs for a cancelled, skipped or failed signal, and why a case variant starts none"
 grep -Fq 'a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job conditions of `test` and `a38 pr event`, because GitHub compares strings in expressions without case, and the first step of each, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test`, `a38 pr event` and `Release source branch`, nothing else: the failed `a38 pr event` run starts no guard run, and no other run follows.' "$contrib" || fail "ci_start_rule: CONTRIBUTING item 5 must state the exact cost of a case-variant release head"
 grep -Fq 'its first step repeats that check case-sensitively and fails a case-variant head (seconds, no checkout, no guard run follows)' "$contrib" || fail "ci_start_rule: the a38 pr event table row must name its case-sensitive first step"
