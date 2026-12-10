@@ -38,6 +38,10 @@ function columnsOf(target: Function): ColumnSpec[] {
     });
 }
 
+// Boolean columns with their default value.
+const defaultTrue = { default: true, type: 'Boolean' };
+const defaultFalse = { default: false, type: 'Boolean' };
+
 const coreColumns: ColumnSpec[] = [
   ['id', 'regular', { type: 'Number', primary: true }],
   ['updated', 'updateDate', {}],
@@ -58,12 +62,11 @@ test('language base columns', () => {
     ['symbol', 'regular', { unique: true, length: 10, type: 'String' }],
     ['name', 'regular', { length: 256, type: 'String' }],
     ['foreignName', 'regular', { length: 256, type: 'String' }],
-    ['enable', 'regular', { default: true, type: 'Boolean' }],
+    ['enable', 'regular', defaultTrue],
   ]);
 });
 
 test('country base columns', () => {
-  const flag = (value: boolean): Record<string, unknown> => ({ default: value, type: 'Boolean' });
   const optionalFlag = { nullable: true, type: 'Boolean' };
 
   assert.deepEqual(columnsOf(CountryBase), [
@@ -72,16 +75,16 @@ test('country base columns', () => {
     ['symbol3', 'regular', { unique: true, length: 10, type: 'String' }],
     ['name', 'regular', { length: 256, type: 'String' }],
     ['foreignName', 'regular', { length: 256, nullable: true, type: 'String' }],
-    ['dfxEnable', 'regular', flag(true)],
-    ['dfxOrganizationEnable', 'regular', flag(false)],
-    ['lockEnable', 'regular', flag(true)],
-    ['ipEnable', 'regular', flag(true)],
-    ['fatfEnable', 'regular', flag(true)],
-    ['nationalityEnable', 'regular', flag(true)],
-    ['nationalityStepEnable', 'regular', flag(true)],
-    ['bankEnable', 'regular', flag(true)],
-    ['cryptoEnable', 'regular', flag(true)],
-    ['checkoutEnable', 'regular', flag(true)],
+    ['dfxEnable', 'regular', defaultTrue],
+    ['dfxOrganizationEnable', 'regular', defaultFalse],
+    ['lockEnable', 'regular', defaultTrue],
+    ['ipEnable', 'regular', defaultTrue],
+    ['fatfEnable', 'regular', defaultTrue],
+    ['nationalityEnable', 'regular', defaultTrue],
+    ['nationalityStepEnable', 'regular', defaultTrue],
+    ['bankEnable', 'regular', defaultTrue],
+    ['cryptoEnable', 'regular', defaultTrue],
+    ['checkoutEnable', 'regular', defaultTrue],
     ['realunitResidence', 'regular', { length: 32, default: RealUnitResidence.OTHER, type: 'String' }],
     ['realunitNationality', 'regular', { length: 32, default: RealUnitNationality.OK, type: 'String' }],
     ['realunitResidenceExisting', 'regular', optionalFlag],
@@ -94,24 +97,21 @@ test('country base columns', () => {
 });
 
 test('fiat base columns', () => {
-  const flag = (value: boolean): Record<string, unknown> => ({ default: value, type: 'Boolean' });
-
   assert.deepEqual(columnsOf(FiatBase), [
     ...coreColumns,
     ['name', 'regular', { unique: true, length: 256, type: 'String' }],
-    ['buyable', 'regular', flag(false)],
-    ['sellable', 'regular', flag(false)],
-    ['cardBuyable', 'regular', flag(false)],
-    ['cardSellable', 'regular', flag(false)],
-    ['instantBuyable', 'regular', flag(false)],
-    ['instantSellable', 'regular', flag(false)],
-    ['refundEnabled', 'regular', flag(true)],
+    ['buyable', 'regular', defaultFalse],
+    ['sellable', 'regular', defaultFalse],
+    ['cardBuyable', 'regular', defaultFalse],
+    ['cardSellable', 'regular', defaultFalse],
+    ['instantBuyable', 'regular', defaultFalse],
+    ['instantSellable', 'regular', defaultFalse],
+    ['refundEnabled', 'regular', defaultTrue],
     ['approxPriceChf', 'regular', { type: 'float', nullable: true }],
   ]);
 });
 
 test('asset base columns', () => {
-  const flag = (value: boolean): Record<string, unknown> => ({ default: value, type: 'Boolean' });
   const text = { length: 256, type: 'String' };
   const optionalText = { length: 256, nullable: true, type: 'String' };
   const price = { type: 'float', nullable: true };
@@ -126,17 +126,17 @@ test('asset base columns', () => {
     ['type', 'regular', text],
     ['category', 'regular', { length: 256, default: AssetCategory.PUBLIC, type: 'String' }],
     ['dexName', 'regular', optionalText],
-    ['buyable', 'regular', flag(true)],
-    ['sellable', 'regular', flag(true)],
-    ['cardBuyable', 'regular', flag(true)],
-    ['cardSellable', 'regular', flag(true)],
-    ['instantBuyable', 'regular', flag(true)],
-    ['instantSellable', 'regular', flag(true)],
-    ['refundEnabled', 'regular', flag(true)],
-    ['paymentEnabled', 'regular', flag(false)],
-    ['refEnabled', 'regular', flag(false)],
-    ['comingSoon', 'regular', flag(false)],
-    ['personalIbanEnabled', 'regular', flag(false)],
+    ['buyable', 'regular', defaultTrue],
+    ['sellable', 'regular', defaultTrue],
+    ['cardBuyable', 'regular', defaultTrue],
+    ['cardSellable', 'regular', defaultTrue],
+    ['instantBuyable', 'regular', defaultTrue],
+    ['instantSellable', 'regular', defaultTrue],
+    ['refundEnabled', 'regular', defaultTrue],
+    ['paymentEnabled', 'regular', defaultFalse],
+    ['refEnabled', 'regular', defaultFalse],
+    ['comingSoon', 'regular', defaultFalse],
+    ['personalIbanEnabled', 'regular', defaultFalse],
     ['blockchain', 'regular', { length: 256, default: Blockchain.BITCOIN, type: 'String' }],
     ['sortOrder', 'regular', { nullable: true, type: 'Number' }],
     ['approxPriceUsd', 'regular', price],

@@ -139,7 +139,8 @@ A merge into `main` that changes `packages/core` runs
 token, installs, builds, tests and checks the package and uploads the packed
 tarball. Its `publish` job, in the environment `npm-publish` and on `main`
 only, gets the OIDC token, runs none of the package's code or dependencies,
-and publishes exactly that tarball with provenance, unless that version is
+checks that the npm of its pinned Node.js 24.24.0 is 11.5.1 or newer (npm
+Trusted Publishing needs it; the job installs no other npm), and publishes exactly that tarball with provenance, unless that version is
 published already. The workflow can also be started by hand
 (`workflow_dispatch`); the publish job refuses every branch except `main`.
 
@@ -149,10 +150,10 @@ An owner of the npm organization `dfx.swiss` does this once on npmjs:
 
 1. Create the package `@dfx.swiss/api-core` (public): npmjs sets a trusted
    publisher only on a package that exists, so the owner publishes the first
-   version by hand from a clean checkout of `main`
-   (`npm ci && npm run build && npm publish --access public` in
-   `packages/core`). The workflow then skips that version and publishes every
-   later one.
+   version by hand from a clean checkout (of the reviewed head or of `main`,
+   see below) with `npm ci && npm run build && npm publish --access public`
+   in `packages/core`. The workflow then skips that version and publishes
+   every later one.
 2. In the package settings on npmjs add a trusted publisher of type GitHub
    Actions with:
    - Organization or user: `DFXswiss`
@@ -162,6 +163,19 @@ An owner of the npm organization `dfx.swiss` does this once on npmjs:
 3. Optional: in the package settings require two-factor authentication and
    disallow tokens, so only the trusted publisher can publish.
 
+The merge into `main` that brings this package starts `core publish` at once.
+Its publish job fails while `@dfx.swiss/api-core` does not exist on npmjs or
+has no trusted publisher. Two ways handle that:
+
+- Recommended: before the merge, the owner publishes `0.1.0` by hand from the
+  reviewed head of the pull request (the same commands in `packages/core` of a
+  clean checkout of that commit) and registers the trusted publisher (step 2).
+  The run after the merge then skips `0.1.0` and succeeds.
+- Otherwise the first run after the merge fails. The owner publishes `0.1.0`
+  by hand from `main` and registers the trusted publisher, then re-runs that
+  run or starts the workflow by hand on `main`; it skips `0.1.0` and
+  publishes every later version.
+
 A repository admin creates the GitHub environment `npm-publish` (Settings →
 Environments) with the deployment branch `main` only. The workflow needs no
 stored credential; its publish job signs in to npmjs with the job's OIDC
@@ -169,7 +183,7 @@ token (`id-token: write`).
 
 ## Development
 
-Node.js 24.
+Node.js 24 (CI and the publish workflow pin 24.24.0).
 
 ```bash
 npm ci

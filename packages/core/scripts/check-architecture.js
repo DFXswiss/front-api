@@ -104,16 +104,18 @@ function lineOf(text, index) {
   return text.slice(0, index).split('\n').length;
 }
 
+// The script kind the parser reads a file with, by its lower-case extension.
+function scriptKindOf(extension) {
+  if (['.js', '.cjs', '.mjs'].includes(extension)) return ts.ScriptKind.JS;
+  if (extension === '.tsx') return ts.ScriptKind.TSX;
+  if (extension === '.jsx') return ts.ScriptKind.JSX;
+  return ts.ScriptKind.TS;
+}
+
 function parse(file, text) {
-  const extension = path.extname(file).toLowerCase();
-  const kind = ['.js', '.cjs', '.mjs'].includes(extension)
-    ? ts.ScriptKind.JS
-    : extension === '.tsx'
-      ? ts.ScriptKind.TSX
-      : extension === '.jsx'
-        ? ts.ScriptKind.JSX
-        : ts.ScriptKind.TS;
-  return ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const kind = scriptKindOf(path.extname(file).toLowerCase());
+  const setParentNodes = true;
+  return ts.createSourceFile(file, text, ts.ScriptTarget.Latest, setParentNodes, kind);
 }
 
 function lineOfNode(sourceFile, node) {
@@ -245,7 +247,8 @@ function referenceHelpers() {
     compilerOptions: { ...options, declaration: false, importHelpers: false, noEmitHelpers: false },
     fileName: 'helpers.ts',
   });
-  const output = ts.createSourceFile('helpers.js', outputText, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const setParentNodes = true;
+  const output = ts.createSourceFile('helpers.js', outputText, ts.ScriptTarget.Latest, setParentNodes, ts.ScriptKind.JS);
   tscHelpers = new Map();
   for (const statement of output.statements) {
     const name = helperName(statement);
@@ -374,7 +377,7 @@ function checkTree(file, text, root, built) {
   return problems;
 }
 
-function checkFile({ file, root, link }, built) {
+function checkFile({ file, root, link }, { built }) {
   if (link) return [{ arm: 'import', line: 1, text: 'is a symbolic link', file }];
   const text = fs.readFileSync(file, 'utf8');
   const problems = checkTree(file, text, root, built);
@@ -396,7 +399,7 @@ function main(args) {
     console.error('FAIL: no files to check');
     return 1;
   }
-  const problems = [...files.flatMap((entry) => checkFile(entry, false)), ...builtFiles.flatMap((entry) => checkFile(entry, true))];
+  const problems = [...files.flatMap((entry) => checkFile(entry, { built: false })), ...builtFiles.flatMap((entry) => checkFile(entry, { built: true }))];
   for (const problem of problems) {
     console.error(`FAIL ${problem.arm}: ${problem.file}:${problem.line} ${problem.text}`);
   }

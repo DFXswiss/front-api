@@ -74,7 +74,8 @@ for job in build publish; do
   printf '%s\n' "$block" | grep -Fxq '    runs-on: ubuntu-latest' || fail "core_publish: job ${job} must run on ubuntu-latest"
   # build then publish: 4 + 4 minutes stays under ten.
   printf '%s\n' "$block" | grep -Fxq '    timeout-minutes: 4' || fail "core_publish: job ${job} must end within 4 minutes"
-  printf '%s\n' "$block" | grep -Fxq '          node-version: "24"' || fail "core_publish: job ${job} must use node 24"
+  # The Node pin of develop (Dockerfile, test.yml).
+  printf '%s\n' "$block" | grep -Fxq '          node-version: "24.24.0"' || fail "core_publish: job ${job} must use node 24.24.0"
   node -e '
     const [file, job] = process.argv.slice(1);
     const excluded = require(file).exclusions.some((e) => e.workflow === ".github/workflows/core-publish.yaml" && e.job === job && e.reason);
@@ -108,10 +109,35 @@ printf '%s\n' "$publish_job" | grep -Fxq '    environment: npm-publish' || fail 
 printf '%s\n' "$publish_job" | grep -Fxq '      id-token: write' || fail "core_publish: id-token write missing on the publish job (trusted publishing)"
 printf '%s\n' "$publish_job" | grep -Fxq '      contents: read' || fail "core_publish: publish job permissions must be contents read"
 printf '%s\n' "$publish_job" | grep -Fxq '          registry-url: https://registry.npmjs.org' || fail "core_publish: registry-url missing"
-printf '%s\n' "$publish_job" | grep -Fxq '      - run: npm install -g npm@^11.5.1' || fail "core_publish: npm must be raised to 11.5.1 or newer within major 11 for trusted publishing"
-if grep -Fq 'npm@latest' "$publish_wf"; then
-  fail "core_publish: npm must be pinned to a major, not @latest"
+# Trusted publishing needs npm 11.5.1 or newer: the publish job checks the npm
+# of the pinned Node and installs no other npm.
+if grep -Eq 'npm (install|i|add) (-g|--global)|npm@' "$publish_wf"; then
+  fail "core_publish: the publish job must use the npm of the pinned Node, not install one"
 fi
+npm_check=$(awk '/^      - name: Check npm version$/ { inside = 1; next } inside && /^      - / { exit } inside { print }' "$publish_wf")
+printf '%s\n' "$npm_check" | grep -Fxq '        run: |' || fail "core_publish: the npm version check must be a run step"
+npm_check_index=$(printf '%s\n' "$publish_job" | grep -Fxn '      - name: Check npm version' | cut -d: -f1)
+publish_index=$(printf '%s\n' "$publish_job" | grep -Fxn '      - name: Publish when the version is new' | cut -d: -f1)
+[ -n "$npm_check_index" ] && [ -n "$publish_index" ] && [ "$npm_check_index" -lt "$publish_index" ] ||
+  fail "core_publish: the publish job must check the npm version before it publishes"
+# Run the check with a stub npm: it must refuse below 11.5.1 and pass from it.
+npm_stub=$(mktemp -d)
+printf '%s\n' "$npm_check" | sed -n '/^        run: |$/,$p' | tail -n +2 | sed 's/^          //' >"$npm_stub/check.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "$NPM_STUB_VERSION"' >"$npm_stub/npm"
+chmod +x "$npm_stub/npm"
+for version in 10.9.4 11.4.2 11.5.0; do
+  if NPM_STUB_VERSION=$version PATH="$npm_stub:$PATH" bash "$npm_stub/check.sh" >/dev/null 2>&1; then
+    rm -rf "$npm_stub"
+    fail "core_publish: the npm version check must refuse npm ${version}"
+  fi
+done
+for version in 11.5.1 11.5.10 11.12.0 12.0.0; do
+  if ! NPM_STUB_VERSION=$version PATH="$npm_stub:$PATH" bash "$npm_stub/check.sh" >/dev/null 2>&1; then
+    rm -rf "$npm_stub"
+    fail "core_publish: the npm version check must pass npm ${version}"
+  fi
+done
+rm -rf "$npm_stub"
 if printf '%s\n' "$publish_job" | grep -Eq 'actions/checkout|npm ci|npm install [^-]|npm run'; then
   fail "core_publish: the publish job must not check out or run the package's code and dependencies"
 fi
