@@ -100,6 +100,16 @@ jobs:
             exit 0
           fi
           for wf in $LIGHT_WORKFLOWS; do
-            gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"
-            echo "Dispatched ${wf} on ${head_ref} for ${head_sha} (#${PR})."
+            if out=$(gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha" 2>&1); then
+              echo "Dispatched ${wf} on ${head_ref} for ${head_sha} (#${PR})."
+            elif grep -q 'HTTP 422' <<<"$out" && grep -qi 'Unexpected inputs' <<<"$out"; then
+              # A branch created before this gate has the old light workflow
+              # without inputs; that workflow runs its job on workflow_dispatch.
+              echo "::notice::${head_ref} predates the gate: its ${wf} has no inputs pr and head; dispatched it without inputs."
+              gh workflow run "$wf" --repo "$REPO" --ref "$head_ref"
+              echo "Dispatched ${wf} on ${head_ref} without inputs (#${PR})."
+            else
+              echo "$out" >&2
+              exit 1
+            fi
           done

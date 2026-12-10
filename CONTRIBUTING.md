@@ -123,17 +123,25 @@ does start runs). The light job runs only when `head` is still the branch
 head (`inputs.head == github.sha`): a newer commit between the check and the
 dispatch skips it, and that commit needs its own Review 1 comment.
 
+A branch created before the gate existed still has the old light workflow,
+without the inputs `pr` and `head`; GitHub refuses the dispatch with HTTP 422
+`Unexpected inputs`. The gate then dispatches the same workflow once more
+without inputs and logs a notice that the branch predates the gate; the old
+workflow on that branch runs its job on `workflow_dispatch`. No merge of
+`develop` into such a branch is needed. Any other refusal fails the gate run.
+
 **How to start CI on a pull request:**
 
 - Post the Review 1 comment for the head. A pull request that is not a draft
   then gets its light checks within seconds.
-- A draft: set the label `ci` **before** posting Review 1. The label alone
-  starts nothing; a gate run that found a draft without `ci` dispatched
-  nothing.
-- A person can run the gate by hand (it then looks for a Review 1 comment for
-  the current head among all comments of the pull request), for example
-  after setting `ci` on a draft that already has its Review 1 comment:
-  `gh workflow run ci-after-review-1.yml --ref develop -f pr=<number>`.
+- The order is binding on a draft: set the label `ci` first, then post the Review 1 comment.
+  The label alone starts nothing, and no workflow triggers on `labeled` (it
+  would take a runner when the label comes before Review 1); there is no
+  schedule that looks for it either. If the order was reversed, a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<number>`) or posts the Review 1 comment again.
+- A person can run the gate by hand at any time (from the default branch;
+  it then looks for a Review 1 comment for the current head among all
+  comments of the pull request):
+  `gh workflow run ci-after-review-1.yml -f pr=<number>`.
 - A person can also start a light workflow directly, without the gate:
   `gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>`
   (or Actions → `test` → Run workflow with those inputs). Without the
@@ -227,7 +235,7 @@ required check name, the control steps and actions, the deploy and
 serialized control groups, and the earlier rules (no service, container,
 Docker, browser or workflow start outside the gate and the deploy notice; no
 schedule or `workflow_run` outside control; no label other than `ci`). It
-also runs the gate's shell against a fake `gh` (22 cases) and proves every
+also runs the gate's shell against a fake `gh` (25 cases) and proves every
 rule with a mutation matrix: each mutation alone, on a copy of the
 workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new

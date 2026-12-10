@@ -230,7 +230,14 @@ grep -Fxq '    branches: [staging, main]' "$test_wf" || fail "ci_start_rule: tes
 grep -Fq 'No CI before Review 1.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state no CI before Review 1"
 grep -Fq 'counts qualifies, not only those of the platform: the title starts with' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the gate accepts every Review 1 comment the guard counts"
 grep -Fq 'prefix `First review with ` or `Erster Review mit ` (any reviewer)' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the title prefixes of the gate"
-grep -Fq 'gh workflow run ci-after-review-1.yml --ref develop -f pr=<number>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual gate command"
+grep -Fq 'gh workflow run ci-after-review-1.yml -f pr=<number>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual gate command"
+# The binding order on a draft (label ci first, then Review 1) and the remedy
+# for the reversed order; no labeled trigger and no schedule replace it.
+grep -Fq 'The order is binding on a draft: set the label `ci` first, then post the Review 1 comment.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the binding order label ci, then Review 1"
+grep -Fq 'If the order was reversed, a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<number>`) or posts the Review 1 comment again.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the remedy for the reversed order"
+# A branch created before the gate: one dispatch without inputs after HTTP 422.
+grep -Fq 'without inputs and logs a notice that the branch predates the gate' "$contrib" || fail "ci_start_rule: CONTRIBUTING must document the dispatch fallback for branches that predate the gate"
+grep -Fq '`develop` into such a branch is needed.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say that no develop merge is needed for an old branch"
 grep -Fq 'gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the manual light command"
 if grep -E '^  group:.*github\.sha' "$test_wf"; then
   fail "ci_workflows: test.yml: a group per commit never cancels the run of an older commit"

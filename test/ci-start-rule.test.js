@@ -130,7 +130,11 @@ const GUARD = 'a38-guard.yml:guard';
 const GUARD_IF = `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ${TRUSTED_AUTHOR}) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'a38 pr event' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))`;
 const GUARD_WORKFLOW_RUN = ['a38 pr event'];
 // The gate's dispatch command and head check, exactly.
-const GATE_DISPATCH = 'gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha"';
+// The dispatch with inputs, and once more without inputs only after HTTP 422
+// `Unexpected inputs` (a branch created before the gate).
+const GATE_DISPATCH = 'if out=$(gh workflow run "$wf" --repo "$REPO" --ref "$head_ref" -f pr="$PR" -f head="$head_sha" 2>&1); then';
+const GATE_FALLBACK_CONDITION = `elif grep -q 'HTTP 422' <<<"$out" && grep -qi 'Unexpected inputs' <<<"$out"; then`;
+const GATE_FALLBACK = 'gh workflow run "$wf" --repo "$REPO" --ref "$head_ref"';
 const GATE_HEAD_CHECK = 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ] && [ "$second_run" = "0" ]; then';
 // A second run (lanes conformity-b/logic-b, blocks_merge) is no Review 1.
 const GATE_SECOND_RUN = `second_run=$(grep -cE '"id"[[:space:]]*:[[:space:]]*"(conformity|logic)-b"|"blocks_merge"[[:space:]]*:' <<<"$body" || true)`;
@@ -287,8 +291,8 @@ function check(dir) {
           if (/\bgit\s+(clone|fetch|checkout)\b|\bgh\s+(pr\s+checkout|repo\s+clone)\b/.test(run)) fail('b', `${GATE} fetches code`);
           const lines = run.split('\n').map((l) => l.trim());
           const dispatches = lines.filter((l) => START_WORKFLOW_COMMAND.test(l));
-          if (dispatches.length !== 1 || dispatches[0] !== GATE_DISPATCH) {
-            fail('b', `${GATE} must start workflows only with: ${GATE_DISPATCH}`);
+          if (JSON.stringify(dispatches) !== JSON.stringify([GATE_DISPATCH, GATE_FALLBACK]) || !lines.includes(GATE_FALLBACK_CONDITION)) {
+            fail('b', `${GATE} must start workflows only with: ${GATE_DISPATCH} and, after ${GATE_FALLBACK_CONDITION}, ${GATE_FALLBACK}`);
           }
           if (!lines.includes('for wf in $LIGHT_WORKFLOWS; do')) fail('b', `${GATE} must dispatch in a loop over LIGHT_WORKFLOWS`);
           if (!lines.includes(GATE_HEAD_CHECK)) fail('b', `${GATE} must keep the head check: ${GATE_HEAD_CHECK}`);
@@ -489,6 +493,7 @@ const prJson = ({ state = 'open', draft = false, labels = [], repo = 'DFXswiss/f
 });
 const comment = (body, association = 'MEMBER') => ({ id: 77, body, author_association: association });
 const DISPATCH = `workflow run test.yml --repo DFXswiss/front-api --ref feature-x -f pr=5 -f head=${HEAD}`;
+const DISPATCH_OLD = 'workflow run test.yml --repo DFXswiss/front-api --ref feature-x';
 
 const GATE_CASES = [
   { name: 'review 1 of the head dispatches the light checks', pr: prJson(), comments: [comment(reviewBody())], dispatched: [DISPATCH] },
@@ -513,6 +518,9 @@ const GATE_CASES = [
   { name: 'a manual run finds the review among the comments', pr: prJson(), comments: [comment('hello'), comment(reviewBody())], manual: true, dispatched: [DISPATCH] },
   { name: 'a manual run without a review dispatches nothing', pr: prJson(), comments: [comment('hello')], manual: true, dispatched: [] },
   { name: 'a pull request number that is no number fails', pr: prJson(), comments: [], prNumber: '5;x', dispatched: [], exit: 1 },
+  { name: 'a branch that predates the gate gets one dispatch without inputs and a notice', pr: prJson(), comments: [comment(reviewBody())], fake: 'old', dispatched: [DISPATCH_OLD], stdout: /::notice::feature-x predates the gate/ },
+  { name: 'another 422 fails without a second dispatch', pr: prJson(), comments: [comment(reviewBody())], fake: 'other422', dispatched: [], exit: 1 },
+  { name: 'a server error fails without a second dispatch', pr: prJson(), comments: [comment(reviewBody())], fake: 'down', dispatched: [], exit: 1 },
 ];
 
 function gateScript(dir) {
@@ -523,7 +531,18 @@ function gateScript(dir) {
 
 const FAKE_GH = `#!/usr/bin/env bash
 set -euo pipefail
-if [ "$1" = workflow ]; then echo "$*" >>"$FAKE_DIR/dispatch.log"; exit 0; fi
+if [ "$1" = workflow ]; then
+  # FAKE_MODE: old (a branch before the gate: inputs refused with 422),
+  # other422 (another 422), down (HTTP 500), empty (accepted); a dispatch
+  # without inputs is accepted in every mode, so a wrong fallback is visible
+  case "\${FAKE_MODE:-}:$*" in
+    old:*" -f "*) echo 'could not create workflow dispatch event: HTTP 422: Unexpected inputs provided: ["head","pr"] (https://api.github.com/x)' >&2; exit 1 ;;
+    other422:*" -f "*) echo "could not create workflow dispatch event: HTTP 422: Workflow does not have 'workflow_dispatch' trigger (https://api.github.com/x)" >&2; exit 1 ;;
+    down:*" -f "*) echo 'HTTP 500: Server Error (https://api.github.com/x)' >&2; exit 1 ;;
+  esac
+  echo "$*" >>"$FAKE_DIR/dispatch.log"
+  exit 0
+fi
 if [ "$1" = api ]; then
   case "$*" in
     "api repos/DFXswiss/front-api/pulls/5") cat "$FAKE_DIR/pr.json" ;;
@@ -557,8 +576,10 @@ function runGateCases(dir) {
         PR: c.prNumber ?? '5',
         COMMENT_ID: c.manual ? '' : '77',
         LIGHT_WORKFLOWS: light,
+        FAKE_MODE: c.fake ?? '',
       },
     });
+    if (c.stdout && !c.stdout.test(result.stdout)) failures.push(`${c.name}: output lacks ${c.stdout} (${result.stdout.trim()})`);
     const log = fs.existsSync(path.join(fake, 'dispatch.log')) ? fs.readFileSync(path.join(fake, 'dispatch.log'), 'utf8').trim() : '';
     const dispatched = log ? log.split('\n') : [];
     const exit = c.exit ?? 0;
@@ -610,6 +631,13 @@ const MUTATIONS = [
   { id: 'gate-pull-request', file: GATE_FILE, from: 'on:\n', to: 'on:\n  pull_request:\n    branches: [staging, main]\n', rule: 'c' },
   { id: 'gate-edited', file: GATE_FILE, from: 'types: [created]', to: 'types: [created, edited]', rule: 'c' },
   { id: 'gate-no-head-input', file: GATE_FILE, from: ' -f head="$head_sha"', to: '', rule: 'b' },
+  { id: 'gate-no-fallback', file: GATE_FILE, from: `elif grep -q 'HTTP 422' <<<"$out" && grep -qi 'Unexpected inputs' <<<"$out"; then`, to: 'elif false; then', gate: true },
+  { id: 'gate-fallback-any-error', file: GATE_FILE, from: `elif grep -q 'HTTP 422' <<<"$out" && grep -qi 'Unexpected inputs' <<<"$out"; then`, to: 'elif true; then', gate: true },
+  { id: 'gate-fallback-any-422', file: GATE_FILE, from: ` && grep -qi 'Unexpected inputs' <<<"$out"; then`, to: '; then', gate: true },
+  { id: 'gate-fallback-pin', file: GATE_FILE, from: `elif grep -q 'HTTP 422' <<<"$out" && grep -qi 'Unexpected inputs' <<<"$out"; then`, to: `elif grep -q 'HTTP 4' <<<"$out" && grep -qi 'Unexpected inputs' <<<"$out"; then`, rule: 'b' },
+  { id: 'gate-fallback-ref', file: GATE_FILE, from: '              gh workflow run "$wf" --repo "$REPO" --ref "$head_ref"\n', to: '              gh workflow run "$wf" --repo "$REPO" --ref develop\n', rule: 'b' },
+  { id: 'gate-fallback-no-notice', file: GATE_FILE, from: 'echo "::notice::${head_ref} predates the gate', to: 'echo "${head_ref} predates the gate', gate: true },
+  { id: 'gate-swallow-error', file: GATE_FILE, from: '              echo "$out" >&2\n              exit 1\n', to: '              echo "$out" >&2\n', gate: true },
   { id: 'gate-head-check', file: GATE_FILE, from: 'if [ "$heads" = "$head_sha" ] && [ "$defects" = "0" ]', to: 'if [ "$defects" = "0" ]', rule: 'b' },
   { id: 'gate-second-run-pin', file: GATE_FILE, from: ' && [ "$second_run" = "0" ]; then', to: '; then', rule: 'b' },
   { id: 'gate-second-run-lanes', file: GATE_FILE, from: '"id"[[:space:]]*:[[:space:]]*"(conformity|logic)-b"|', to: '', gate: true },
