@@ -1,0 +1,75 @@
+name: front-api PRD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: dfxswiss/front-api
+  TAG: latest
+
+jobs:
+  build-and-push:
+    name: Build and push Docker image (PRD)
+    timeout-minutes: 4
+    runs-on: ubuntu-24.04-arm
+    # Once an admin has applied README.md, Release environments, the publishing
+    # credentials live only in this environment, and its deployment branch
+    # policy admits only main; until then they are stored at repository level.
+    environment: production
+    steps:
+      - name: Check publish branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "${REF}" != "refs/heads/main" ]; then
+            echo "::error::The latest tag publishes only from refs/heads/main"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ env.TAG }}
+            ${{ env.IMAGE }}:${{ github.sha }}
+          platforms: linux/arm64
+          cache-from: type=gha,scope=front-api-arm64
+          cache-to: type=gha,mode=max,scope=front-api-arm64
+
+      - name: Notify infrastructure to pull :latest
+        env:
+          GH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo="${{ secrets.DISPATCH_REPO }}"
+          if [ -z "${GH_TOKEN}" ] || [ -z "${repo}" ]; then
+            echo "::warning::DISPATCH_TOKEN or DISPATCH_REPO unset — set them like the other product image repos"
+            exit 0
+          fi
+          gh api "repos/${repo}/dispatches" \
+            -f event_type=image-published \
+            -f "client_payload[image]=${IMAGE}" \
+            -f "client_payload[tag]=${TAG}" \
+            -f "client_payload[sha]=${GITHUB_SHA}"

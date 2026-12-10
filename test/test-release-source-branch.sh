@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Pin test for .github/workflows/release-source-branch.yml
+#
+# Arms:
+#   workflow and job name are Release source branch  job_name
+#   pull_request into staging and main               trigger_bases
+#   types include edited (base retarget)             trigger_types
+#   BASE_REF / HEAD_REF / HEAD_REPO / THIS_REPO      env_vars
+#   empty metadata refuses to pass                   empty_meta
+#   staging expects develop, main expects staging    path_check
+#   an unexpected base refuses to pass               unexpected_base
+#   fork identity compared (HEAD_REPO vs THIS_REPO)  fork_check
+#   branch compared (HEAD_REF vs expected)           head_check
+#   staging extra commits rejected on main release   staging_extra
+#   mismatch exits 1                                 fail_closed
+#   runs-on ubuntu-latest                            runner
+#   no YAML if: key (skipped required check = pass)  no_skip_if
+#   no continue-on-error (failed step still green)   no_continue
+#   the old main-only gate is gone                   old_gate_removed
+#
+# The patterns below are literal workflow text, not shell expansions.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+wf="$repo_root/.github/workflows/release-source-branch.yml"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+[ -f "$wf" ] || fail "job_name: missing: $wf"
+grep -Fxq 'name: Release source branch' "$wf" || fail "job_name: workflow name Release source branch missing"
+grep -Fxq '    name: Release source branch' "$wf" || fail "job_name: job name Release source branch missing"
+grep -q 'pull_request:' "$wf" || fail "trigger_bases: pull_request missing"
+grep -q '^      - staging$' "$wf" || fail "trigger_bases: branches staging missing"
+grep -q '^      - main$' "$wf" || fail "trigger_bases: branches main missing"
+for t in opened synchronize reopened ready_for_review edited labeled unlabeled; do
+  grep -q "^      - ${t}$" "$wf" || fail "trigger_types: ${t} missing"
+done
+grep -Fq 'BASE_REF: ${{ github.event.pull_request.base.ref }}' "$wf" || fail "env_vars: BASE_REF missing"
+grep -Fq 'HEAD_REF: ${{ github.event.pull_request.head.ref }}' "$wf" || fail "env_vars: HEAD_REF missing"
+grep -Fq 'HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}' "$wf" || fail "env_vars: HEAD_REPO missing"
+grep -Fq 'THIS_REPO: ${{ github.repository }}' "$wf" || fail "env_vars: THIS_REPO missing"
+grep -Fq 'Missing pull_request base or head metadata' "$wf" || fail "empty_meta: refusal message missing"
+grep -Fq '[ -z "$BASE_REF" ] || [ -z "$HEAD_REF" ] || [ -z "$HEAD_REPO" ] || [ -z "$THIS_REPO" ]' "$wf" || fail "empty_meta: empty checks must be OR-combined"
+grep -Fq 'staging) expected=develop ;;' "$wf" || fail "path_check: staging must expect develop"
+grep -Fq 'main) expected=staging ;;' "$wf" || fail "path_check: main must expect staging"
+grep -Fq "Unexpected base '\${BASE_REF}'; refusing to pass." "$wf" || fail "unexpected_base: refusal missing"
+grep -Fq '"$HEAD_REPO" != "$THIS_REPO"' "$wf" || fail "fork_check: HEAD_REPO vs THIS_REPO missing"
+grep -q 'not a fork' "$wf" || fail "fork_check: fork error message missing"
+grep -Fq '"$HEAD_REF" != "$expected"' "$wf" || fail "head_check: HEAD_REF vs expected missing"
+grep -Fq 'open every other pull request against develop' "$wf" || fail "head_check: error message missing"
+grep -Fq 'git rev-list --no-merges "$HEAD_SHA" ^origin/main ^origin/develop' "$wf" || fail "staging_extra: extra-commit check missing"
+grep -Fq 'if [ "$BASE_REF" != "main" ]; then' "$wf" || fail "staging_extra: the check must decide its base in shell"
+grep -Fq 'ref: ${{ github.event.pull_request.head.sha }}' "$wf" || fail "staging_extra: checkout of the head SHA missing"
+exits=$(grep -c 'exit 1' "$wf" || true)
+[ "$exits" -ge 5 ] || fail "fail_closed: expected >=5 exit 1 paths, got ${exits}"
+grep -Fxq '    runs-on: ubuntu-latest' "$wf" || fail "runner: ubuntu-latest missing"
+if grep -E '^[[:space:]]+(- )?["'"'"']?if["'"'"']?[[:space:]]*:' "$wf"; then
+  fail "no_skip_if: YAML if: key would skip a required check"
+fi
+if grep -E '^[[:space:]]+continue-on-error:' "$wf"; then
+  fail "no_continue: continue-on-error would keep a failed gate green"
+fi
+[ ! -e "$repo_root/.github/workflows/main-from-develop.yml" ] || fail "old_gate_removed: main-from-develop.yml must be gone"
+[ ! -e "$repo_root/.github/workflows/staging-from-main.yml" ] || fail "old_gate_removed: staging-from-main.yml must be gone"
+
+# The gate's shell, run against every case: the first step's run block is
+# extracted and executed with the event values.
+script=$(awk '
+  /^      - name: Reject any head other than the previous branch of the release path$/ { step = 1; next }
+  step && /^        run: \|$/ { inside = 1; next }
+  inside && /^      - / { exit }
+  inside { sub(/^          /, ""); print }
+' "$wf")
+[ -n "$script" ] || fail "path_check: gate shell not found"
+gate() {
+  BASE_REF=$1 HEAD_REF=$2 HEAD_REPO=$3 THIS_REPO=DFXswiss/front-api bash -c "$script" >/dev/null 2>&1
+}
+gate staging develop DFXswiss/front-api || fail "path_check: develop -> staging must pass"
+gate main staging DFXswiss/front-api || fail "path_check: staging -> main must pass"
+if gate main develop DFXswiss/front-api; then fail "path_check: develop -> main must fail"; fi
+if gate staging feature DFXswiss/front-api; then fail "head_check: feature -> staging must fail"; fi
+if gate main feature DFXswiss/front-api; then fail "head_check: feature -> main must fail"; fi
+if gate staging develop someone/front-api; then fail "fork_check: a fork's develop must fail"; fi
+if gate main staging someone/front-api; then fail "fork_check: a fork's staging must fail"; fi
+if gate develop feature DFXswiss/front-api; then fail "unexpected_base: base develop must fail"; fi
+if gate '' develop DFXswiss/front-api; then fail "empty_meta: empty base must fail"; fi
+if gate staging '' DFXswiss/front-api; then fail "empty_meta: empty head must fail"; fi
+if gate staging develop ''; then fail "empty_meta: empty head repository must fail"; fi
+
+echo "ok front-api release-source-branch"

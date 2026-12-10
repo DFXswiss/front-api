@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# Pin test for the A38 guard workflow and its repository configuration.
+#
+# Arms:
+#   guard workflow exists and is named dfx pr guard     workflow_name
+#   action pin is a 40-hex SHA and matches the guide   action_pin
+#   no checkout and no run step                         no_checkout_no_run
+#   documented events and permissions                   events_permissions
+#   runner ubuntu-latest and job id guard              runner_job
+#   manifest classifies test and excludes the guard    manifest
+#   pr-guard enforces develop and leaves draft         pr_guard
+#   contributing pointer names the config files        contributing
+#   the standard document is not copied into this repo no_copy
+#   hosted runners, job time limits, pinned actions    ci_workflows
+#   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
+#   every declared arm has a fail labelled with it     arms_asserted
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+wf="$repo_root/.github/workflows/a38-guard.yml"
+test_wf="$repo_root/.github/workflows/test.yml"
+manifest="$repo_root/.github/a38.json"
+guard_cfg="$repo_root/.github/pr-guard.json"
+contrib="$repo_root/CONTRIBUTING.md"
+review="$repo_root/REVIEW.md"
+pkg="$repo_root/package.json"
+sha="3528240c62d72e8f50f8ec5ddda0c4d213f0f04a"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+[ -f "$wf" ] || fail "workflow_name: missing a38-guard.yml"
+grep -Fq 'name: dfx pr guard' "$wf" || fail "workflow_name: dfx pr guard missing"
+grep -Fq "uses: DFXswiss/agent/.github/actions/a38-guard@${sha}" "$wf" || fail "action_pin: pinned action missing"
+grep -Eq 'a38-guard@[0-9a-f]{40}$' "$wf" || fail "action_pin: uses ref is not a 40-hex SHA"
+if grep -q 'actions/checkout' "$wf"; then
+  fail "no_checkout_no_run: the guard must not check out the pull request"
+fi
+if grep -E '^[[:space:]]+run:' "$wf"; then
+  fail "no_checkout_no_run: the guard must not have a run step"
+fi
+if grep -E '^[[:space:]]+if:' "$wf"; then
+  fail "no_checkout_no_run: a YAML if: key would skip the guard"
+fi
+# GitHub restricts pull_request_target on public repositories: pull request
+# events reach the guard through the event signal a38-pr-event.yml.
+if grep -Eq '^[[:space:]]*pull_request_target:' "$wf"; then
+  fail "events_permissions: pull_request_target is restricted on public repositories; use the event signal"
+fi
+if grep -E '^  pull_request:$' "$wf"; then
+  fail "events_permissions: pull_request would run this file from the pull request"
+fi
+grep -Fq 'issue_comment:' "$wf" || fail "events_permissions: issue_comment missing"
+grep -Fq 'types: [created, edited, deleted]' "$wf" || fail "events_permissions: issue_comment types missing"
+grep -Fq "cron: '17,47 * * * *'" "$wf" || fail "events_permissions: schedule missing"
+grep -Fq 'workflow_dispatch:' "$wf" || fail "events_permissions: workflow_dispatch missing"
+grep -Fq '  workflow_run:' "$wf" || fail "events_permissions: workflow_run of the event signal missing"
+# only the event signal: a finished CI run must not start a guard run (the
+# owner's lean-CI rule of 2026-12-09)
+grep -Fxq '    workflows: ["a38 pr event"]' "$wf" || fail "events_permissions: workflow_run must name only the event signal a38 pr event"
+grep -Fq 'types: [completed]' "$wf" || fail "events_permissions: workflow_run completed missing"
+signal="$repo_root/.github/workflows/a38-pr-event.yml"
+[ -f "$signal" ] || fail "events_permissions: the event signal a38-pr-event.yml is missing"
+grep -Fxq 'name: a38 pr event' "$signal" || fail "events_permissions: the event signal must be named a38 pr event"
+grep -Fxq '  pull_request:' "$signal" || fail "events_permissions: the event signal must run on pull_request"
+grep -Fq 'types: [opened, reopened, synchronize, edited, ready_for_review]' "$signal" || fail "events_permissions: the event signal types are missing"
+grep -Fxq 'permissions: {}' "$signal" || fail "events_permissions: the event signal must have no permission"
+if grep -Eq 'actions/checkout|secrets\.' "$signal"; then
+  fail "events_permissions: the event signal must check out nothing and read no secret"
+fi
+grep -Fq 'contents: write' "$wf" || fail "events_permissions: contents write missing"
+grep -Fq 'issues: write' "$wf" || fail "events_permissions: issues write missing"
+grep -Fq 'pull-requests: write' "$wf" || fail "events_permissions: pull-requests write missing"
+grep -Fq 'statuses: write' "$wf" || fail "events_permissions: statuses write missing"
+grep -Fq 'actions: write' "$wf" || fail "events_permissions: actions write missing"
+grep -Fq 'checks: read' "$wf" || fail "events_permissions: checks read missing"
+grep -Fq 'runs-on: ubuntu-latest' "$wf" || fail "runner_job: ubuntu-latest missing"
+grep -Fq '  guard:' "$wf" || fail "runner_job: job id guard missing"
+grep -Fq 'token: ${{ secrets.GITHUB_TOKEN }}' "$wf" || fail "runner_job: token must be GITHUB_TOKEN"
+
+grep -Fq '"schema": "a38/v1"' "$manifest" || fail "manifest: schema missing"
+grep -Fq '"mode": "enforce"' "$manifest" || fail "manifest: mode enforce missing"
+grep -Fq '"documentation": "docs/a38.md"' "$manifest" || fail "manifest: documentation token missing"
+grep -Fq '"workflow": ".github/workflows/test.yml"' "$manifest" || fail "manifest: test workflow missing"
+grep -Fq '"job": "test"' "$manifest" || fail "manifest: test job missing"
+grep -Fq 'bash test/test-server.sh' "$manifest" || fail "manifest: test-server.sh missing from the command"
+grep -Fq 'bash test/test-offered-routes.sh' "$manifest" || fail "manifest: test-offered-routes.sh missing from the command"
+grep -Fq 'bash test/test-release-source-branch.sh' "$manifest" || fail "manifest: test-release-source-branch.sh missing from the command"
+grep -Fq 'bash test/test-auto-release-pr.sh' "$manifest" || fail "manifest: test-auto-release-pr.sh missing from the command"
+grep -Fq 'bash test/test-a38-guard.sh' "$manifest" || fail "manifest: test-a38-guard.sh missing from the command"
+grep -Fq 'bash test/test-release-environments.sh' "$manifest" || fail "manifest: test-release-environments.sh missing from the command"
+grep -Fq '"workflow": ".github/workflows/a38-guard.yml"' "$manifest" || fail "manifest: guard exclusion missing"
+grep -Fq '"workflow": ".github/workflows/a38-pr-event.yml"' "$manifest" || fail "manifest: event signal exclusion missing"
+grep -Fq '"job": "guard"' "$manifest" || fail "manifest: guard job exclusion missing"
+grep -Fq '"workflow": ".github/workflows/auto-release-pr.yaml"' "$manifest" || fail "manifest: auto-release exclusion missing"
+grep -Fq '"job": "create-release-pr"' "$manifest" || fail "manifest: create-release-pr exclusion missing"
+grep -Fq '"workflow": ".github/workflows/front-api-dev.yaml"' "$manifest" || fail "manifest: dev image exclusion missing"
+grep -Fq '"workflow": ".github/workflows/front-api-prd.yaml"' "$manifest" || fail "manifest: prd image exclusion missing"
+grep -Fq '"job": "build-and-push"' "$manifest" || fail "manifest: build-and-push exclusion missing"
+grep -Fq '"workflow": ".github/workflows/release-source-branch.yml"' "$manifest" || fail "manifest: release-source-branch exclusion missing"
+grep -Fq '"job": "release-source"' "$manifest" || fail "manifest: release-source exclusion missing"
+grep -Fq '"workflow": ".github/workflows/front-api-stg.yaml"' "$manifest" || fail "manifest: stg image exclusion missing"
+# every workflow the manifest names exists, so no exclusion points at a removed file
+while IFS= read -r named; do
+  [ -f "$repo_root/$named" ] || fail "manifest: ${named} is named but does not exist"
+done < <(grep -o '"workflow": "[^"]*"' "$manifest" | sed 's/^"workflow": "//; s/"$//')
+
+grep -Fq '"schema": "pr-guard/v1"' "$guard_cfg" || fail "pr_guard: schema missing"
+grep -Fq '"enforce": [' "$guard_cfg" || fail "pr_guard: enforce missing"
+grep -Fq '"develop"' "$guard_cfg" || fail "pr_guard: develop missing"
+grep -Fq '"exclude": [' "$guard_cfg" || fail "pr_guard: exclude missing"
+grep -Fq '"main"' "$guard_cfg" || fail "pr_guard: main missing"
+grep -Fq '"staging"' "$guard_cfg" || fail "pr_guard: staging missing from exclude"
+grep -Fq '"default": "enforce"' "$guard_cfg" || fail "pr_guard: default enforce missing"
+grep -Fq '"auto_ready": true' "$guard_cfg" || fail "pr_guard: auto_ready missing"
+grep -Fq '"enabled": true' "$guard_cfg" || fail "pr_guard: enabled missing"
+grep -Fq '".github/workflows/test.yml"' "$guard_cfg" || fail "pr_guard: test workflow missing"
+grep -Fq '".github/workflows/a38-guard.yml"' "$guard_cfg" || fail "pr_guard: guard workflow missing"
+grep -Fq '".github/workflows/a38-pr-event.yml"' "$guard_cfg" || fail "pr_guard: event signal missing from ignored_workflows"
+grep -Fq '"test"' "$guard_cfg" || fail "pr_guard: required check test missing"
+for login in davidleomay TaprootFreak TaprootFreakAI Danswar davidleomayAI Daniel-DFX; do
+  grep -Fq "\"${login}\"" "$guard_cfg" || fail "pr_guard: ${login} missing from one_review_authors"
+done
+
+grep -Fq 'Pull requests in this repository follow the A38 process.' "$contrib" || fail "contributing: process sentence missing"
+grep -Fq "The process is pinned at commit ${sha}." "$contrib" || fail "contributing: pin sentence missing"
+grep -Fq 'The configuration is `.github/a38.json` and `.github/pr-guard.json`.' "$contrib" || fail "contributing: configuration sentence missing"
+grep -Fq 'This page is a pointer to that process, not a copy of it.' "$contrib" || fail "contributing: pointer sentence missing"
+grep -Fq 'The guard workflow leaves draft after the review record is valid and the required checks are green.' "$contrib" || fail "contributing: leave-draft sentence missing"
+grep -Fq 'A draft that a person sets stays draft until a person marks the pull request Ready or a first-run review comment posted after that draft names the current head.' "$contrib" || fail "contributing: draft-hold sentence missing"
+grep -Fq 'bash test/test-a38-guard.sh' "$contrib" || fail "contributing: suite must name this script"
+grep -Fq 'the six bash commands documented below.' "$contrib" || fail "contributing: six bash commands missing"
+grep -Fq 'test/test-a38-guard.sh' "$test_wf" || fail "contributing: test.yml must run this script"
+grep -Fq 'test/test-a38-guard.sh' "$pkg" || fail "contributing: package.json test must run this script"
+grep -Fq 'test/test-release-source-branch.sh' "$test_wf" || fail "contributing: test.yml must run the release source script"
+grep -Fq 'test/test-release-source-branch.sh' "$pkg" || fail "contributing: package.json test must run the release source script"
+grep -Fq 'A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.' "$review" || fail "contributing: REVIEW.md pin sentence missing"
+
+if [ -e "$repo_root/docs/a38.md" ] || [ -e "$repo_root/docs/a38-guard.md" ]; then
+  fail "no_copy: do not copy the A38 standard into this repository"
+fi
+
+# ci_workflows: every job runs on a GitHub-hosted runner with a time limit that
+# keeps a run, waiting included, under ten minutes (CONTRIBUTING.md, CI runs),
+# and every action outside this repository is pinned to a full commit SHA.
+shopt -s nullglob
+workflows=("$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml)
+[ "${#workflows[@]}" -gt 0 ] || fail "ci_workflows: no workflow found"
+for file in "${workflows[@]}"; do
+  base=$(basename "$file")
+  while read -r runner; do
+    case "$runner" in
+      ubuntu-latest | ubuntu-24.04-arm) ;;
+      *) fail "ci_workflows: ${base} runs on '${runner}', not on ubuntu-latest or ubuntu-24.04-arm" ;;
+    esac
+  done < <(sed -n 's/^    runs-on:[[:space:]]*//p' "$file")
+  untimed=$(awk '
+    /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
+    in_jobs && /^[^[:space:]#]/ { in_jobs = 0 }
+    !in_jobs { next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      if (job != "" && !timed) print job
+      job = $1; sub(/:$/, "", job); timed = 0; next
+    }
+    /^    timeout-minutes:/ { timed = 1 }
+    END { if (job != "" && !timed) print job }
+  ' "$file")
+  [ -z "$untimed" ] || fail "ci_workflows: ${base} jobs without timeout-minutes: ${untimed}"
+  while read -r ref; do
+    case "$ref" in
+      ./*) ;;
+      *) [[ "$ref" =~ ^[^@[:space:]]+@[0-9a-f]{40}$ ]] || fail "ci_workflows: ${base} uses ${ref}, not a full commit SHA" ;;
+    esac
+  done < <(sed -n 's/^[[:space:]-]*uses:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$file")
+  if grep -Eq 'secrets:[[:space:]]*inherit' "$file"; then
+    fail "ci_workflows: ${base} passes secrets: inherit"
+  fi
+done
+grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
+grep -Fq "cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$test_wf" || fail "ci_workflows: a new pull request commit must cancel the older test run"
+grep -Fxq "  group: test-\${{ github.event_name }}-\${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}" "$test_wf" || fail "ci_workflows: every push (branch and commit) must have a test group of its own"
+# Exact limit of every job. A changed limit changes this table and the
+# chain sums below; a limit above it fails. The guard sweep (45) is the one
+# run longer than ten minutes, and never a pull request or push run.
+expected_limits=(
+  "a38-guard.yml|\${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}"
+  "a38-pr-event.yml|1"
+  "test.yml|3"
+  "release-source-branch.yml|5"
+  "front-api-stg.yaml|2"
+  "front-api-dev.yaml|4"
+  "front-api-prd.yaml|4"
+  "auto-release-pr.yaml|4"
+)
+for file in "${workflows[@]}"; do
+  base=$(basename "$file")
+  expected=""
+  for row in "${expected_limits[@]}"; do
+    [ "${row%%|*}" = "$base" ] && expected="${row#*|}"
+  done
+  [ -n "$expected" ] || fail "ci_workflows: ${base} has no expected time limit in this check"
+  while read -r limit; do
+    [ "$limit" = "$expected" ] || fail "ci_workflows: ${base} timeout-minutes '${limit}', expected '${expected}'"
+  done < <(sed -n 's/^    timeout-minutes:[[:space:]]*//p' "$file")
+done
+# Chains, waiting included, stay strictly under ten minutes:
+#   pull request: the event signal, then the guard on workflow_run, queued
+#   behind the guard run of the same head (event + 2 x guard event limit);
+#   test runs beside them (test + 2 x guard event limit as a bound);
+#   queued groups: Auto Release PR and front-api STG may each wait behind
+#   one run of their own group (2 x their limit).
+job_limit() {
+  sed -n 's/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p' "$1"
+}
+stg_wf="$repo_root/.github/workflows/front-api-stg.yaml"
+arp_wf="$repo_root/.github/workflows/auto-release-pr.yaml"
+test_limit=$(job_limit "$test_wf")
+guard_limit=$(sed -n 's/^    timeout-minutes: .*&& 45 || \([0-9][0-9]*\) }}$/\1/p' "$wf")
+stg_limit=$(job_limit "$stg_wf")
+arp_limit=$(job_limit "$arp_wf")
+for limit in "$test_limit" "$guard_limit" "$stg_limit" "$arp_limit"; do
+  [[ "$limit" =~ ^[0-9]+$ ]] || fail "ci_workflows: a chain time limit is missing or not a single number"
+done
+[ $((test_limit + 2 * guard_limit)) -lt 10 ] || fail "ci_workflows: test ${test_limit} + 2 x guard ${guard_limit} minutes is not under ten"
+event_limit=$(job_limit "$repo_root/.github/workflows/a38-pr-event.yml")
+[[ "$event_limit" =~ ^[0-9]+$ ]] || fail "ci_workflows: the event signal time limit is missing or not a single number"
+[ $((event_limit + 2 * guard_limit)) -lt 10 ] || fail "ci_workflows: event ${event_limit} + 2 x guard ${guard_limit} minutes is not under ten"
+[ $((2 * stg_limit)) -lt 10 ] || fail "ci_workflows: 2 x STG ${stg_limit} minutes is not under ten"
+[ $((2 * arp_limit)) -lt 10 ] || fail "ci_workflows: 2 x Auto Release PR ${arp_limit} minutes is not under ten"
+grep -Fq 'Every run that a pull request, a comment or a push starts' "$contrib" || fail "ci_workflows: CONTRIBUTING must state the ten-minute limit"
+
+# suite_wiring: a test/test-*.sh that is not listed in all four places is a
+# scenario that never runs in one of them.
+shopt -s nullglob
+scripts=("$repo_root"/test/test-*.sh)
+[ "${#scripts[@]}" -gt 0 ] || fail "suite_wiring: no test/test-*.sh found"
+for script in "${scripts[@]}"; do
+  cmd="bash test/$(basename "$script")"
+  grep -Fxq "      - run: ${cmd}" "$test_wf" || fail "suite_wiring: test.yml must have the step '- run: ${cmd}'"
+  grep -Eq "\"test\": \".*${cmd}( &&|\")" "$pkg" || fail "suite_wiring: package.json test must run ${cmd}"
+  grep -Eq "\"command\": \".*${cmd}( &&|\")" "$manifest" || fail "suite_wiring: .github/a38.json command must run ${cmd}"
+  grep -Fxq "${cmd}" "$contrib" || fail "suite_wiring: the CONTRIBUTING command list must name ${cmd}"
+done
+run_steps=$(grep -c '^      - run: bash test/test-' "$test_wf")
+[ "$run_steps" -eq "${#scripts[@]}" ] || fail "suite_wiring: test.yml runs ${run_steps} test scripts, test/ has ${#scripts[@]}"
+
+# arms_asserted: every arm in an `# Arms:` header block is the last word of
+# its line and must label at least one `fail "<arm>..."` in the same script.
+for script in "${scripts[@]}"; do
+  arms=$(awk '/^# Arms:$/ { inside = 1; next } inside && /^#   / { print $NF; next } inside { exit }' "$script")
+  for arm in $arms; do
+    [[ "$arm" =~ ^[a-z0-9_]+$ ]] || fail "arms_asserted: $(basename "$script") arm '${arm}' must be the last word of its line"
+    grep -Eq "fail \"${arm}[:\" ]" "$script" || fail "arms_asserted: $(basename "$script") declares ${arm} but no fail is labelled with it"
+  done
+done
+
+echo "ok front-api a38-guard"

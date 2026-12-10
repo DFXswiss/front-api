@@ -1,0 +1,62 @@
+# dfx pr guard. Do not check out the pull request. Do not add a run step.
+# The action is pinned to a reviewed commit of DFXswiss/agent.
+# It stays inactive until this file is on the default branch.
+# No pull_request_target: GitHub restricts it on public repositories (its runs
+# ended in startup_failure). Pull request events reach the guard through the
+# completion of a38-pr-event.yml (workflow_run), which runs on pull_request
+# without any permission.
+
+name: dfx pr guard
+
+on:
+  issue_comment:
+    types: [created, edited, deleted]
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: false
+        type: string
+      all_open:
+        description: Reconcile every open pull request
+        required: false
+        type: boolean
+        default: false
+  workflow_run:
+    # Only the pull request event signal. A finished CI run (test) starts no
+    # guard run (the owner's lean-CI rule of 2026-12-09), so the guard runs once
+    # per pull request event; the schedule above picks up a finished test run
+    # within half an hour. Never list this guard workflow (loop).
+    workflows: ["a38 pr event"]
+    types: [completed]
+
+concurrency:
+  group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.event.issue.number || github.event.inputs.pr || github.run_id) }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  statuses: write
+  actions: write
+  checks: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    # A pull request event starts a38 pr event (1), then this guard (3), which
+    # may queue behind the guard run of the same head (3): 7 minutes; test (3)
+    # runs beside it. Only the sweep of all open pull requests (schedule or
+    # dispatch) may take longer.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 3 }}
+    steps:
+      - name: dfx pr guard
+        uses: DFXswiss/agent/.github/actions/a38-guard@3528240c62d72e8f50f8ec5ddda0c4d213f0f04a
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          pr: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.pr || '' }}
+          all_open: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open) }}
