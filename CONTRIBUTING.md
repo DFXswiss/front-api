@@ -90,8 +90,7 @@ workflow of this repository:
 4. A newer commit cancels everything of the older one at once (the light
    group below). The deploy workflows keep their serialization.
    No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
-   Limits GitHub sets (see the canceller below): a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller, and a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end.
-   Skip instructions in commit messages and branches created before this rule are two more limits of the cancellers (see the canceller below).
+   The cancellers have four limits, each described with the canceller below: (1) a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller; (2) a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end; (3) a skip instruction in a commit message (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, or the trailer `skip-checks: true`/`skip-checks:true`) skips the cancellers of that commit, in the head commit of a pull request the close canceller too; (4) a branch created before this rule has no canceller and the old group until `develop` is merged into it once.
 5. Two exceptions, and no other:
    - The release pull requests `develop` → `staging` and `staging` → `main`,
      opened by the release automation from this repository's own branches.

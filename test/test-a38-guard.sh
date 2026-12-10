@@ -282,7 +282,7 @@ A new commit voids it until a Review 1 comment names the new head.
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a person's explicit order). No suite is deleted; each stays runnable by hand.
 4. A newer commit cancels everything of the older one at once (the light group below). The deploy workflows keep their serialization.
 No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
-Limits GitHub sets (see the canceller below): a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller, and a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end.
+The cancellers have four limits, each described with the canceller below: (1) a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller; (2) a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end; (3) a skip instruction in a commit message (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, or the trailer `skip-checks: true`/`skip-checks:true`) skips the cancellers of that commit, in the head commit of a pull request the close canceller too; (4) a branch created before this rule has no canceller and the old group until `develop` is merged into it once.
 5. Two exceptions, and no other:
 - The release pull requests `develop` → `staging` and `staging` → `main`, opened by the release automation from this repository's own branches. By the rules of this repository they get no review comments, so they keep their light checks automatically, with no Review 1 comment and no label.
 SENTENCES
@@ -397,8 +397,18 @@ Exception for skip instructions: a commit message with `[skip ci]`, `[ci skip]`,
 In a pushed commit it skips that push's canceller, so the light run of the older commit is not cancelled; in the head commit of a pull request it also skips the pull request's `pull_request` runs, the close canceller included, so closing such a pull request cancels nothing. Such instructions must not be used in this repository.
 Exception for branches created before this rule: their own commits carry the old `test.yml`, whose group is `test-<pull request number or ref>`, and no canceller, until `develop` is merged into the branch once.
 A run started there by hand runs in that old group, which neither the light group nor the canceller enters, so until that merge a newer commit or the close cancels no such run (the gate dispatches nothing for such a branch).
-Skip instructions in commit messages and branches created before this rule are two more limits of the cancellers (see the canceller below).
 SENTENCES
+# Item 4 names every limit of the cancellers (no "one exception", no fewer
+# than the canceller limits list).
+item4=$(awk '/^4\. A newer commit cancels/ { on = 1 } /^5\. Two exceptions/ { on = 0 } on' "$contrib" | tr -s '[:space:]' ' ')
+for part in 'closing it fires no canceller' 'leaves a release pull request conflicted' '`skip-checks: true`/`skip-checks:true`' '`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`' 'a branch created before this rule has no canceller'; do
+  grep -Fq -- "$part" <<<"$item4" || fail "ci_start_rule: CONTRIBUTING item 4 must name every limit of the cancellers (missing: ${part})"
+done
+if grep -Eiq '\b(one|only one|a single|two more|three) (exception|limit)s?\b' <<<"$item4"; then
+  fail "ci_start_rule: CONTRIBUTING item 4 must not name fewer exceptions than the canceller limits list"
+fi
+limits_listed=$(grep -c '^Exception' "$contrib")
+[ "$limits_listed" -eq 4 ] || fail "ci_start_rule: the canceller limits list ${limits_listed} exceptions; item 4 names four"
 # The guard's queue key, and that a dispatched light run of an open pull
 # request does name it in workflow_run.pull_requests (the guard reads neither).
 grep -Fq 'The guard'"'"'s queue key is the head SHA of the `a38 pr event` run on `workflow_run` (release pull requests only), else the pull request number of the comment or of the dispatch input `pr`, else the run ID; the sweep has a queue of its own.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the guard's queue key"
