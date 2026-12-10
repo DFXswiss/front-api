@@ -8,6 +8,7 @@
 #   listed path with Authorization or a query is forwarded  listed_auth_query_forward
 #   a path outside the allowlist is forwarded        unknown_forward
 #   a client that left logs no proxy error; a refused backend does  client_gone_quiet
+#   client cancel quiet; bodyless idempotent forward retried  proxy_cancel_retry
 #   /v1/wallet is forwarded to WALLET_API_URL        wallet_forward
 #   a client that goes away closes the upstream request  unknown_forward, wallet_forward
 #   expired GET /v1/asset after TTL → 503            ttl_expire
@@ -78,6 +79,22 @@ grep -Fq "if (!isClientGone) console.error('proxy error', err.message);" "$forwa
 grep -Fq 'if (!res.writableEnded) isClientGone = true;' "$forward_ts" || fail "client_gone_quiet: a response closed before it ended must mark the client gone"
 awk -v h="req.on('aborted', () => {" 'index($0, h) { inside = 1; next } inside && /^    }\);$/ { exit } inside && /^      isClientGone = true;$/ { found = 1 } END { exit !found }' "$forward_ts" || fail "client_gone_quiet: an aborted request must mark the client gone"
 grep -q 'client_gone_quiet' "$test_js" || fail "client_gone_quiet: pin missing"
+retry_test_js="$repo_root/test/proxy-retry.test.js"
+[ -f "$retry_test_js" ] || fail "proxy_cancel_retry: missing $retry_test_js"
+grep -Fq 'orFallback(process.env.BACKEND_RETRY_WINDOW_MS, 6000)' "$config_ts" || fail "proxy_cancel_retry: retry window default missing"
+grep -Fq "const RETRYABLE_METHODS = ['GET', 'HEAD', 'OPTIONS'];" "$forward_ts" || fail "proxy_cancel_retry: only GET/HEAD/OPTIONS may be retried"
+grep -Fq "err.code === 'ECONNREFUSED'" "$forward_ts" || fail "proxy_cancel_retry: only a refused connection may be retried"
+grep -Fq 'Math.min(retryDelayMs(attempt), remainingMs)' "$forward_ts" || fail "proxy_cancel_retry: the wait must follow the backoff, capped by the window"
+grep -Fxq '          attempt += 1;' "$forward_ts" || fail "proxy_cancel_retry: each retry must advance the backoff"
+grep -Fq 'retryTimer.unref();' "$forward_ts" || fail "proxy_cancel_retry: a pending retry must not keep the process alive"
+for handler in "res.on('close', () => {" "req.on('aborted', () => {"; do
+  awk -v h="$handler" 'index($0, h) { inside = 1; next } inside && /^    }\);$/ { exit } inside && /^      clearTimeout\(retryTimer\);$/ { found = 1 } END { exit !found }' "$forward_ts" \
+    || fail "proxy_cancel_retry: a client that goes away must stop a pending retry ($handler ... clearTimeout(retryTimer))"
+done
+grep -Fq 'BACKEND_RETRY_WINDOW_MS' "$repo_root/README.md" || fail "proxy_cancel_retry: README must document BACKEND_RETRY_WINDOW_MS"
+if grep -Eq 'ECONNREFUSED|setTimeout|backendRetryWindowMs|retryDelayMs' "$wallet_ts"; then
+  fail "proxy_cancel_retry: wallet forwards must not be retried"
+fi
 grep -q 'isWalletPath' "$test_js" || fail "wallet_forward: pin missing"
 grep -Fq 'wallet-api unavailable' "$test_js" || fail "wallet_forward: 503 pin missing"
 grep -Fq 'wallet-api unavailable' "$wallet_ts" || fail "wallet_forward: 503 production pin missing"
@@ -295,6 +312,8 @@ npx c8 --reporter=text --reporter=text-summary node test/server.test.js || fail 
 bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run failed"
 
 npx c8 --clean=false --reporter=none node test/features.test.js || fail "feature_config: node test/features.test.js failed"
+
+npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"
 
 npm run coverage:report || fail "coverage 100% gate failed"
 
