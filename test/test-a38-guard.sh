@@ -282,6 +282,12 @@ grep -Fq 'Any other bot is refused, also one whose association is `CONTRIBUTOR`.
 grep -Fq 'A dispatch is never skipped, because a skipped required check counts as passed.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say a dispatch is never skipped"
 grep -Fq 'When the branch moved between the gate'"'"'s check and the dispatch (`inputs.head` is not `github.sha`), the first step of `test`, before any checkout, fails the run: "the branch moved after the gate'"'"'s check; post Review 1 for the new head".' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state how the race fails closed"
 grep -Fq 'This costs seconds of a runner only in that race; the newer commit needs its own Review 1 comment.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the cost of the race"
+grep -Fq 'The failed run starts no further run: the guard does not follow `test` runs' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the failed race run starts nothing further"
+grep -Fq 'The accepted cost of the race is exactly one `test` job that takes a runner for a few seconds' "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the accepted race cost precisely"
+grep -Fq 'the gate (`issue_comment`) and the guard (`issue_comment`, `schedule`, `workflow_run`) always run the file of the default branch.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say which runs use the default branch's file"
+grep -Fq 'The canceller runs the file of the event'"'"'s commit: on `push` the pushed commit, on `pull_request` closed the pull request'"'"'s commit' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the canceller runs the event commit's file"
+grep -Fq 'A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]` or the trailer `skip-checks: true` starts no push workflow, so the canceller does not fire' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say skip markers stop the canceller"
+grep -Fq 'such markers must not be used in this repository.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must forbid skip markers"
 grep -Fq 'That step has exactly the keys `name`, `env` and `run` (no `continue-on-error`, `shell`, `timeout-minutes` or `working-directory`), and neither the job nor the workflow sets `continue-on-error` or `defaults`, so nothing turns its failure into a pass.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the exact keys of the first step"
 # Old branches: when the required check would never run, and the remedy.
 # The rule is stated without decision dates.

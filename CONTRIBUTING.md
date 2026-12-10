@@ -132,6 +132,10 @@ starts every light workflow on the head branch with
 does start runs). A dispatch is never skipped, because a skipped required check counts as passed.
 When the branch moved between the gate's check and the dispatch (`inputs.head` is not `github.sha`), the first step of `test`, before any checkout, fails the run: "the branch moved after the gate's check; post Review 1 for the new head".
 This costs seconds of a runner only in that race; the newer commit needs its own Review 1 comment.
+The failed run starts no further run: the guard does not follow `test` runs (its `workflow_run` names only `a38 pr event`), and no other workflow listens to a light run. The accepted cost of the race is exactly one `test` job that takes a runner for a few seconds (its first step fails before any checkout) and a red `test` check on the newer commit until its own Review 1 comment dispatches the real run.
+
+Where each run takes its workflow file from: the gate (`issue_comment`) and the guard (`issue_comment`, `schedule`, `workflow_run`) always run the file of the default branch. A dispatch runs the file of the ref it names, so the gate's dispatch of `test` runs the `test.yml` of the head branch, and a person starts the gate by hand on the default branch. The canceller runs the file of the event's commit: on `push` the pushed commit, on `pull_request` closed the pull request's commit as for every `pull_request` event. A branch whose files lack the canceller therefore cancels nothing.
+A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]` or the trailer `skip-checks: true` starts no push workflow, so the canceller does not fire and the light run of the older commit is not cancelled; such markers must not be used in this repository.
 
 Before each dispatch the gate reads the light workflow file as the head has
 it (`gh api repos/<repo>/contents/.github/workflows/<file>?ref=<head sha>`).
@@ -149,9 +153,10 @@ For such a branch the owner's order is to take `develop` into it once (a merge o
   The label alone starts nothing, and no workflow triggers on `labeled` (it
   would take a runner when the label comes before Review 1); there is no
   schedule that looks for it either. If the order was reversed, a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<number>`) or posts the Review 1 comment again.
-- A person can run the gate by hand at any time (from the default branch;
-  it then looks for a Review 1 comment for the current head among all
-  comments of the pull request):
+- A person can run the gate by hand at any time, on the default branch
+  (without `--ref`, `gh` dispatches the default branch; a dispatch runs the
+  file of the ref it names). It then looks for a Review 1 comment for the
+  current head among all comments of the pull request:
   `gh workflow run ci-after-review-1.yml -f pr=<number>`.
 - A person can also start a light workflow directly, without the gate:
   `gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>`
