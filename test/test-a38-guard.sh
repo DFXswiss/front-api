@@ -179,8 +179,16 @@ for file in "${workflows[@]}"; do
   fi
 done
 grep -Fxq '          persist-credentials: false' "$test_wf" || fail "ci_workflows: test checkout must not persist credentials"
-grep -Fq "cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$test_wf" || fail "ci_workflows: a new pull request commit must cancel the older test run"
-grep -Fxq "  group: test-\${{ github.event_name }}-\${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}" "$test_wf" || fail "ci_workflows: every push (branch and commit) must have a test group of its own"
+# A newer commit cancels every run of the older one, for pull_request and push:
+# one group per workflow and pull request or branch, never per commit.
+for file in "$test_wf" "$repo_root/.github/workflows/a38-pr-event.yml" "$repo_root/.github/workflows/release-source-branch.yml"; do
+  base=$(basename "$file")
+  grep -Fxq "  cancel-in-progress: true" "$file" || fail "ci_workflows: ${base}: a newer commit must cancel the older run"
+  grep -Fxq "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}" "$file" || fail "ci_workflows: ${base}: the group must be the workflow and the pull request or branch"
+done
+if grep -Fq 'github.sha' "$test_wf"; then
+  fail "ci_workflows: test.yml: a group per commit never cancels the run of an older commit"
+fi
 # Exact limit of every job. A changed limit changes this table and the
 # chain sums below; a limit above it fails. The guard sweep (45) is the one
 # run longer than ten minutes, and never a pull request or push run.
