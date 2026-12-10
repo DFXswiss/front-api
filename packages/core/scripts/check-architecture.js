@@ -6,19 +6,21 @@
 // What it is: a static guard over reviewed code against accidental or hidden
 // module, global and environment access. Every rule except the internal names
 // and forbidden words judges the TypeScript syntax tree (ts.createSourceFile),
-// not the text, so spacing, comments and escapes cannot hide a name or a
-// single string literal: names and string values are compared by their
-// decoded text, and an identifier written with a \u escape is itself a
-// violation. The check does not evaluate expressions: a string assembled from
-// parts (+, join, the parts of a template literal) or the source of a regular
-// expression literal is not seen by the rules that compare string values, so
-// the internal-name and forbidden-word rules miss a name assembled that way;
-// code review covers those. Using an assembled name for module, global or
-// environment access still needs a computed key (a['constr' + 'uctor']),
-// which the check refuses. What it is not: a sandbox for hostile code. A determined author
-// can find paths that no static check sees; code review and the review rules
-// of this repository keep such code out, this check catches what a review
-// may overlook.
+// not the text: names and string values are compared by their decoded text,
+// and an identifier written with a \u escape is itself a violation.
+// Spacing, comments and escapes cannot hide a name written as an identifier
+// or as a single string literal. A name assembled from parts (`+`, `join`,
+// template parts) is not seen by the rules that compare string values, so the
+// internal-name and forbidden-word rules miss it; code review covers that. A
+// regular-expression literal is read only as raw text, so an escaped name in
+// it is not decoded and gets through those two rules as well. An assembled
+// name cannot be used to load a module or to reach the global object or the
+// environment: a computed module name and a computed property key are both
+// refused, and the global object and `process` cannot be named.
+// What it is not: a sandbox for hostile code. A determined author can find
+// paths that no static check sees; code review and the review rules of this
+// repository keep such code out, this check catches what a review may
+// overlook.
 //
 // Each file below a source directory fails (exit 1) when it
 //   - imports anything except the allowedPackages of architecture/denylist.json

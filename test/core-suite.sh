@@ -213,15 +213,12 @@ for doc in core_readme_text check_header_text root_readme_text; do
     fail "core_docs: ${doc} must not claim that string concatenation cannot hide what a rule looks for"
   fi
 done
-for doc in core_readme_text check_header_text; do
-  for text in 'spacing, comments and escapes cannot hide a name or a single string literal' \
-    'or the source of a regular expression literal is not seen by the rules that compare string values, so the internal-name and forbidden-word rules miss a name assembled that way; code review covers those.' \
-    'Using an assembled name for module, global or environment access still needs a computed key' 'which the check refuses.'; do
-    grep -Fq "$text" <<<"${!doc}" || fail "core_docs: ${doc} must say: ${text}"
-  done
+# The limitation is stated in the same words in all three places.
+# shellcheck disable=SC2016
+limitation='Spacing, comments and escapes cannot hide a name written as an identifier or as a single string literal. A name assembled from parts (`+`, `join`, template parts) is not seen by the rules that compare string values, so the internal-name and forbidden-word rules miss it; code review covers that. A regular-expression literal is read only as raw text, so an escaped name in it is not decoded and gets through those two rules as well. An assembled name cannot be used to load a module or to reach the global object or the environment: a computed module name and a computed property key are both refused, and the global object and `process` cannot be named.'
+for doc in core_readme_text check_header_text root_readme_text; do
+  grep -Fq "$limitation" <<<"${!doc}" || fail "core_docs: ${doc} must state the limitation of the architecture check: ${limitation}"
 done
-grep -Fq 'names written as an identifier or a single string literal; a name assembled from parts is left to code review' <<<"$root_readme_text" ||
-  fail "core_docs: README must say that a name assembled from parts is left to code review"
 
 # core_build: test/test-server.sh runs this suite as its arm core_package, so
 # the test job and npm test run it.
@@ -405,6 +402,10 @@ expect_violation ikna forbidden_word "export const iknaCheck = true;"
 expect_violation liquidity forbidden_word "export function getLiquidity() {}"
 expect_violation payout forbidden_word "export const payoutOrder = 1;"
 expect_violation risk forbidden_word "export const riskLevel = 1;"
+# A regular-expression literal is read as raw text: a plain word in it fails.
+expect_violation regex-word forbidden_word "export const r = /payout/;"
+# An assembled module name is a computed module name.
+expect_violation import-concat import "void import('node:' + 'fs');"
 # A forbidden word matches at the start of an identifier part (prefix), and an
 # acronym run splits before its last capital (getHTTPAmlFlag -> get HTTP Aml Flag).
 expect_violation prefix-sanctioned forbidden_word "export const sanctioned = 1;"
@@ -437,6 +438,12 @@ expect_output usage 2 'usage: check-architecture.js <dir> [<dir> ...] [--built <
 expect_output usage-built 2 'usage: check-architecture.js <dir> [<dir> ...] [--built <dir> [<dir> ...]]' "$fixtures/clean" --built
 expect_output reference-absolute 1 "FAIL import: @/reference-absolute/file.ts:1 references '/tmp/x.d.ts', an absolute path" "$fixtures/reference-absolute"
 expect_output reference-drive 1 "FAIL import: @/reference-drive/file.ts:1 references 'C:/x.d.ts', an absolute path" "$fixtures/reference-drive"
+expect_output import-concat 1 "FAIL import: @/import-concat/file.ts:1 imports a computed module name" "$fixtures/import-concat"
+# The documented limitation: an escaped name in a regular-expression literal is
+# not decoded, so it gets through the forbidden-word rule.
+mkdir -p "$fixtures/regex-escaped"
+printf '%s\n' 'export const r = /pay\x6fut/;' >"$fixtures/regex-escaped/file.ts"
+expect_output regex-escaped 0 'ok architecture: 1 files' "$fixtures/regex-escaped"
 # Line numbers of the text rules and of the decoded strings; a string without
 # an escape is judged once, by the text rules.
 mkdir -p "$fixtures/lines"
@@ -513,6 +520,7 @@ expect_built_output() {
 }
 expect_built_output require-itself "FAIL import: @/built-require-itself/index.js:1 imports a computed module name
 FAIL import: @/built-require-itself/index.js:1 uses require other than as a call" 'require(require);'
+expect_built_output require-concat "FAIL import: @/built-require-concat/index.js:1 imports a computed module name" "const fs = require('f' + 's');"
 expect_built_output require-member "FAIL import: @/built-require-member/index.js:1 uses require other than as a call" 'require.resolve("typeorm");'
 # A string called as a function is no require call.
 expect_built_output require-string "FAIL dynamic_code: @/built-require-string/index.js:1 names 'require' in a string" '"require"("node:fs");'
