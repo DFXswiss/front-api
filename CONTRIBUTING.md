@@ -19,7 +19,7 @@ this file was applied fully and correctly.
 
 ## Build & Test
 
-Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the six bash commands documented below.
+Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the seven bash commands documented below.
 
 The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
 
@@ -33,6 +33,8 @@ The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
 allowlist), `bash test/test-release-source-branch.sh`,
+`bash test/test-release-ancestry.sh` (the cases of
+`scripts/release-ancestry.sh` on synthetic histories),
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
 `bash test/test-release-environments.sh`.
 The job has `timeout-minutes: 3` (see "CI runs" for the chain limits), and
@@ -41,7 +43,7 @@ every other job that starts by itself has a limit under 10 minutes, except the a
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
-Employees are not required to run it locally; those six commands are the
+Employees are not required to run it locally; those seven commands are the
 local equivalent (`npm ci` first if `c8` is missing). Draft pull requests
 still run `test`. This repository does not skip CI on drafts and has no
 `ci:full` label.
@@ -50,6 +52,7 @@ still run `test`. This repository does not skip CI on drafts and has no
 bash test/test-server.sh
 bash test/test-offered-routes.sh
 bash test/test-release-source-branch.sh
+bash test/test-release-ancestry.sh
 bash test/test-auto-release-pr.sh
 bash test/test-a38-guard.sh
 bash test/test-release-environments.sh
@@ -137,6 +140,18 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   check also rejects forks even if the branch has the expected name, and a
   release into `main` whose `staging` head carries a non-merge commit that is
   neither on `main` nor on `develop`.
+- The same check runs `scripts/release-ancestry.sh` on both release pull
+  requests: head and base must have exactly one merge base, and a release into
+  `main` fails when `main` has a commit outside the `staging` head that is no
+  release merge of `staging`. GitHub judges a pull request against one merge
+  base; with two (for example after `staging` was recreated from `main` while
+  releases still went `develop` -> `main`) it may report a conflict for content
+  that merges cleanly (DFXswiss/app#1854). `auto-release-pr.yaml` runs the same
+  script before it handles a pair and fails loudly when it does not hold. The
+  repair the script prints is a merge commit built locally (`git merge
+  origin/main` on a branch of `staging`, merged into `staging` through a pull
+  request), because a pull request between the two branches on GitHub shows
+  the same false conflict.
 - Merging into `staging` publishes the `stg` image tag; merging into `main`
   publishes the production image tag, and that merge is a human decision.
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
@@ -199,6 +214,7 @@ When applicable, every pull request must include:
    Dockerfile, `.github/workflows`).
 2. **A pin** in `test/test-server.sh` (`server.js` behaviour),
    `test/test-release-source-branch.sh` (the release source gate),
+   `test/test-release-ancestry.sh` (`scripts/release-ancestry.sh`),
    `test/test-auto-release-pr.sh` (the automatic release pull requests),
    `test/test-a38-guard.sh` (the A38 guard workflow and its
    manifest), and/or `test/test-release-environments.sh` (the image

@@ -11,6 +11,7 @@
 #   EN/DE summary and details body form               body_form
 #   wording per base (STG, production image)          wording
 #   the loop opens the right PRs                      loop_run
+#   failing ancestry check: pair skipped, run fails   ancestry
 #
 # The patterns below are literal workflow text, not shell expansions.
 # shellcheck disable=SC2016
@@ -90,23 +91,54 @@ if [ "$1 $2" = "pr create" ]; then
   done
 fi
 EOF
+# The ancestry script, replaced: it fails for the bases in STUB_ANCESTRY_FAIL and logs every call.
+mkdir -p "$stub/root/scripts"
+cat >"$stub/root/scripts/release-ancestry.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "ANCESTRY $*" >>"$STUB_LOG.ancestry"
+case " $STUB_ANCESTRY_FAIL " in *" $1 "*) exit 1 ;; esac
+EOF
 chmod +x "$stub/git" "$stub/gh"
+grep -Fq 'if ! bash scripts/release-ancestry.sh "$base" "origin/$base" "origin/$head"; then' "$wf" || fail "ancestry: script call missing"
+[ -f "$repo_root/scripts/release-ancestry.sh" ] || fail "ancestry: scripts/release-ancestry.sh missing"
+# run_loop <branches> <ahead develop:staging> <ahead staging:main> <open base> [<ancestry failing bases>]
+# prints the created pull requests; the exit status of the loop is in $loop_status
 run_loop() {
   : >"$stub/log"
-  PATH="$stub:$PATH" PAIRS='develop:staging staging:main' STUB_LOG="$stub/log" \
-    STUB_BRANCHES=$1 STUB_AHEAD_DS=$2 STUB_AHEAD_SM=$3 STUB_OPEN_BASE=$4 \
-    bash -c "$script" >/dev/null
-  cat "$stub/log"
+  : >"$stub/log.ancestry"
+  loop_status=0
+  (cd "$stub/root" && PATH="$stub:$PATH" PAIRS='develop:staging staging:main' STUB_LOG="$stub/log" \
+    STUB_BRANCHES=$1 STUB_AHEAD_DS=$2 STUB_AHEAD_SM=$3 STUB_OPEN_BASE=$4 STUB_ANCESTRY_FAIL=${5:-} \
+    bash -c "$script" >/dev/null 2>&1) || loop_status=$?
 }
-out=$(run_loop 'develop staging main' 2 1 none)
+run_loop 'develop staging main' 2 1 none
+out=$(cat "$stub/log")
 [ "$out" = $'CREATE Release: develop -> staging\nCREATE Release: staging -> main' ] || fail "loop_run: both PRs expected, got: ${out}"
+[ "$loop_status" -eq 0 ] || fail "loop_run: exit ${loop_status}, expected 0"
 grep -Fq 'STG image tag' "$stub/log.body.1" || fail "wording: develop -> staging body must name STG"
 grep -Fq 'production image tag' "$stub/log.body.2" || fail "wording: staging -> main body must name the production image"
-out=$(run_loop 'develop main' 2 1 none)
+[ "$(cat "$stub/log.ancestry")" = $'ANCESTRY staging origin/staging origin/develop\nANCESTRY main origin/main origin/staging' ] ||
+  fail "ancestry: both pairs must be checked, got: $(cat "$stub/log.ancestry")"
+run_loop 'develop main' 2 1 none
+out=$(cat "$stub/log")
 [ -z "$out" ] || fail "missing_branch: no PR expected without staging, got: ${out}"
-out=$(run_loop 'develop staging main' 2 1 staging)
+[ ! -s "$stub/log.ancestry" ] || fail "missing_branch: no ancestry check without staging"
+run_loop 'develop staging main' 2 1 staging
+out=$(cat "$stub/log")
 [ "$out" = 'CREATE Release: staging -> main' ] || fail "open_pr: an open develop -> staging PR must be kept, got: ${out}"
-out=$(run_loop 'develop staging main' 0 3 none)
+run_loop 'develop staging main' 0 3 none
+out=$(cat "$stub/log")
 [ "$out" = 'CREATE Release: staging -> main' ] || fail "nothing_ahead: develop without new commits must be skipped, got: ${out}"
+run_loop 'develop staging main' 2 1 none main
+out=$(cat "$stub/log")
+[ "$out" = 'CREATE Release: develop -> staging' ] || fail "ancestry: only develop -> staging expected, got: ${out}"
+[ "$loop_status" -eq 1 ] || fail "ancestry: a failing check must fail the run, got exit ${loop_status}"
+# also while the release pull request is open: the check runs before the open PR is kept
+run_loop 'develop staging main' 2 1 main main
+[ "$loop_status" -eq 1 ] || fail "ancestry: an open release PR must not hide a failing check, got exit ${loop_status}"
+run_loop 'develop staging main' 2 1 none 'staging main'
+out=$(cat "$stub/log")
+[ -z "$out" ] || fail "ancestry: no PR expected when both checks fail, got: ${out}"
+[ "$loop_status" -eq 1 ] || fail "ancestry: both failing must fail the run, got exit ${loop_status}"
 
 echo "ok front-api auto-release-pr"
