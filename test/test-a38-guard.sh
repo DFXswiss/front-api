@@ -281,7 +281,7 @@ This holds for drafts and for pull requests that are not drafts. The label `ci` 
 A new commit voids it until a Review 1 comment names the new head.
 2. After that comment only the light checks start by themselves; a draft also needs the label `ci`
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a person's explicit order). No suite is deleted; each stays runnable by hand.
-4. A newer commit cancels everything of the older one at once (the light group below). No deploy run in progress is cancelled: `front-api DEV` and `front-api PRD` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer push replaces a still waiting one, so the newest commit is always published.
+4. A newer commit cancels everything of the older one at once (the light group below). No deploy run in progress is cancelled: `front-api DEV` and `front-api PRD` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer run (push or dispatch) replaces a still waiting one, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` can replace the waiting push run and then fails its branch check, so the workflow is then run again on `staging`.
 No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
 The cancellers have four limits, each described with the canceller below: (1) a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller; (2) a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end; (3) a skip instruction in a commit message (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, or the trailer `skip-checks: true`/`skip-checks:true`) skips the cancellers of that commit, in the head commit of a pull request the close canceller too; (4) a branch created before this rule has no canceller and the old group until `develop` is merged into it once.
 5. Two exceptions, and no other:
@@ -418,9 +418,10 @@ if grep -Eiq 'names? no pull request|queues per head and' "$contrib" "$repo_root
   fail "ci_start_rule: no text may say a dispatched run names no pull request, or that the guard queues per head only"
 fi
 grep -Fq '    # (workflow_run, release pull requests only), else the pull request number' "$wf" || fail "ci_start_rule: the guard comment must state its queue key"
-# The deploy workflows as they are: only front-api STG has a group (never
-# cancelled); DEV and PRD have none.
-grep -Fq '| runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer push replaces a still waiting run, and the newest commit is published |' "$contrib" || fail "ci_start_rule: the deploy row must say STG queues in front-api-stg (a newer push replaces a waiting run) and DEV and PRD have no group"
+# The deploy workflows as they are: only front-api STG has a group (no run in
+# progress is cancelled; a newer run replaces a waiting one); DEV and PRD have
+# none.
+grep -Fq '| runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer run (push or dispatch) replaces a still waiting run, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` fails its branch check, so the workflow is then run again on `staging` |' "$contrib" || fail "ci_start_rule: the deploy row must say STG queues in front-api-stg (a newer run replaces a waiting run, the last run publishes) and DEV and PRD have no group"
 # A group with cancel-in-progress: false holds one running and one waiting
 # run; a newer run replaces a waiting one. Only the run in progress is safe.
 contrib_flat_now=$(tr -s '[:space:]' ' ' <"$contrib")
@@ -428,12 +429,16 @@ grep -Fq 'The deploy workflows and `Auto Release PR` cancel no run in progress: 
 guard_flat=$(tr -s '[:space:]#' ' ' <"$wf")
 grep -Fq 'A run in progress is never cancelled; a newer run replaces a waiting run of the same key, and the newest run decides.' <<<"$guard_flat" || fail "ci_start_rule: the guard comment must say a newer run replaces a waiting run of the same key"
 stg_flat=$(tr -s '[:space:]#' ' ' <"$repo_root/.github/workflows/front-api-stg.yaml")
-grep -Fq 'a run in progress is never cancelled. The group holds one running and one waiting run: a newer push replaces a still waiting run, so the newest commit is always published.' <<<"$stg_flat" || fail "ci_start_rule: the front-api-stg comment must say a newer push replaces a waiting run"
+grep -Fq 'a run in progress is never cancelled. The group holds one running and one waiting run: a newer run (push or dispatch) replaces a still waiting run, and the last run of the group publishes its commit. A dispatch from a ref other than staging can replace the waiting push run and then fails its branch check; the workflow is then run again on staging.' <<<"$stg_flat" || fail "ci_start_rule: the front-api-stg comment must say a newer run (push or dispatch) replaces a waiting run and the last run publishes"
+# The comment lines of the test files themselves (# and //), so a stale claim
+# cannot survive in a test comment either. The claim list below is code, not
+# a comment, so it does not match itself.
+test_comments=$(cat "$repo_root"/test/*.sh "$repo_root"/test/*.js | grep -E '^[[:space:]]*(#|//)' | sed -E 's@^[[:space:]]*(#+|//+)[[:space:]]*@@' | tr -s '[:space:]' ' ')
 arp_flat=$(tr -s '[:space:]#' ' ' <"$repo_root/.github/workflows/auto-release-pr.yaml")
 grep -Fq 'The group holds one running and one waiting run; a newer run replaces a still waiting one' <<<"$arp_flat" || fail "ci_start_rule: the Auto Release PR comment must say a newer run replaces a waiting one"
-for claim in 'No deploy run is cancelled' 'none is cancelled' 'never cancel a run;' 'queues and never cancels' 'never cancelled, so no guard decision is lost' 'a newer push waits for the publish of the older one' 'runs queue instead of cancelling'; do
-  if grep -Fq -- "$claim" <<<"$contrib_flat_now $guard_flat $stg_flat $arp_flat"; then
-    fail "ci_start_rule: '${claim}' is false: a newer run replaces a waiting run in a group with cancel-in-progress: false"
+for claim in 'No deploy run is cancelled' 'none is cancelled' 'never cancel a run;' 'queues and never cancels' 'never cancelled, so no guard decision is lost' 'a newer push waits for the publish of the older one' 'runs queue instead of cancelling' 'always published' 'has a group (never cancelled)' 'the newest commit is published'; do
+  if grep -Fiq -- "$claim" <<<"$contrib_flat_now $guard_flat $stg_flat $arp_flat $test_comments"; then
+    fail "ci_start_rule: '${claim}' is false: a newer run (push or dispatch) replaces a waiting run in a group with cancel-in-progress: false, and the last run of the group publishes"
   fi
 done
 grep -Fxq '  group: front-api-stg' "$repo_root/.github/workflows/front-api-stg.yaml" || fail "ci_start_rule: front-api-stg.yaml must keep its group front-api-stg"
