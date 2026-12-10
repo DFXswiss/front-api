@@ -10,7 +10,7 @@
       "timeout_s": 1200,
       "workflow": ".github/workflows/test.yml",
       "job": "test",
-      "command": "npm ci && bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-release-source-branch.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-release-environments.sh"
+      "command": "npm ci && bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-release-source-branch.sh && bash test/test-release-ancestry.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-release-environments.sh"
     }
   ],
   "exclusions": [
@@ -28,6 +28,11 @@
       "workflow": ".github/workflows/a38-guard.yml",
       "job": "guard",
       "reason": "The report guard itself. It is a trusted pinned workflow that audits pull requests. It is not an author test of this process."
+    },
+    {
+      "workflow": ".github/workflows/a38-pr-event.yml",
+      "job": "event",
+      "reason": "Only names a pull request event so that the dfx pr guard runs through workflow_run. It is not an author test."
     },
     {
       "workflow": ".github/workflows/auto-release-pr.yaml",
