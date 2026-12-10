@@ -153,10 +153,11 @@ head branch on the same commit, so it is the `test` check that counts, and
 the skip is no evidence (REVIEW.md item 2). The guard's lifecycle does not
 act on pull requests into `staging` and `main` (they are under
 `a38.exclude` in `.github/pr-guard.json`): no automatic Ready and no write
-hold; a release pull request stays as a person left it. The order is: a
-person approves the held runs, sets the label `ci`, waits for a real
-`success` run of `test` on the head, then marks the pull request Ready
-(which starts no run), then the merge.
+hold; a release pull request stays as it was left. The order is: a person
+approves the held runs; then the label `ci` is set, a real `success` run of
+`test` on the head is awaited, the pull request is marked Ready (which
+starts no run) and merged under the merge conditions below (`staging` →
+`main` only by a person).
 
 The workflows follow one pattern. A light workflow triggers on
 `pull_request` with the types `opened, synchronize, reopened, labeled` only
@@ -249,8 +250,10 @@ release pull request is a draft without `ci`, the approved `test` ends
 commit, that skipped run is the `test` check that counts, and it is no
 evidence. The guard's lifecycle does not act on pull requests into `staging`
 and `main` (`a38.exclude`), so nothing leaves draft by itself and marking it
-Ready starts no run: a person sets the label `ci`, waits for a real
-`success` run of `test` on the head, then marks it Ready, then merges.
+Ready starts no run. A person approves the held runs; then the label `ci` is
+set, a real `success` run of `test` on the head is awaited, the pull request
+is marked Ready (which starts no run) and merged under the merge conditions
+below (`staging` → `main` only by a person).
 
 A slow job is made faster, not given a higher limit. Each pushed branch has
 a `test` group of its own (never one per commit): a newer push to the same
