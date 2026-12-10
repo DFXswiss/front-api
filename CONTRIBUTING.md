@@ -21,12 +21,12 @@ this file was applied fully and correctly.
 
 Use `npm start` for a one-command local start. It starts a loopback HTTP stub and then this process; setting `BACKEND_URL` uses that upstream HTTP backend without starting the stub. This convenience command does not replace the test suite, which remains the seven bash commands documented below.
 
-The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
+The 100% coverage gate applies to production JavaScript. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production `server.js` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
 ```text
---exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'
+--exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'
 ```
 
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
@@ -59,14 +59,25 @@ bash test/test-a38-guard.sh
 bash test/test-release-environments.sh
 ```
 
+The suite of the shared core package `packages/core` is `test/core-suite.sh`
+(build, unit tests with its own 100% coverage gate, architecture check and the
+pins of its publish workflow). It runs inside `bash test/test-server.sh` as
+that script's last arm `core_package`, so the `test` job and `npm test` run it
+with the seven commands above. It is named `core-suite.sh`, not `test-*.sh`,
+because it is no command of its own in that list; run it alone with
+`bash test/core-suite.sh`.
+
 Every production JavaScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
-(see `.c8rc.json`: `--all --include='**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'`,
+(see `.c8rc.json`: `--all --include='**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'`,
 and 100 on all four metrics). A result below 100% on any metric turns the
 `test` job red. `--all` plus that include/exclude pulls every new `*.js` file
-outside `test/` and `scripts/` into the report at 0% until tests exist.
-Production code must not be listed in `--exclude`; `scripts/` remains the
-documented exception exclude.
+outside `test/`, `scripts/` and `packages/` into the report at 0% until tests
+exist. Production code must not be listed in `--exclude`; `scripts/` remains
+the documented exception exclude, and `packages/**` is excluded only because
+packages/core has its own 100% gate (`packages/core/.c8rc.json`, all four
+metrics, enforced by `test/core-suite.sh`, arm `core_package` of
+`bash test/test-server.sh`).
 
 ### CI start rule
 
@@ -88,7 +99,7 @@ workflow of this repository:
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a
    person's explicit order). No suite is deleted; each stays runnable by hand.
 4. A newer commit cancels everything of the older one at once (the light
-   group below). No deploy run in progress is cancelled: `front-api DEV` and `front-api PRD` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer run (push or dispatch) replaces a still waiting one, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` can replace the waiting push run and then fails its branch check, so the workflow is then run again on `staging`.
+   group below). No deploy run in progress is cancelled: `front-api DEV`, `front-api PRD` and `core publish` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer run (push or dispatch) replaces a still waiting one, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` can replace the waiting push run and then fails its branch check, so the workflow is then run again on `staging`.
    No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
    The cancellers have four limits, each described with the canceller below: (1) a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller; (2) a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end; (3) a skip instruction in a commit message (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, or the trailer `skip-checks: true`/`skip-checks:true`) skips the cancellers of that commit, in the head commit of a pull request the close canceller too; (4) a branch created before this rule has no canceller and the old group until `develop` is merged into it once.
 5. Two exceptions, and no other:
@@ -214,6 +225,7 @@ Each workflow and its decision:
 | `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception submitted to the owner for confirmation); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | runs on a push to `develop` or `staging` and by hand; no pull request event |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer run (push or dispatch) replaces a still waiting run, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` fails its branch check, so the workflow is then run again on `staging` |
+| `core publish` (`core-publish.yaml`), deploy | never (push, dispatch) | runs on every push to `main` (no paths filter) and by hand; `build` then `publish`, which publishes the shared core package only when its version is new and refuses every branch except `main`; no group, so every run goes to its end |
 
 Light checks of this repository:
 
@@ -345,6 +357,8 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4); the canceller 1 (always
   skipped).
+- A push to `main` (or a dispatch) starts `core publish`: `build` (4) then
+  `publish` (4), 8 minutes, no queue.
 - After a published image, the image jobs notify the deployment environment
   by `repository_dispatch`. That starts a run in another repository, outside
   this repository and outside these chains.
@@ -439,6 +453,10 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   branch. The publishing secrets live only in those environments once an admin
   has applied the GitHub settings listed in README.md (Release environments);
   until then they are repository secrets that any job can read.
+- Every push to `main` also runs `core-publish.yaml`, which publishes the
+  shared core package `@dfx.swiss/api-core` to npmjs once per version (a
+  version already on npmjs is skipped): raise its version in the pull request
+  that changes `packages/core` (packages/core/README.md, Versioning).
 
 ## Local CI report (A38)
 
@@ -518,6 +536,8 @@ When applicable, every pull request must include:
    changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
    lines that copy them), with a pin in `test/features.test.js` (arm
    `feature_config` of `test/test-server.sh`).
+7. **A pin** in `test/core-suite.sh` for every change of the shared core
+   package (`packages/core`), its architecture check or its publish workflow.
 
 Missing any applicable item = changes requested.
 

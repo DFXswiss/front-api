@@ -100,6 +100,10 @@ const DEPLOY = new Set([
   'front-api-dev.yaml:build-and-push',
   'front-api-stg.yaml:build-and-push',
   'front-api-prd.yaml:build-and-push',
+  // The core package publish (#50): on a push to main, build then publish
+  // a new version to npmjs; never cancelled.
+  'core-publish.yaml:build',
+  'core-publish.yaml:publish',
 ]);
 const SERIALIZED_CONTROL = new Set(['a38-guard.yml', 'auto-release-pr.yaml']);
 const SERIALIZED_GROUPS = {
@@ -595,6 +599,7 @@ const TRIGGER_ALLOWLIST = {
   'front-api-dev.yaml': { push: { branches: ['develop'] }, workflow_dispatch: { inputs: [] } },
   'front-api-stg.yaml': { push: { branches: ['staging'] }, workflow_dispatch: { inputs: [] } },
   'front-api-prd.yaml': { push: { branches: ['main'] }, workflow_dispatch: { inputs: [] } },
+  'core-publish.yaml': { push: { branches: ['main'] }, workflow_dispatch: { inputs: [] } },
 };
 // Never a trigger of this repository: they start runs on events of other
 // workflows or checks of a pull request.

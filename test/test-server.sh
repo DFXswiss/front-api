@@ -20,6 +20,7 @@
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production .js file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
+#   shared core package suite (test/core-suite.sh)    core_package
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -247,5 +248,8 @@ npm run coverage:report || fail "coverage 100% gate failed"
 node "$repo_root/test/local-start.test.js" || fail "local_start: node test/local-start.test.js failed"
 
 node "$repo_root/test/routing-matrix.test.js" || fail "routing_matrix: node test/routing-matrix.test.js failed"
+
+# The shared core package (packages/core) has its own suite and 100% gate.
+bash "$repo_root/test/core-suite.sh" || fail "core_package: bash test/core-suite.sh failed"
 
 echo "ok front-api server.js"
