@@ -5,11 +5,13 @@
 // Every path of offered-routes.json, the derived path, a swagger-listed nested
 // path, a swagger template, an unsupported nested path under every prefix row,
 // a prefix boundary and a path outside the allowlist are crossed with method,
-// Authorization (absent, empty, set), query string (none, empty, set) and
-// swagger snapshot (none, loaded). The expected outcome comes from the rules in
-// CONTRIBUTING.md, written out here independently of server.js:
+// Authorization (absent, empty, whitespace only, set), query string (none,
+// empty, set) and swagger snapshot (none, loaded). The expected outcome comes
+// from the rules in CONTRIBUTING.md, written out here independently of the code
+// in src/:
 //
-//   local  = GET or HEAD, no Authorization header at all, no `?` in the URL,
+//   local  = GET or HEAD, no Authorization header or one that is empty or
+//            whitespace only (it counts as absent), no `?` in the URL,
 //            and the exact path can be filled here (exact path, prefix itself,
 //            derived path, or a GET in the loaded swagger snapshot)
 //   other  = forwarded to BACKEND_URL
@@ -23,6 +25,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const { loadFrontApi } = require('./support/front-api');
 
 function fail(msg) {
   console.error('FAIL: routing_matrix:', msg);
@@ -81,7 +84,7 @@ async function main() {
   const stubPort = await listen(stub);
   process.env.BACKEND_URL = 'http://127.0.0.1:' + stubPort;
   delete process.env.SQL_HOST;
-  const s = require('../server.js');
+  const s = await loadFrontApi();
   const { CACHE_PREFIXES, EXACT_GET_PATHS, DERIVED_GET_PATHS, isKnownLocalRequest, putCache, cache, setSwaggerSpec, server } = s;
 
   // Inventory: the rows of offered-routes.json, not a second hand-written list.
@@ -116,6 +119,7 @@ async function main() {
   const auths = [
     { name: 'no-auth', headers: {} },
     { name: 'empty-auth', headers: { authorization: '' } },
+    { name: 'whitespace-auth', headers: { authorization: ' \t ' } },
     { name: 'auth', headers: { authorization: 'Bearer matrix' } },
   ];
   const queries = ['', '?', '?x=1'];
@@ -126,7 +130,8 @@ async function main() {
 
   function expectLocal(method, urlPath, auth, query, snapshot) {
     if (method !== 'GET' && method !== 'HEAD') return false;
-    if (auth.headers.authorization !== undefined) return false;
+    const authorization = auth.headers.authorization;
+    if (authorization !== undefined && !/^[ \t]*$/.test(authorization)) return false;
     if (query !== '') return false;
     if (fillable.has(urlPath)) return true;
     return snapshot.spec !== null && urlPath === SWAGGER_NESTED;
@@ -177,7 +182,10 @@ async function main() {
               if (upstreamCalls !== 1) fail(label + ': a forwarded request must reach the backend once, got ' + upstreamCalls);
               const hit = seen[seen.length - 1];
               if (hit.method !== method || hit.url !== url) fail(label + ': forwarded as ' + hit.method + ' ' + hit.url);
-              if (hit.authorization !== auth.headers.authorization) fail(label + ': Authorization must be forwarded unchanged');
+              // HTTP drops the optional whitespace around a header value, so a
+              // whitespace-only header arrives as an empty one.
+              const sent = auth.headers.authorization === undefined ? undefined : auth.headers.authorization.trim();
+              if (hit.authorization !== sent) fail(label + ': Authorization must be forwarded unchanged');
               if (got.headers['x-stub'] !== 'upstream') fail(label + ': must return the backend answer');
               if (got.headers['x-front-api'] !== undefined) fail(label + ': a forwarded answer must not carry x-front-api');
               if (got.body.includes(CACHED_MARKER)) fail(label + ': a forwarded request must not read the local cache');
@@ -205,6 +213,7 @@ async function main() {
     setSwaggerSpec(null);
     cache.clear();
     await close(server);
+    await s.app.close();
     await close(stub);
   }
 

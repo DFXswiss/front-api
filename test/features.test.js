@@ -1,16 +1,17 @@
 'use strict';
 
-// Pins for the versioned feature configuration (features.js and
-// config/features/*.json) and for its selection at boot in server.js.
+// Pins for the versioned feature configuration (src/feature/features.ts and
+// config/features/*.json) and for its selection at boot in src/main.ts.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { dist, mainJs } = require('./support/front-api');
 
 const repoRoot = path.join(__dirname, '..');
-const serverJs = path.join(repoRoot, 'server.js');
-const features = require('../features.js');
+const features = dist('feature/features.js');
+const { FeatureService } = dist('feature/feature.service.js');
 
 function fail(msg) {
   console.error('FAIL: feature_config:', msg);
@@ -67,6 +68,12 @@ function sameValues(a, b, names) {
   return names.every((name) => a[name] === b[name]);
 }
 if (!sameValues(real.stg, real.prd, FEATURES)) fail('stg.json must equal prd.json');
+
+// The features and their state: dbMasterData (database routes, src/db-read/)
+// is on in Develop and for local runs, off in Staging and Production.
+if (!sameJson(FEATURES, ['dbMasterData'])) fail('FEATURES must be dbMasterData');
+if (real.dev.dbMasterData !== true || real.loc.dbMasterData !== true) fail('dbMasterData must be on in dev.json and loc.json');
+if (real.stg.dbMasterData !== false || real.prd.dbMasterData !== false) fail('dbMasterData must be off in stg.json and prd.json');
 if (!sameValues({ alpha: false, beta: true }, { beta: true, alpha: false }, ['alpha', 'beta'])) fail('key order must not matter');
 if (sameValues({ alpha: false, beta: true }, { alpha: false, beta: false }, ['alpha', 'beta'])) fail('a different value must count');
 
@@ -132,18 +139,28 @@ for (const name of FEATURES) {
 }
 throwsWith(() => isOnReal('not-a-feature'), 'unknown feature not-a-feature', 'accessor: unknown real name');
 
-// Boot: server.js selects once from FEATURE_ENV.
+// The service code reads switches through: the selection it was given, one
+// accessor, unknown names throw.
+const service = new FeatureService({ env: 'dev', config: { alpha: true } });
+if (service.featureEnv !== 'dev') fail('FeatureService must keep the selected environment');
+throwsWith(() => service.isFeatureEnabled('alpha'), 'unknown feature alpha', 'FeatureService: names outside FEATURES throw');
+
+// Boot: src/main.ts selects once from FEATURE_ENV.
 function boot(featureEnv) {
-  const env = Object.assign({}, process.env, { BACKEND_URL: 'http://127.0.0.1:9', SQL_HOST: '' });
+  const env = Object.assign({}, process.env, { BACKEND_URL: 'http://127.0.0.1:9', SQL_HOST: '', PORT: '0', BIND: '127.0.0.1' });
   delete env.FEATURE_ENV;
+  delete env.FRONT_API_EXIT_AFTER_BOOT;
   if (featureEnv !== undefined) env.FEATURE_ENV = featureEnv;
   return spawnSync(
     process.execPath,
     [
       '-e',
-      `const s=require(${JSON.stringify(serverJs)});
-process.stdout.write('\\nFEATURE_ENV=' + JSON.stringify(s.FEATURE_ENV) + '\\n');
-process.exit(typeof s.isFeatureEnabled === 'function' ? 0 : 2);`,
+      `const { FeatureService } = require(${JSON.stringify(path.join(path.dirname(mainJs), 'feature', 'feature.service.js'))});
+require(${JSON.stringify(mainJs)}).bootstrap().then((app) => {
+  const s = app.get(FeatureService);
+  process.stdout.write('\\nFEATURE_ENV=' + JSON.stringify(s.featureEnv) + '\\n');
+  process.exit(typeof s.isFeatureEnabled === 'function' ? 0 : 2);
+});`,
     ],
     { env, encoding: 'utf8', timeout: 5000 },
   );

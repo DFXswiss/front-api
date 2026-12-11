@@ -1,6 +1,6 @@
 {
   "title": "Offered routes: usage and frontend E2E",
-  "rules": "Every path this process answers itself has a row. Exact rows list only their names and aliases; prefix rows cover the prefix itself and the nested paths this process can fill (known from a successfully loaded swagger snapshot, plus /v1/statistic/status); a nested path it cannot fill is otherwise forwarded to the upstream HTTP backend. A request without Authorization and without a query string on a listed GET/HEAD path is answered locally; a miss is 503 not served, never forwarded. A request with Authorization or a query string is not listed and goes to the upstream HTTP backend. usedIn is a public consumer repo+file, or unidentified:true with a note when no public call site is named. e2e is a frontend-inclusive E2E in a public repo (any branch), or unidentified:true when none is named. This repo's CI checks fields only and does not run foreign suites. Private repositories are not named. Backend routes this process does not serve are not listed.",
+  "rules": "Every path this process answers itself has a row. Exact rows list only their names and aliases; prefix rows cover the prefix itself and the nested paths this process can fill (known from a successfully loaded swagger snapshot, plus /v1/statistic/status); a nested path it cannot fill is otherwise forwarded to the upstream HTTP backend. A request without a non-empty Authorization and without a query string on a listed GET/HEAD path is answered locally (an empty or whitespace-only Authorization counts as absent); a miss is 503 not served, never forwarded. A request with a non-empty Authorization or a query string is not listed and goes to the upstream HTTP backend. usedIn is a public consumer repo+file, or unidentified:true with a note when no public call site is named. e2e is a frontend-inclusive E2E in a public repo, or unidentified:true when none is named. A pointer is repo+path on the repo's default branch, repo+branch+path on a branch of that repo, or repo+pullRequest+path at the head of that pull request (its head branch may live in a fork); branch and pullRequest exclude each other. This repo's CI checks fields only and does not run foreign suites. Private repositories are not named. Backend routes this process does not serve are not listed.",
   "routes": [
     {
       "method": "GET",
@@ -9,7 +9,7 @@
       "usedIn": [
         {
           "unidentified": true,
-          "note": "isServedPath: GET / without Authorization and without a query string is answered locally with 302 Location swagger. It is not a JSON cache root. A request with Authorization or a query string is not listed and goes to the upstream HTTP backend. No dedicated public frontend call site named."
+          "note": "isServedPath: GET / without a non-empty Authorization and without a query string is answered locally with 302 Location swagger (an empty or whitespace-only Authorization counts as absent). It is not a JSON cache root. A request with a non-empty Authorization or a query string is not listed and goes to the upstream HTTP backend. No dedicated public frontend call site named."
         }
       ],
       "e2e": [
@@ -45,7 +45,7 @@
         {
           "repo": "DFXswiss/packages",
           "path": "packages/react/src/hooks/asset.hook.ts",
-          "note": "GET AssetUrl.get (asset). This prefix and the nested paths known from the swagger snapshot: without Authorization and without a query string they are served from the background GET cache (miss = 503 not served, never forwarded); other nested paths are forwarded to the upstream HTTP backend; with Authorization or a query string they are not listed and go to the upstream HTTP backend."
+          "note": "GET AssetUrl.get (asset). This prefix and the nested paths known from the swagger snapshot: without a non-empty Authorization and without a query string (an empty or whitespace-only Authorization counts as absent) they are served from the background GET cache (miss = 503 not served, never forwarded); other nested paths are forwarded to the upstream HTTP backend; with a non-empty Authorization or a query string they are not listed and go to the upstream HTTP backend."
         },
         {
           "repo": "DFXswiss/app",
@@ -74,7 +74,7 @@
         {
           "repo": "DFXswiss/packages",
           "path": "packages/react/src/hooks/fiat.hook.ts",
-          "note": "GET FiatUrl.get (fiat). Without Authorization and without a query string it is served from the background GET cache (miss = 503 not served, never forwarded); with Authorization or a query string it is not listed and goes to the upstream HTTP backend."
+          "note": "GET FiatUrl.get (fiat). Without a non-empty Authorization and without a query string (an empty or whitespace-only Authorization counts as absent) it is served from the background GET cache (miss = 503 not served, never forwarded); with a non-empty Authorization or a query string it is not listed and goes to the upstream HTTP backend."
         },
         {
           "repo": "RealUnitCH/app",
@@ -98,7 +98,7 @@
         {
           "repo": "DFXswiss/packages",
           "path": "packages/react/src/hooks/country.hook.ts",
-          "note": "GET CountryUrl.get (country). Without Authorization and without a query string it is served from the background GET cache or optional Postgres (miss = 503 not served, never forwarded); with Authorization or a query string it is not listed and goes to the upstream HTTP backend."
+          "note": "GET CountryUrl.get (country). Without a non-empty Authorization and without a query string (an empty or whitespace-only Authorization counts as absent) it is served from the background GET cache or, when its database route is switched on, from the last background database read with x-front-api: db (miss or no fresh read = 503 not served, never forwarded); with a non-empty Authorization or a query string it is not listed and goes to the upstream HTTP backend."
         },
         {
           "repo": "RealUnitCH/app",
@@ -110,7 +110,9 @@
         {
           "repo": "DFXswiss/app",
           "path": "e2e-stack/specs/kyc.spec.ts",
-          "note": "KYC personal-data step: frontend Playwright fills the country search dropdown (Switzerland)."
+          "pullRequest": 1847,
+          "test": "/kyc without session loads countries and languages from front-api database routes",
+          "note": "Head branch e2e-front-api-db-routes (fork) of DFXswiss/app#1847, test '/kyc without session loads countries and languages from front-api database routes': the browser's GET /v1/country carries the SDK's empty Authorization, is answered locally with 200 and x-front-api: db from the database route, and its body deep-equals the upstream's answer. This process's own tests cover the other cases: a non-empty Authorization (a token) is forwarded to the upstream unchanged, and without a fresh database read the answer is 503 not served, never forwarded."
         }
       ]
     },
@@ -122,7 +124,7 @@
         {
           "repo": "DFXswiss/packages",
           "path": "packages/react/src/hooks/language.hook.ts",
-          "note": "GET LanguageUrl.get (language). Without Authorization and without a query string it is served from the background GET cache or optional Postgres (miss = 503 not served, never forwarded); with Authorization or a query string it is not listed and goes to the upstream HTTP backend."
+          "note": "GET LanguageUrl.get (language). Without a non-empty Authorization and without a query string (an empty or whitespace-only Authorization counts as absent) it is served from the background GET cache or, when its database route is switched on, from the last background database read with x-front-api: db (miss or no fresh read = 503 not served, never forwarded); with a non-empty Authorization or a query string it is not listed and goes to the upstream HTTP backend."
         },
         {
           "repo": "RealUnitCH/app",
@@ -133,8 +135,10 @@
       "e2e": [
         {
           "repo": "DFXswiss/app",
-          "path": "e2e-stack/specs/buy.spec.ts",
-          "note": "Widget buy flow: frontend Playwright loads GET /v1/language."
+          "path": "e2e-stack/specs/kyc.spec.ts",
+          "pullRequest": 1847,
+          "test": "/kyc without session loads countries and languages from front-api database routes",
+          "note": "Head branch e2e-front-api-db-routes (fork) of DFXswiss/app#1847, test '/kyc without session loads countries and languages from front-api database routes': the browser's GET /v1/language carries the SDK's empty Authorization, is answered locally with 200 and x-front-api: db from the database route, and its body deep-equals the upstream's answer. This process's own tests cover the other cases: a non-empty Authorization (a token) is forwarded to the upstream unchanged, and without a fresh database read the answer is 503 not served, never forwarded."
         }
       ]
     },
@@ -145,7 +149,7 @@
       "usedIn": [
         {
           "unidentified": true,
-          "note": "Prefix on the swagger allowlist. Without Authorization and without a query string the root is served from the background GET cache; nested GET /v1/statistic/status is answered from that cached list-root status object (not a separate backend fetch), and a miss is 503 not served, never forwarded. With Authorization or a query string it is not listed and goes to the upstream HTTP backend. No named call site in DFXswiss/packages or DFXswiss/app."
+          "note": "Prefix on the swagger allowlist. Without a non-empty Authorization and without a query string (an empty or whitespace-only Authorization counts as absent) the root is served from the background GET cache; nested GET /v1/statistic/status is answered from that cached list-root status object (not a separate backend fetch), and a miss is 503 not served, never forwarded. With a non-empty Authorization or a query string it is not listed and goes to the upstream HTTP backend. No named call site in DFXswiss/packages or DFXswiss/app."
         }
       ],
       "e2e": [
@@ -162,7 +166,7 @@
       "usedIn": [
         {
           "unidentified": true,
-          "note": "Prefix on the swagger allowlist. Without Authorization and without a query string the root and the nested paths known from the swagger snapshot are served from the background GET cache (miss = 503 not served, never forwarded); other nested paths are forwarded to the upstream HTTP backend; with Authorization or a query string they are not listed and go to the upstream HTTP backend. No named call site in DFXswiss/packages or DFXswiss/app."
+          "note": "Prefix on the swagger allowlist. Without a non-empty Authorization and without a query string (an empty or whitespace-only Authorization counts as absent) the root and the nested paths known from the swagger snapshot are served from the background GET cache (miss = 503 not served, never forwarded); other nested paths are forwarded to the upstream HTTP backend; with a non-empty Authorization or a query string they are not listed and go to the upstream HTTP backend. No named call site in DFXswiss/packages or DFXswiss/app."
         }
       ],
       "e2e": [
@@ -198,7 +202,7 @@
         {
           "repo": "DFXswiss/packages",
           "path": "packages/react/src/hooks/bank.hook.ts",
-          "note": "GET BankUrl.get (bank). Without Authorization and without a query string it is served from the background GET cache (miss = 503 not served, never forwarded); with Authorization or a query string it is not listed and goes to the upstream HTTP backend."
+          "note": "GET BankUrl.get (bank). Without a non-empty Authorization and without a query string (an empty or whitespace-only Authorization counts as absent) it is served from the background GET cache (miss = 503 not served, never forwarded); with a non-empty Authorization or a query string it is not listed and goes to the upstream HTTP backend."
         }
       ],
       "e2e": [

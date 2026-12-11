@@ -91,6 +91,9 @@ grep -Fq '"mode": "enforce"' "$manifest" || fail "manifest: mode enforce missing
 grep -Fq '"documentation": "docs/a38.md"' "$manifest" || fail "manifest: documentation token missing"
 grep -Fq '"workflow": ".github/workflows/test.yml"' "$manifest" || fail "manifest: test workflow missing"
 grep -Fq '"job": "test"' "$manifest" || fail "manifest: test job missing"
+grep -Fq '"workflow": ".github/workflows/core-publish.yaml"' "$manifest" || fail "manifest: core publish exclusion missing"
+grep -Fq '"job": "publish"' "$manifest" || fail "manifest: core publish job exclusion missing"
+grep -Fq '"job": "build"' "$manifest" || fail "manifest: core build job exclusion missing"
 grep -Fq 'bash test/test-server.sh' "$manifest" || fail "manifest: test-server.sh missing from the command"
 grep -Fq 'bash test/test-offered-routes.sh' "$manifest" || fail "manifest: test-offered-routes.sh missing from the command"
 grep -Fq 'bash test/test-release-source-branch.sh' "$manifest" || fail "manifest: test-release-source-branch.sh missing from the command"
@@ -281,7 +284,7 @@ This holds for drafts and for pull requests that are not drafts. The label `ci` 
 A new commit voids it until a Review 1 comment names the new head.
 2. After that comment only the light checks start by themselves; a draft also needs the label `ci`
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a person's explicit order). No suite is deleted; each stays runnable by hand.
-4. A newer commit cancels everything of the older one at once (the light group below). No deploy run in progress is cancelled: `front-api DEV` and `front-api PRD` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer run (push or dispatch) replaces a still waiting one, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` can replace the waiting push run and then fails its branch check, so the workflow is then run again on `staging`.
+4. A newer commit cancels everything of the older one at once (the light group below). No deploy run in progress is cancelled: `front-api DEV`, `front-api PRD` and `core publish` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer run (push or dispatch) replaces a still waiting one, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` can replace the waiting push run and then fails its branch check, so the workflow is then run again on `staging`.
 No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
 The cancellers have four limits, each described with the canceller below: (1) a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller; (2) a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end; (3) a skip instruction in a commit message (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, or the trailer `skip-checks: true`/`skip-checks:true`) skips the cancellers of that commit, in the head commit of a pull request the close canceller too; (4) a branch created before this rule has no canceller and the old group until `develop` is merged into it once.
 5. Two exceptions, and no other:
@@ -592,6 +595,8 @@ expected_limits=(
   "front-api-dev.yaml|4"
   "front-api-prd.yaml|4"
   "auto-release-pr.yaml|4"
+  "core-publish.yaml|4"
+  "db-routes-pg.yml|5"
 )
 for file in "${workflows[@]}"; do
   base=$(basename "$file")

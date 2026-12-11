@@ -15,6 +15,21 @@
   ],
   "exclusions": [
     {
+      "workflow": ".github/workflows/core-publish.yaml",
+      "job": "build",
+      "reason": "Builds, tests and packs the shared core package for the publish job after a push to main. It is part of publishing, not an author test; the same checks run in the test job through test/core-suite.sh (arm core_package of test/test-server.sh)."
+    },
+    {
+      "workflow": ".github/workflows/core-publish.yaml",
+      "job": "publish",
+      "reason": "Publishes the shared core package to npmjs after a push to main, in the npm-publish environment. It is not an author test; the core's tests run in the test job through test/core-suite.sh (arm core_package of test/test-server.sh)."
+    },
+    {
+      "workflow": ".github/workflows/db-routes-pg.yml",
+      "job": "db-routes-pg",
+      "reason": "The heavy suite db routes pg, started only by hand (CONTRIBUTING.md, CI start rule): it runs bash test/test-server.sh with a postgres:17 service and TEST_SQL_*, so test/db-routes.pg.test.js also runs against a real Postgres. The test job runs the same script, which skips only that arm without TEST_SQL_HOST; a person starts this suite before a change of the database routes is merged."
+    },
+    {
       "workflow": ".github/workflows/a38-guard.yml",
       "job": "guard",
       "reason": "The report guard itself. It is a trusted pinned workflow that audits pull requests. It is not an author test of this process."
