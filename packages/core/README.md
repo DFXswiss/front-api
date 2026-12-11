@@ -152,8 +152,8 @@ column definition here must equal the database schema the backend runs
 (name, type, length, nullable, default, unique); the backend owns its
 migrations. A removed or renamed column or DTO field is a major version.
 
-A merge into `main` that changes `packages/core` runs
-`.github/workflows/core-publish.yaml`. Its `build` job, without an OIDC
+Every push to `main` runs `.github/workflows/core-publish.yaml` (no paths
+filter, by the CI start rule of CONTRIBUTING.md). Its `build` job, without an OIDC
 token, installs, builds, tests and checks the package and uploads the packed
 tarball. Its `publish` job, in the environment `npm-publish` and on `main`
 only, gets the OIDC token, runs none of the package's code or dependencies,

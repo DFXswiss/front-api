@@ -1,36 +1,97 @@
 name: test
 
 # Light CI (CONTRIBUTING.md, CI start rule): the unit and pin tests of this
-# process, no service container, database, browser or Docker build. A
-# draft pull request without the label `ci` starts no job; the label `ci` or a
-# pull request that is not a draft starts this light check. No label starts a
-# heavy suite; the one heavy suite of this repository, `db routes pg`
-# (db-routes-pg.yml, the Postgres integration test), starts only by hand.
+# process, no service container, database, browser or Docker build. No
+# ordinary pull request starts it: the gate `ci after review 1`
+# (ci-after-review-1.yml) dispatches it once a Review 1 comment names the
+# current head (a draft also needs the label `ci`). It starts by itself only on
+# a push to develop, staging or main and on the release pull requests
+# develop -> staging and staging -> main of this repository, which get no review
+# comments. No label starts it. The one heavy suite of this repository,
+# `db routes pg` (db-routes-pg.yml, the Postgres integration test), starts
+# only by hand.
 on:
-  pull_request:
-    # No ready_for_review: leaving draft starts nothing (CONTRIBUTING.md, CI start rule).
-    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [develop, staging, main]
+  pull_request:
+    # Only the release pull requests; the job below also checks their head.
+    branches: [staging, main]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: false
+        type: string
+      head:
+        description: Head SHA the run is for; the job runs only when it is the branch head
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  # One group per pull request (or pushed ref): a newer commit cancels the run of the older one at once.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # One group per head branch (dispatch, push, close of its pull request): a
+  # newer commit or the close cancels the run at once (cancel-light-test.yml
+  # enters the same group), within the limits of the cancellers in
+  # CONTRIBUTING.md: a pull request with a merge conflict, skip instructions
+  # in a commit message, and branches created before this rule. A pull request of a fork, into another base than
+  # develop, or whose head is develop, staging or main is keyed by its number,
+  # so it never enters the push group of a long-lived branch. GitHub compares
+  # group names without case: branch names that differ only in case share a
+  # group, so none may exist, and no branch is a case variant of develop,
+  # staging or main (CONTRIBUTING.md, CI start rule).
+  group: light-test-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository && format('fork-pr:{0}', github.event.pull_request.number) || github.base_ref != 'develop' && format('release-pr:{0}', github.event.pull_request.number) || contains(fromJSON('["develop","staging","main"]'), github.head_ref) && format('branch-pr:{0}', github.event.pull_request.number)) || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   test:
-    # CI start rule (CONTRIBUTING.md): on a pull request only when it is not a draft or carries the label `ci`.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci')
+    # CI start rule (CONTRIBUTING.md): a push to develop, staging or main, a
+    # release pull request, or a dispatch. A dispatch whose head is no longer
+    # the branch head (a newer commit between the gate's check and the
+    # dispatch) is never skipped, because a skipped required check counts as
+    # passed: the first step fails it, before any checkout. GitHub compares
+    # strings in expressions without case, so this condition also lets a head
+    # branch `Develop` or a base `Staging` pass; on a pull_request event the
+    # first step repeats the release check in bash, case-sensitively, and fails
+    # the run before any checkout.
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main'))
+      || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.base.ref == 'staging' && github.event.pull_request.head.ref == 'develop') || (github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')))
+      || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     # A lean check. The guard does not follow this run (no workflow_run);
-    # 3 + 3 + 3 minutes stays under ten in any order.
+    # the gate (2) + 3 stays under ten minutes.
     timeout-minutes: 3
     steps:
+      - name: Require the dispatched head to be the branch head
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_HEAD: ${{ inputs.head }}
+          EVENT_SHA: ${{ github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_HEAD" != "$EVENT_SHA" ]; then
+            echo "::error::The branch moved after the gate's check (dispatched for '${INPUT_HEAD}', branch head ${EVENT_SHA}); post Review 1 for the new head."
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            case "${BASE_REF}:${HEAD_REF}" in
+              staging:develop | main:staging) ;;
+              *)
+                echo "::error::Only the release pull requests develop -> staging and staging -> main run test on pull_request (got '${HEAD_REF}' -> '${BASE_REF}'; branch names are case-sensitive)."
+                exit 1
+                ;;
+            esac
+            if [ "$HEAD_REPO" != "$THIS_REPO" ]; then
+              echo "::error::A release pull request comes from ${THIS_REPO} itself (got '${HEAD_REPO}'; names are case-sensitive)."
+              exit 1
+            fi
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

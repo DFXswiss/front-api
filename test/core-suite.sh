@@ -54,7 +54,11 @@ grep -Fq '"version": "0.3.27"' "$core/package-lock.json" || fail "core_manifest:
 # core_publish
 [ -f "$publish_wf" ] || fail "core_publish: missing .github/workflows/core-publish.yaml"
 grep -Fxq '    branches: [main]' "$publish_wf" || fail "core_publish: must publish on push to main"
-grep -Fxq "    paths: ['packages/core/**']" "$publish_wf" || fail "core_publish: push must be limited to packages/core"
+# No paths filter on any trigger (CONTRIBUTING.md, CI start rule item 4); the
+# publish job skips a version that is already published.
+if grep -Eq '^ +paths(-ignore)?:' "$publish_wf"; then
+  fail "core_publish: no trigger may have a paths or paths-ignore filter"
+fi
 grep -Fxq '  workflow_dispatch:' "$publish_wf" || fail "core_publish: workflow_dispatch missing"
 # job_block NAME: the lines of one job, from its key to the next job key.
 job_block() {
