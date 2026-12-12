@@ -301,6 +301,7 @@ while IFS= read -r sentence; do
   grep -Fq -- "$sentence" <<<"$review_flat" || fail "ci_start_rule: REVIEW.md item 2 must state: ${sentence}"
 done <<'SENTENCES'
 - `skipped` and a missing `test` check do not count as green.
+By the CI start rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test` run itself until a Review 1 comment names its current head (a draft also needs the label `ci`).
 Check runs belong to the commit, so its head may already show a `test` check of another run of the same commit; that does not count.
 Green means a real `success` run of `test` on the head as its newest `test` check, dispatched by the gate `ci after review 1` or started by a person for that head.
 SENTENCES

@@ -43,7 +43,9 @@
 //   i) a whole-file-pinned control workflow (gate, canceller, guard, a38 pr
 //      event, release source branch) differs from its pinned content hash.
 // A new heavy suite is a workflow with `on: workflow_dispatch` (and
-// workflow_call) only; it needs no entry here.
+// workflow_call) only; it needs no entry here. Its runner-free canceller
+// (CONTRIBUTING.md, heavy suites) is listed in CANCELLER_KEYS,
+// HEAVY_CANCELLERS, TRIGGER_ALLOWLIST and EXACT_PERMISSIONS, not in CANCELLERS.
 //
 // Run directly, it checks .github/workflows, then proves every rule: each
 // mutation of MUTATIONS alone (on a copy) must make the check or the gate
@@ -69,6 +71,10 @@ const GATE_STEPS = ['Dispatch the light checks of the reviewed head'];
 // Canceller workflow of each light workflow.
 const CANCELLERS = { 'cancel-light-test.yml': 'test.yml' };
 const CANCELLER_KEYS = new Set(['cancel-light-test.yml:cancel']);
+// Canceller workflow of each heavy suite (none today): both carry the same
+// literal group heavy-<suite>-${{ github.head_ref || github.ref_name }}.
+const HEAVY_CANCELLERS = {};
+const HEAVY_GROUP = /^heavy-[a-z0-9][a-z0-9-]*-\$\{\{ github\.head_ref \|\| github\.ref_name \}\}$/;
 // Control workflows run no build and no test of the change.
 const CONTROL = new Set([
   'a38-guard.yml:guard',
@@ -628,7 +634,7 @@ const FILE_PINS = {
   'cancel-light-test.yml': '1c942f3c0fee849f41a14bedf4d79e0a1efc017e2936611e7950f91e12917e94',
   'a38-guard.yml': 'f62d6d658d95c4ac936bfbc7ff839feacf16f81682bd26ed27ea4d3dd018cda3',
   'a38-pr-event.yml': 'f76289892d8d1dbb301ae582ae09213a7b85dcb87c7db778204b850b164afdbb',
-  'release-source-branch.yml': '44e2391aa67fca539fb7d0f5e771a65273f118b9b50fb9b95b2128fd2d9ec068',
+  'release-source-branch.yml': 'f64953094e9ed57167d24fbb751717b75c6585eb6cc9db63821a91d8c8518bd6',
 };
 const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
 // A condition value as written: without ${{ it is an expression; with ${{ it
@@ -1042,6 +1048,18 @@ function check(dir) {
       if (isCanceller && parsed[lightFile] && groupOf(concurrency) !== groupOf(parsed[lightFile].workflow.concurrency)) {
         fail('d', `${file}: the canceller group differs from the group of ${lightFile}`);
       }
+    } else if (file in HEAVY_CANCELLERS) {
+      // d) a heavy suite and its canceller share one literal branch-keyed
+      //    group: github.workflow differs between them, and on a closed pull
+      //    request github.ref is the merge ref or the base branch.
+      const suite = parsed[HEAVY_CANCELLERS[file]]?.workflow.concurrency;
+      const group = normalise(groupOf(workflow.concurrency) ?? '');
+      if (!HEAVY_GROUP.test(group) || workflow.concurrency?.['cancel-in-progress'] !== true) {
+        fail('d', `${file}: concurrency must be exactly group heavy-<suite>-\${{ github.head_ref || github.ref_name }} with cancel-in-progress: true`);
+      }
+      if (!suite || normalise(groupOf(suite) ?? '') !== group || suite['cancel-in-progress'] !== true) {
+        fail('d', `${file}: the group of ${HEAVY_CANCELLERS[file]} must be the same, with cancel-in-progress: true`);
+      }
     } else {
       // d) other pull request or push workflows: one group per pull request
       //    or ref, a newer commit cancels the older run (not while a pull
@@ -1131,6 +1149,9 @@ function check(dir) {
   // every listed workflow exists, so no list entry outlives its file
   for (const key of [...LIGHT, GATE, ...CANCELLER_KEYS, ...CONTROL, ...DEPLOY]) {
     if (!files.includes(fileOf(key))) fail('a', `${key} is listed but ${fileOf(key)} does not exist`);
+  }
+  for (const [canceller, suite] of Object.entries(HEAVY_CANCELLERS)) {
+    if (!files.includes(canceller) || !files.includes(suite)) fail('g', `${canceller} -> ${suite} is listed but a file does not exist`);
   }
   return problems;
 }
