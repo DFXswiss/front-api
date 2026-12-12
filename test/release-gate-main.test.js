@@ -71,9 +71,9 @@ const PERM = {
 // the overrides; envLines false leaves the empty overrides out, as GitHub may),
 // then the resolved line. Defaults: the release stack (branch staging, no
 // override, front-api resolved to the head).
-const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false } = {}) => ({
+const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false, event = 'workflow_dispatch' } = {}) => ({
   // created_at follows the id: a higher id is a newer run
-  run: { id, conclusion, created_at: `2026-12-12T11:${String(id % 60).padStart(2, '0')}:00Z`, head_branch: branch, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
+  run: { id, event, conclusion, created_at: `2026-12-12T11:${String(id % 60).padStart(2, '0')}:00Z`, head_branch: branch, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
   jobs: [
     { id: id * 10, name: 'Resolve heads', conclusion: resolve },
     { id: id * 10 + 1, name: 'Full-stack E2E', conclusion: 'success' },
@@ -200,7 +200,22 @@ const CASES = [
   { name: 'an author association NONE does not count', comments: [comment(releaseReview(), { association: 'NONE' }), comment(securityReview())], runs: [run()], expect: FAILURE },
   { name: 'another App does not count', recorders: ['alice'], comments: [comment(releaseReview(), { association: 'NONE', login: 'other-app[bot]', type: 'Bot' }), comment(securityReview())], runs: [run()], expect: FAILURE },
   ...['github-actions[bot]', 'renovate[bot]', 'dependabot[bot]'].map((login) => ({ name: `${login} with association MEMBER does not count`, recorders: ['alice'], comments: [comment(releaseReview(), { login, type: 'Bot' }), comment(securityReview())], perms: { alice: PERM.write, [login]: PERM.write }, runs: [run()], expect: FAILURE })),
-  { name: 'a failed permission read fails closed', recorders: ['alice', 'ghost'], comments: [comment(releaseReview(), { login: 'ghost' }), comment(securityReview())], perms: { alice: PERM.write }, runs: [run()], expect: FAILURE, exit: 1, summary: /stopped with exit/ },
+  // the permission read: exactly HTTP 404 is "not a collaborator" (the record
+  // does not count); any other failure stops the evaluation (fail closed)
+  { name: 'a listed recorder who is no collaborator (HTTP 404) does not count', recorders: ['alice', 'ghost'], comments: [comment(releaseReview(), { login: 'ghost' }), comment(securityReview())], perms: { alice: PERM.write }, runs: [run()], expect: FAILURE, stdout: /The release-review record of ghost has no write, maintain or admin permission behind it/ },
+  { name: 'a failed permission read (HTTP 500) fails closed', recorders: ['alice', 'ghost'], comments: [comment(releaseReview(), { login: 'ghost' }), comment(securityReview())], perms: { alice: PERM.write }, permFail: { ghost: 'gh: Server Error (HTTP 500)' }, runs: [run()], expect: FAILURE, exit: 1, summary: /stopped with exit/ },
+  { name: 'an HTTP 500 whose body names 404 fails closed (not taken for 404)', recorders: ['alice', 'ghost'], comments: [comment(releaseReview(), { login: 'ghost' }), comment(securityReview())], perms: { alice: PERM.write }, permFail: { ghost: 'gh: upstream said 404 Not Found (HTTP 404) at the proxy (HTTP 500)' }, runs: [run()], expect: FAILURE, exit: 1, summary: /stopped with exit/ },
+  { name: 'an error that mentions HTTP 404 inside its text fails closed', recorders: ['alice', 'ghost'], comments: [comment(releaseReview(), { login: 'ghost' }), comment(securityReview())], perms: { alice: PERM.write }, permFail: { ghost: 'gh: Bad Gateway, retry of HTTP 404 page (HTTP 502)' }, runs: [run()], expect: FAILURE, exit: 1 },
+  { name: 'only the last error line decides: an earlier 404 line before an HTTP 500 fails closed', recorders: ['alice', 'ghost'], comments: [comment(releaseReview(), { login: 'ghost' }), comment(securityReview())], perms: { alice: PERM.write }, permFail: { ghost: 'gh: Not Found (HTTP 404)\ngh: Server Error (HTTP 500)' }, runs: [run()], expect: FAILURE, exit: 1 },
+  // a listed recorder's comment that names the marker but holds no record
+  // that parses blocks both kinds until newer clean records follow
+  { name: "a listed recorder's malformed record blocks both kinds", comments: [...ALL(), comment(releaseReview({ result: 'pass' }).replace('"result"', 'result'))], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: malformed record - post a new record comment; Cloudflare security review of a+: malformed record - post a new record comment; $/ },
+  { name: 'a comment with two markers blocks both kinds as malformed', comments: [...ALL(), comment(`${releaseReview()}\n${securityReview()}`)], runs: [run()], expect: FAILURE, summary: /malformed record/ },
+  { name: 'a marker with other keys blocks both kinds as malformed', comments: [...ALL(), comment(releaseReview({ extra: ',"note":"x"' }))], runs: [run()], expect: FAILURE, summary: /malformed record/ },
+  { name: 'a comment that names the marker without its syntax blocks as malformed', comments: [...ALL(), comment('see A38-RELEASE-RECORD:v1 for the format')], runs: [run()], expect: FAILURE, summary: /malformed record/ },
+  { name: 'newer clean records clear a malformed block', comments: [comment(releaseReview().replace('"result"', 'result')), ...ALL()], runs: [run()], expect: SUCCESS },
+  { name: "a stranger's malformed record does not block", comments: [...ALL(), comment(releaseReview().replace('"result"', 'result'), { association: 'NONE', login: 'mallory' })], runs: [run()], expect: SUCCESS },
+  { name: 'a clean comment without the marker does not block', comments: [...ALL(), comment('Release looks good.')], runs: [run()], expect: SUCCESS },
   // the record format
   { name: 'a record without the marker does not count', comments: [comment(releaseReview().replace(MARKER, 'A38-RELEASE:v1')), comment(securityReview())], runs: [run()], expect: FAILURE },
   { name: 'two markers in one comment do not count', comments: [comment(`${releaseReview()}\n${releaseReview()}`), comment(securityReview())], runs: [run()], expect: FAILURE },
@@ -221,6 +236,11 @@ const CASES = [
   { name: 'a newer failed E2E run of another front-api commit does not matter', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'failure', frontApi: OTHER })], expect: SUCCESS },
   { name: 'an E2E run from a feature branch of the app fails', comments: ALL(), runs: [run({ branch: 'feature-x' })], expect: FAILURE },
   { name: 'an E2E run of a fork fails', comments: ALL(), runs: [run({ repo: 'someone/app' })], expect: FAILURE },
+  // only a run started by hand (workflow_dispatch) counts, never a pull_request
+  // run, whatever the list query asked for
+  { name: 'an E2E run of a pull_request event is no evidence', comments: ALL(), runs: [run({ event: 'pull_request' })], expect: FAILURE },
+  { name: 'an E2E run of a push event is no evidence', comments: ALL(), runs: [run({ event: 'push' })], expect: FAILURE },
+  { name: 'a newer pull_request run does not stand for or withdraw a dispatched one', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, event: 'pull_request', conclusion: 'failure' })], expect: SUCCESS, summary: /runs\/10\./ },
   { name: 'an E2E run whose Resolve heads did not succeed fails', comments: ALL(), runs: [run({ resolve: 'failure' })], expect: FAILURE },
   { name: 'a failed read of the E2E runs fails closed', comments: ALL(), runs: [run()], fake: 'runs-down', expect: FAILURE, exit: 1 },
   { name: 'a failed read of the E2E log fails closed', comments: ALL(), runs: [run()], fake: 'log-down', expect: FAILURE, exit: 1 },
@@ -264,6 +284,8 @@ case "$method:$path" in
   GET:repos/DFXswiss/front-api/collaborators/*/permission)
     login=\${path#repos/DFXswiss/front-api/collaborators/}
     login=\${login%/permission}
+    # perm-<login>.fail: that error line (another status); no file: HTTP 404
+    [ ! -f "$FAKE_DIR/perm-$login.fail" ] || { cat "$FAKE_DIR/perm-$login.fail" >&2; exit 1; }
     [ -f "$FAKE_DIR/perm-$login.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
     out "$FAKE_DIR/perm-$login.json" ;;
   # any repository file, of any branch: served (a recorder list where a case
@@ -308,6 +330,7 @@ function runCases(workflowText) {
     for (const [login, answer] of Object.entries(c.perms ?? { alice: PERM.write })) {
       fs.writeFileSync(path.join(fake, `perm-${login}.json`), JSON.stringify(answer));
     }
+    for (const [login, line] of Object.entries(c.permFail ?? {})) fs.writeFileSync(path.join(fake, `perm-${login}.fail`), `${line}\n`);
     // the variable A38_RELEASE_RECORDERS (default: ["alice"]; recordersRaw: the
     // value as is) and, where a case sets it, a recorder file in the repository,
     // which must never count; the contents API answers base64 like GitHub
@@ -400,9 +423,18 @@ const MUTATIONS = [
   { id: 'taint-ignored-security', from: 'if [ -n "$security_tainted" ]; then', to: 'if false; then' },
   { id: 'taint-no-edit-check', from: '$c.updated_at != $c.created_at or ', to: '' },
   { id: 'taint-no-app-check', from: ' or $c.performed_via_github_app != null', to: '' },
-  { id: 'taint-release-only', from: '              release_tainted=yes\n              security_tainted=yes\n', to: '              release_tainted=yes\n' },
-  { id: 'taint-security-only', from: '              release_tainted=yes\n              security_tainted=yes\n', to: '              security_tainted=yes\n' },
-  { id: 'taint-record-still-counts', from: '              echo "::notice::A comment of the recorder ${login} was edited or posted through an App; both kinds are blocked until a newer clean record of each follows."\n              continue\n', to: '' },
+  { id: 'taint-release-only', from: '              release_tainted=$block\n              security_tainted=$block\n', to: '              release_tainted=$block\n' },
+  { id: 'taint-security-only', from: '              release_tainted=$block\n              security_tainted=$block\n', to: '              security_tainted=$block\n' },
+  { id: 'taint-record-still-counts', from: '              echo "::notice::A comment of the recorder ${login} is ${state} (edited, posted through an App, or a marker that does not parse); both kinds are blocked until a newer clean record of each follows."\n              continue\n', to: '' },
+  // a listed recorder's marker that does not parse blocks both kinds
+  { id: 'malformed-not-blocking', from: ' elif $rec == null and (($c.body // "") | contains("A38-RELEASE-RECORD:v1")) then "malformed"', to: '' },
+  { id: 'malformed-full-marker-only', from: 'contains("A38-RELEASE-RECORD:v1")', to: 'contains("<!-- A38-RELEASE-RECORD:v1 {")' },
+  { id: 'malformed-reported-as-edited', from: 'block="malformed record - post a new record comment"', to: 'block="edited record - post a new record comment"' },
+  // the permission read: exactly HTTP 404 means no collaborator
+  { id: 'permission-any-404', from: "grep -Eq '^gh: .*\\(HTTP 404\\)$'", to: "grep -q '404'" },
+  { id: 'permission-404-not-last-line', from: 'tail -n 1 "$workdir/permission.err" | ', to: 'cat "$workdir/permission.err" | ' },
+  { id: 'permission-any-failure-none', from: '                cat "$workdir/permission.err" >&2\n                exit 1\n', to: '                permission=0\n' },
+  { id: 'permission-404-fails', from: "elif tail -n 1 \"$workdir/permission.err\" | grep -Eq '^gh: .*\\(HTTP 404\\)$'; then", to: 'elif false; then' },
   { id: 'taint-not-cleared-release', from: 'release-review) release_review=$result; release_tainted="" ;;', to: 'release-review) release_review=$result ;;' },
   { id: 'taint-not-cleared-security', from: 'cloudflare-security-review) security_review=$result; security_tainted="" ;;', to: 'cloudflare-security-review) security_review=$result ;;' },
   { id: 'taint-cleared-by-any-kind', from: 'release-review) release_review=$result; release_tainted="" ;;', to: 'release-review) release_review=$result; release_tainted=""; security_tainted="" ;;' },
@@ -427,7 +459,8 @@ const MUTATIONS = [
   { id: 'e2e-oldest-decides', from: '.workflow_runs | sort_by(.created_at) | reverse | .[]', to: '.workflow_runs | .[]' },
   { id: 'e2e-any-success-counts', from: '.workflow_runs | sort_by(.created_at) | reverse | .[]', to: '.workflow_runs | sort_by(.conclusion != "success") | .[]' },
   { id: 'e2e-any-branch', from: ' and (.head_branch == "develop" or .head_branch == "staging" or .head_branch == "main")', to: '' },
-  { id: 'e2e-any-repo', from: 'select(.head_repository.full_name == $repo and ', to: 'select(true and ' },
+  { id: 'e2e-any-repo', from: ' and .head_repository.full_name == $repo and ', to: ' and ' },
+  { id: 'e2e-any-event', from: 'select(.event == "workflow_dispatch" and ', to: 'select(' },
   { id: 'e2e-resolve-any-conclusion', from: 'select(.name == "Resolve heads" and .conclusion == "success")', to: 'select(.name == "Resolve heads")' },
   { id: 'no-in-progress-first', from: '-f status=in_progress', to: '-f status=completed -f conclusion=success' },
   { id: 'error-leaves-pass', from: 'finish failure "The evaluation stopped"', to: 'finish success "The evaluation stopped"' },

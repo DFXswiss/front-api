@@ -217,6 +217,10 @@ jobs:
           #      from created_at) or posted through an App blocks both kinds,
           #      whatever it shows now: the API cannot show the old body, so an
           #      edit may have removed or broken a newer fail record.
+          #    - A listed recorder's unedited comment that names the marker
+          #      A38-RELEASE-RECORD:v1 but holds no record that parses (no or
+          #      several markers, broken JSON, other keys) blocks both kinds
+          #      too: "malformed record - post a new record comment".
           #    - A clean record (unedited, not App-posted; exactly one marker
           #      with exactly the keys kind, head and result; naming this
           #      head; its poster a human GitHub user, type User, with an
@@ -234,7 +238,7 @@ jobs:
             | [($c.user.login // "-"),
                ($c.user.type // "-"),
                ($c.author_association // "-"),
-               (if $c.updated_at != $c.created_at or $c.performed_via_github_app != null then "tainted" else "clean" end),
+               (if $c.updated_at != $c.created_at or $c.performed_via_github_app != null then "tainted" elif $rec == null and (($c.body // "") | contains("A38-RELEASE-RECORD:v1")) then "malformed" else "clean" end),
                ($rec.kind // "-" | tostring),
                ($rec.head // "-" | tostring),
                ($rec.result // "-" | tostring)]
@@ -252,10 +256,15 @@ jobs:
               fi
               continue
             fi
-            if [ "$state" = "tainted" ]; then
-              release_tainted=yes
-              security_tainted=yes
-              echo "::notice::A comment of the recorder ${login} was edited or posted through an App; both kinds are blocked until a newer clean record of each follows."
+            if [ "$state" != "clean" ]; then
+              if [ "$state" = "malformed" ]; then
+                block="malformed record - post a new record comment"
+              else
+                block="edited record - post a new record comment"
+              fi
+              release_tainted=$block
+              security_tainted=$block
+              echo "::notice::A comment of the recorder ${login} is ${state} (edited, posted through an App, or a marker that does not parse); both kinds are blocked until a newer clean record of each follows."
               continue
             fi
             [ "$head" = "$head_sha" ] || continue
@@ -265,7 +274,17 @@ jobs:
               *) continue ;;
             esac
             if [[ "$writers" != *" ${login} "* ]]; then
-              permission=$(gh api "repos/${REPO}/collaborators/${login}/permission" --jq '[.permission] | map(select(. == "admin" or . == "maintain" or . == "write")) | length' </dev/null)
+              # Not a collaborator is exactly HTTP 404 (gh ends its error line
+              # with "(HTTP 404)"); any other failure, also one whose body
+              # names 404, stops the evaluation (fail closed).
+              if gh api "repos/${REPO}/collaborators/${login}/permission" >"$workdir/permission.json" 2>"$workdir/permission.err" </dev/null; then
+                permission=$(jq '[.permission] | map(select(. == "admin" or . == "maintain" or . == "write")) | length' "$workdir/permission.json")
+              elif tail -n 1 "$workdir/permission.err" | grep -Eq '^gh: .*\(HTTP 404\)$'; then
+                permission=0
+              else
+                cat "$workdir/permission.err" >&2
+                exit 1
+              fi
               if [ "$permission" -eq 0 ]; then
                 echo "::notice::The ${kind} record of ${login} has no write, maintain or admin permission behind it; it does not count."
                 continue
@@ -277,19 +296,20 @@ jobs:
               cloudflare-security-review) security_review=$result; security_tainted="" ;;
             esac
           done <"$workdir/records.tsv"
-          tainted_reason="edited record - post a new record comment"
           if [ -n "$release_tainted" ]; then
-            missing+=("release review of ${head_sha}: ${tainted_reason}")
+            missing+=("release review of ${head_sha}: ${release_tainted}")
           elif [ "$release_review" != "pass" ]; then
             missing+=("release review of ${head_sha}: ${release_review:-no record}")
           fi
           if [ -n "$security_tainted" ]; then
-            missing+=("Cloudflare security review of ${head_sha}: ${tainted_reason}")
+            missing+=("Cloudflare security review of ${head_sha}: ${security_tainted}")
           elif [ "$security_review" != "pass" ]; then
             missing+=("Cloudflare security review of ${head_sha}: ${security_review:-no record}")
           fi
           # 3. The heavy suite: the newest completed run of Full-stack E2E of
-          #    ${E2E_REPO}, from one of its long-lived branches, that tested
+          #    ${E2E_REPO}, started by hand (event workflow_dispatch, never a
+          #    pull_request run) in that repository itself from one of its
+          #    long-lived branches, that tested
           #    the release stack, decides; only success passes, so a later
           #    failed run withdraws a success. The release stack, read from
           #    the log of its job "Resolve heads": the input branch is staging
@@ -310,7 +330,7 @@ jobs:
           }
           head_date=$(gh api "repos/${REPO}/commits/${head_sha}" --jq '.commit.committer.date')
           gh api "repos/${E2E_REPO}/actions/workflows/${E2E_WORKFLOW}/runs?event=workflow_dispatch&status=completed&created=%3E%3D${head_date}&per_page=30" >"$workdir/runs.json"
-          jq -r --arg repo "$E2E_REPO" '.workflow_runs | sort_by(.created_at) | reverse | .[] | select(.head_repository.full_name == $repo and (.head_branch == "develop" or .head_branch == "staging" or .head_branch == "main")) | [.id, .conclusion, .html_url] | @tsv' "$workdir/runs.json" >"$workdir/runs.tsv"
+          jq -r --arg repo "$E2E_REPO" '.workflow_runs | sort_by(.created_at) | reverse | .[] | select(.event == "workflow_dispatch" and .head_repository.full_name == $repo and (.head_branch == "develop" or .head_branch == "staging" or .head_branch == "main")) | [.id, .conclusion, .html_url] | @tsv' "$workdir/runs.json" >"$workdir/runs.tsv"
           e2e_run=""
           e2e_conclusion=""
           while IFS=$'\t' read -r run_id run_conclusion run_url; do

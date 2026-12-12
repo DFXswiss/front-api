@@ -512,8 +512,9 @@ exactly its head:
    `Resolve heads` logged `Branch staging: app <sha>, API <sha>,
    wallet-api <sha>, front-api <head>` (the gate reads the step's input
    lines and that line from the log, and any other run is no evidence);
-   the newest completed such run, from `develop`, `staging` or `main` of the
-   app repository itself, decides, and it must have succeeded (a later
+   the newest completed such run, started by hand (event `workflow_dispatch`,
+   never a `pull_request` run) in the app repository itself from its
+   `develop`, `staging` or `main`, decides, and it must have succeeded (a later
    failed or cancelled release-stack run withdraws an earlier success);
 3. the release review: one review run of the diff between `main` and the
    head, posted on the release pull request without the A38 review marker
@@ -556,7 +557,9 @@ A record counts only when all of these hold:
   list in the repository would not hold. The list exists because the
   platform's agent accounts are users of type `User` with write access;
 - the poster has `write`, `maintain` or `admin` permission (the gate reads
-  it, as the gate `ci after review 1` does).
+  it, as the gate `ci after review 1` does). Only an answer whose status is
+  exactly HTTP 404 means "no collaborator" (the record does not count); any
+  other failure of that read stops the evaluation and fails the gate.
 
 For each kind the newest counted record that names the head decides; only
 `pass` passes. The gate reads the comments in their order (time, then id).
@@ -565,7 +568,11 @@ pull request that was edited (`updated_at` differs from `created_at`) or
 posted through an App (`performed_via_github_app` is set) blocks both kinds,
 whatever it shows now: the API cannot show the old body, so an edit may have
 removed or broken a newer `fail` record, and an older `pass` must not count
-again. The failure reads "edited record - post a new record comment". A
+again. The failure reads "edited record - post a new record comment". An
+unedited comment of a listed recorder that names the marker
+`A38-RELEASE-RECORD:v1` but holds no record that parses (no or several
+markers, broken JSON, other keys) blocks both kinds the same way: "malformed
+record - post a new record comment". A
 block of a kind is cleared by a newer clean record of that kind (unedited,
 not posted through an App, counted as above, naming this head), so the
 correction is a new record comment of each kind. Comments of anyone else
@@ -643,6 +650,9 @@ Limits of the gate:
 - Edited comments: any edited or App-posted comment of a listed recorder
   blocks both kinds until a newer clean record of each kind follows; a
   stranger's comments never block.
+- Edits within the same second, a residual gap: an edit made within the same
+  second as the comment's creation leaves `updated_at` equal to `created_at`
+  and is invisible to the gate.
 - Deleted records, a residual gap: a deleted comment leaves no trace in the
   API. Whoever holds a token that may delete issue comments of this
   repository (`issues: write`, also a workflow on a pushed branch) can delete
