@@ -514,10 +514,13 @@ When applicable, every pull request must include:
    (cache, 503 bodies, `x-front-api`, which paths are answered here versus
    forwarded). Do not name private repositories. Do not name unknown routes.
    Public consumer paths belong in `offered-routes.json`.
-6. **Feature configuration** updates when a feature switch or its selection
-   changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
-   lines that copy them), with a pin in `test/features.test.js` (arm
-   `feature_config` of `test/test-server.sh`).
+6. **Feature configuration** updates when a feature switch is added or
+   removed or its selection changes (`FEATURE_ENV`, `features.js`,
+   `config/features/`, the Dockerfile lines that copy them), with a pin in
+   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`).
+   Switching an existing switch on or off is not such a change: it is the
+   one-line pull request of "Switch changes" (Development and release
+   workflow) and needs no pin.
 
 Missing any applicable item = changes requested.
 
@@ -667,8 +670,10 @@ E2E exists (any branch of the named public repo).
 the versioned feature configuration: one file per environment, exactly the
 keys of `FEATURES` with boolean values, `stg.json` equal to `prd.json`, the
 refusal of an unknown `FEATURE_ENV`, every feature off while it is unset, and
-the accessor. A change of a switch value updates the pins and documents that
-state that value in the same pull request.
+the accessor. These checks hold whatever the current values are. Tests do not
+copy the value of a switch per environment (no value pins); where a value must
+be guarded, review guards it ("Switch changes", Development and release
+workflow).
 
 ## Development and release workflow
 
@@ -698,11 +703,10 @@ repository cannot meet a point today, the deviations after the list name it.
   refuse, its jobs, observers, alerts, mails and logs are off, and nothing
   calls its client. Tests cover both positions of the switch.
 - Activating or deactivating an existing feature is a pull request of its own
-  that changes only the feature configuration it needs: no code, bug fixes,
-  refactorings or unrelated configuration. Test pins and documents that state
-  the value of that switch are part of the feature configuration it needs and
-  change in the same pull request. Configuration changes go through GitHub and
-  need a merge. An AI agent prepares such a pull request only after an
+  that changes only the line of that switch in each environment file the step
+  needs, and nothing else ("Switch changes", below): no code, bug fixes,
+  refactorings, tests, documents or unrelated configuration. Configuration
+  changes go through GitHub and need a merge. An AI agent prepares such a pull request only after an
   explicit order of a person; it never decides on an activation or a
   deactivation itself.
 - A person or an AI agent may merge a pull request into `develop`, and the
@@ -815,6 +819,40 @@ Deviations of today's state from the model and the rule:
   and the test enforces that: the activation pull request changes both files,
   and the difference arises only while `staging` already holds that commit and
   `main` does not yet. Recommendation: keep it that way.
+
+### Switch changes
+
+This applies to every per-environment on/off value of this repository: the
+feature switches in `config/features/` and any comparable per-environment
+switch added later.
+
+- **One line.** The line of a switch in the file of an environment is the
+  single source of its value there. Switching a switch on or off in one
+  environment is a pull request that changes exactly that one line and
+  nothing else. Where the workflow switches several environment files
+  together (an activation changes `stg.json` and `prd.json` together, because
+  they stay equal), the pull request changes exactly the line of that switch
+  in each of those files and nothing else. The explicit order of a person,
+  the isolation of the pull request, the emergency exception and the equality
+  of `stg.json` and `prd.json` stay as written above.
+- **No value pins.** Tests do not copy the value of a switch per environment.
+  They check structural rules that hold whatever the values are: every key in
+  every file, boolean values, an unknown environment refused, and
+  dependencies between files such as `stg.json` equal to `prd.json`. Where a
+  value must be guarded, review guards it, not a copy in a test. A test that
+  needs a switch in a given position sets it itself (for example with fixture
+  files) or tests the behaviour in the position the file has; it does not
+  assert the position of an environment.
+- **No position statements.** Documents, README.md, comments and examples do
+  not state which environment has a switch on or off; they name the switch
+  and refer to `config/features/`. Describing what a switch does, and what
+  each of its positions does, is fine. A rule that a document describes the
+  current state does not require updating the position of a switch.
+- **Transition.** Existing value pins and position statements are removed by
+  a separate cleanup pull request. Until then a switch pull request whose CI
+  would fail on an existing pin may update that pin only (no documents,
+  comments or other files); a position statement that becomes stale is left
+  to the cleanup and is not a defect of the switch pull request.
 
 ### Branches and environments
 
