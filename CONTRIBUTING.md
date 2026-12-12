@@ -82,6 +82,7 @@ workflow of this repository:
    A new commit voids it until a Review 1 comment names the new head.
    The two exceptions are in item 5.
    The comment runs of the review process are no CI of the change: `dfx pr guard` and `ci after review 1` run for A38 review and local-report comments (see "What still runs before Review 1").
+   `Release gate (main)` runs the same way for a release record comment (`<!-- A38-RELEASE-RECORD:v1 `), which belongs on the release pull request into `main` (Test and review protocol, below); it checks out nothing and writes nothing on a pull request into another base.
 2. After that comment only the light checks start by themselves; a draft
    also needs the label `ci` (GitHub compares label names without case, so
    `CI` is the same label).
@@ -214,6 +215,7 @@ Each workflow and its decision:
 | `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception submitted to the owner for confirmation); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | runs on a push to `develop` or `staging` and by hand; no pull request event |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer run (push or dispatch) replaces a still waiting run, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` fails its branch check, so the workflow is then run again on `staging` |
+| `Release gate (main)` (`release-gate-main.yml`), control | the release pull request `staging` → `main` (opened, synchronize, reopened); release record comments of a human poster with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR` or of the platform App `dfx-agent[bot]`; by hand | job `if:` skips every other pull request and comment; it writes the check run `Release gate (main)` on the head of a pull request into `main` only (Test and review protocol); it starts no run and its job-level queue never cancels a run in progress |
 
 Light checks of this repository:
 
@@ -247,6 +249,7 @@ On a `pull_request` event the first step repeats the release check of the job co
 A light job has no `needs`: a dependency that fails or is skipped would skip it, and a skipped required check counts as passed.
 Every job and step condition of every workflow is checked as written, before any normalising: a value with `${{` counts only when it is exactly `${{ … }}`, because a padded or block-scalar template (`"${{ … }} "`, `" ${{ … }}"`, `|` with a template) becomes `format(…)`, which is always true.
 The stable control workflow files are pinned as whole files in `test/ci-start-rule.test.js`: `ci-after-review-1.yml`, `cancel-light-test.yml`, `a38-guard.yml`, `a38-pr-event.yml` and `release-source-branch.yml`, each by the SHA-256 of its content with whitespace normalised, so any change to them, also of a comment, needs a visible update of that pin in the same pull request; `test.yml` keeps its structural checks.
+The control workflow `release-gate-main.yml` is pinned the same way, and its step's behaviour runs against a fake `gh` in `test/release-gate-main.test.js` with a mutation matrix of its own (`RELEASE_GATE_MATRIX=1 node test/release-gate-main.test.js` prints it).
 The gate step is pinned exactly in `test/ci-start-rule.test.js`: its keys (`name`, `env`, `run`), its env and its whole `run` text (equal to a constant after whitespace is normalised), so no line of the gate script can be added, changed or removed without changing that test; its behaviour is also run against a fake `gh`.
 The gate starts runs only with its one pinned dispatch (`gh workflow run` of each file of its single `LIGHT_WORKFLOWS` list in the step env, never reassigned): no other `gh workflow`/`gh run` command, no writing `gh api` call (`-X`, `--method`), no `curl` or `wget`.
 A light job uses only the actions pinned exactly (name and commit) in `test/ci-start-rule.test.js`, today `actions/checkout` and `actions/setup-node` at the commits in `test.yml`; every other `uses:`, local and `docker://` ones included, and a reusable workflow at job level are refused, because a remote action can run a `pre:` hook before the fail-closed first step and change its environment through `$GITHUB_ENV` or `$GITHUB_PATH`, or start a container.
@@ -336,6 +339,11 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 - A push to `staging` starts `test` (3; a newer push to the same branch
   cancels the older run), `front-api STG` (2, may queue: 2 + 2) and `Auto
   Release PR`.
+- The release pull request into `main` and each release record comment start
+  `Release gate (main)` (3), which may queue behind the gate run of the same
+  pull request (3): 6 minutes. It writes the check run `Release gate (main)`,
+  a required check of `main` once an admin has set it (Test and review
+  protocol).
 - `test` and its canceller share one group per head branch (or release pull
   request); `a38 pr event` and `Release source branch` have one group per
   workflow and pull request; all with `cancel-in-progress: true`: a newer
@@ -460,6 +468,125 @@ A draft that a person sets stays draft until a person marks the pull request Rea
 - A defect in code a pull request touches is reported with the same evidence
   whether the change introduced it or it was already there. Fixing versus
   deferring a pre-existing bug is a separate reviewer grant.
+
+## Test and review protocol (A38)
+
+This repository follows the A38 test and review protocol: the standard's
+section "Test and review protocol" ([docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#test-and-review-protocol))
+and its ADR-1065 in `DFXswiss/agent`. This section is a pointer to that
+protocol with this repository's row, not a copy of it. The protocol
+complements the rules of this file and replaces none: "No CI before
+Review 1" and "a heavy suite starts only by hand" (CI start rule, above)
+hold exactly as written.
+
+| Repository | Branches | Light checks of a feature pull request and their touched-test selector | Heavy suites (by hand; mandatory in stage 3) | Stage 3 heavy suites enforced by |
+| --- | --- | --- | --- | --- |
+| `DFXswiss/front-api` | develop, staging, main | `test` (the whole suite) | `Full-stack E2E` of the app at this head | the check run `Release gate (main)`, once it is a required check of `main` (admin setting below); until then the person who merges |
+
+**Stage 1, feature pull request into `develop`.** After the Review 1 comment
+of the head the gate dispatches `test`, which runs the whole light suite
+(the seven bash commands of Build & Test) on every pull request. There is no
+selection, so every light test the change touches runs, whatever the change:
+fail closed by construction. Limits: this repository has no heavy test of its
+own; the heavy test that a change of an offered route touches is the
+frontend E2E of `offered-routes.json`, which runs in the app repository's
+`Full-stack E2E`. It stays a manual start and runs at the latest in stage 3.
+
+**Stage 2, release pull request `develop` -> `staging`.** Only the light
+checks of the release pull request's own run (`test`, `Release source
+branch`), as before. No review comments and no heavy suite.
+
+**Stage 3, release pull request `staging` -> `main`.** Before every merge, on
+exactly its head:
+
+1. the light checks `test` and `Release source branch` (required checks of
+   `main`, as before);
+2. the heavy suite: a person starts `Full-stack E2E` of the public app
+   repository for this head, for example
+   `gh workflow run full-stack-e2e.yml --repo DFXswiss/app --ref develop -f branch=staging -f front_api=<head sha>`;
+   it counts when the run succeeded, ran from `develop`, `staging` or `main`
+   of the app repository itself, and its job `Resolve heads` resolved
+   front-api to exactly the head;
+3. the release review: one review run of the diff between `main` and the
+   head, posted on the release pull request without the A38 review marker
+   (so it is no Review 1 or Review 2 comment, and item 5 of the CI start rule
+   holds), naming the head and reporting no defect, with the release review
+   record below;
+4. the Cloudflare security review of the range from the tip of `main` to the
+   head, after the organization's internal security-audit procedure, posted
+   on the release pull request with the head, the range and the result, and
+   with the Cloudflare security review record below. Proposed pass criterion
+   (waiting for the owner's confirmation): the run is complete, both
+   validators passed, and no confirmed finding of severity critical, high or
+   medium whose root cause the range introduced or changed is open on the
+   head.
+
+A new head needs 2, 3 and 4 again (the security review over the added commits
+only), with records that name the new head.
+
+**Release records.** A record is one machine-readable marker in a comment on
+the release pull request, exactly in this form (one marker per comment,
+exactly the keys `kind`, `head` and `result`, `result` either `pass` or
+`fail`):
+
+```text
+<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<40-hex head SHA>","result":"pass"} -->
+<!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<40-hex head SHA>","result":"pass"} -->
+```
+
+A record counts only from a human poster with `write`, `maintain` or `admin`
+permission (the gate reads it, as the gate `ci after review 1` does) or from
+the platform App `dfx-agent[bot]`. For each kind the newest counted record
+that names the head decides; only `pass` passes. The record states the
+poster's result of that review; the gate does not judge the review's
+content.
+
+**The release gate.** `Release gate (main)` (`release-gate-main.yml`) judges
+stage 3 on the head and writes the check run `Release gate (main)` on that
+commit. It runs on the release pull request into `main` (opened,
+synchronize, reopened), on a release record comment (created, edited,
+deleted) and by hand: `gh workflow run release-gate-main.yml -f pr=<number>`.
+A run in the app repository starts nothing here, so after the heavy suite
+finished a person runs the gate by hand, unless a record comment comes later.
+It first writes the check run in progress on the head, then completes it with
+`success` only when the head is this repository's `staging` and items 2, 3
+and 4 hold; every other end, an error included, completes it with
+`failure`. A head the gate never judged has no such check run, which blocks
+the merge while the check is required. It starts no heavy suite, checks out
+nothing and runs no code of the pull request. Its job is named
+`release gate evaluation`, never like the check run, and it queues per pull
+request at job level without cancelling a run in progress; it shares no
+group with the heavy suite. Item 1 stays with the required checks `test`
+and `Release source branch`.
+
+Limits of the gate:
+
+- Trust: a poster with write access can post a record and can push a branch
+  whose own workflow writes a check run of the same name (a pull request's
+  workflow changes take effect before review, CI start rule). The ruleset of
+  `main` therefore names GitHub Actions as the source of the check; within
+  this repository only `release-gate-main.yml` may write check runs
+  (`test/ci-start-rule.test.js`, rule j).
+- Staleness: a `success` stays on its head until the gate runs again. An
+  edited or deleted record runs it again; a later failed run of the heavy
+  suite for the same head does not, since one successful run suffices.
+- Evidence of the heavy suite: the gate reads the log line of the app's job
+  `Resolve heads` (`Branch <branch>: app <sha>, API <sha>, wallet-api <sha>,
+  front-api <sha>`) of the successful runs created after the head commit (at
+  most 30). If that line changes, or the log is gone, the gate fails closed.
+- A check run left in progress (a runner that died) blocks the merge until
+  the gate runs again.
+
+Where two rules meet (each kept):
+
+- Item 1 of the CI start rule (no control workflow before Review 1) and the
+  gate's comment run: the gate runs for a release record comment only, which
+  belongs on the release pull request; on a pull request into another base it
+  reads it with the API and ends without writing anything, a comment run of
+  the review process like `dfx pr guard`.
+- Item 5 of the CI start rule (release pull requests get no review comments)
+  and the release review: the release review carries no A38 review marker, so
+  it is no Review 1 or Review 2 comment and starts no gate.
 
 ## PR description form
 

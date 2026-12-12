@@ -55,6 +55,11 @@
       "reason": "The canceller of test: on a push to a branch other than develop, staging and main and on the close of a pull request it enters the light group of test with cancel-in-progress, so the older light run is cancelled within the limits in CONTRIBUTING.md; its only job is skipped (if: false) and runs nothing. It is not an author test."
     },
     {
+      "workflow": ".github/workflows/release-gate-main.yml",
+      "job": "release-gate",
+      "reason": "The release gate of main (stage 3 of the A38 test and review protocol): on the release pull request staging -> main, on a release record comment and by hand it reads the pull request, its records and the runs of the heavy suite with the API and writes the check run Release gate (main) on the head. It checks out and tests nothing and starts no run; it is not an author test."
+    },
+    {
       "workflow": ".github/workflows/front-api-stg.yaml",
       "job": "build-and-push",
       "reason": "Publishes the staging image after a push to staging, only from staging and in the staging environment. It is not an author test."

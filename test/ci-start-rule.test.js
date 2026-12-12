@@ -41,7 +41,11 @@
 //      by hand, or any workflow uses status, check_suite, check_run,
 //      merge_group, pull_request_target or pull_request_review(_comment);
 //   i) a whole-file-pinned control workflow (gate, canceller, guard, a38 pr
-//      event, release source branch) differs from its pinned content hash.
+//      event, release source branch, release gate) differs from its pinned
+//      content hash;
+//   j) a workflow sets no workflow-level permissions, or any workflow or job
+//      other than the release gate job may write check runs (checks: write or
+//      write-all): the check run "Release gate (main)" is written only by it.
 // A new heavy suite is a workflow with `on: workflow_dispatch` (and
 // workflow_call) only; it needs no entry here.
 //
@@ -75,8 +79,11 @@ const CONTROL = new Set([
   'a38-pr-event.yml:event',
   'release-source-branch.yml:release-source',
   'auto-release-pr.yaml:create-release-pr',
+  'release-gate-main.yml:release-gate',
 ]);
 const CONTROL_STEPS = {
+  // API reads and the check run of the head only, no checkout, build or test
+  'release-gate-main.yml:release-gate': ['Judge stage 3 on the head of the release pull request'],
   'a38-guard.yml:guard': ['dfx pr guard'],
   'a38-pr-event.yml:event': ['Require a release pull request, case-sensitively', 'Signal the pull request event to the A38 guard'],
   'release-source-branch.yml:release-source': [
@@ -101,7 +108,7 @@ const DEPLOY = new Set([
   'front-api-stg.yaml:build-and-push',
   'front-api-prd.yaml:build-and-push',
 ]);
-const SERIALIZED_CONTROL = new Set(['a38-guard.yml', 'auto-release-pr.yaml']);
+const SERIALIZED_CONTROL = new Set(['a38-guard.yml', 'auto-release-pr.yaml', 'release-gate-main.yml']);
 const SERIALIZED_GROUPS = {
   'front-api-stg.yaml': 'front-api-stg',
   'auto-release-pr.yaml': 'auto-release-pr',
@@ -430,6 +437,29 @@ const GATE_IF = `github.event_name == 'workflow_dispatch' || (github.event_name 
 const GUARD = 'a38-guard.yml:guard';
 const GUARD_IF = `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ${TRUSTED_AUTHOR}) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'a38 pr event' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))`;
 const GUARD_WORKFLOW_RUN = ['a38 pr event'];
+// The release gate of main (CONTRIBUTING.md, Test and review protocol): its one
+// job writes the check run "Release gate (main)" on the head of the release
+// pull request into main through the checks API; that check run is the
+// required check of main. It runs on the release pull request into main, on a
+// release record comment of the posters the gate and the guard accept, and by
+// hand. No job carries the check name (a skipped job of that name would count
+// as passed), and no other workflow may write check runs (rule j).
+const RELEASE_GATE_FILE = 'release-gate-main.yml';
+const RELEASE_GATE = `${RELEASE_GATE_FILE}:release-gate`;
+const RELEASE_GATE_CHECK = 'Release gate (main)';
+const RELEASE_RECORD_MARKER = '<!-- A38-RELEASE-RECORD:v1 ';
+const RELEASE_GATE_IF = `(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging') || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '${RELEASE_RECORD_MARKER}') || contains(github.event.changes.body.from, '${RELEASE_RECORD_MARKER}')) && ${TRUSTED_AUTHOR})`;
+// Job level, one queue per pull request, never cancelling a run in progress.
+const RELEASE_GATE_GROUP = 'release-gate-main-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr || github.run_id }}';
+const RELEASE_GATE_PERMISSIONS = { checks: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
+const RELEASE_GATE_STEP_ENV = {
+  GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}',
+  REPO: '${{ github.repository }}',
+  PR: '${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}',
+  CHECK_NAME: RELEASE_GATE_CHECK,
+  E2E_REPO: 'DFXswiss/app',
+  E2E_WORKFLOW: 'full-stack-e2e.yml',
+};
 // The gate step, pinned completely: its keys, its env and its whole run text
 // (equal after whitespace is normalised). A partial check could be bypassed
 // (+= on the list, gh api ... -f, gh api -XPOST, gh workflow "run", a line
@@ -595,6 +625,11 @@ const TRIGGER_ALLOWLIST = {
   'front-api-dev.yaml': { push: { branches: ['develop'] }, workflow_dispatch: { inputs: [] } },
   'front-api-stg.yaml': { push: { branches: ['staging'] }, workflow_dispatch: { inputs: [] } },
   'front-api-prd.yaml': { push: { branches: ['main'] }, workflow_dispatch: { inputs: [] } },
+  'release-gate-main.yml': {
+    pull_request: { branches: ['main'], types: ['opened', 'synchronize', 'reopened'] },
+    issue_comment: { types: ['created', 'edited', 'deleted'] },
+    workflow_dispatch: { inputs: ['pr'] },
+  },
 };
 // Never a trigger of this repository: they start runs on events of other
 // workflows or checks of a pull request.
@@ -624,6 +659,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    needs a visible update of this table in the same pull request. test.yml
 //    keeps its structural checks instead.
 const FILE_PINS = {
+  'release-gate-main.yml': 'a6c6571cddbf60332aacc34b3b2ee959c4f0279c6808e3edca366453d8acab03',
   'ci-after-review-1.yml': '44836f6f0d2754ac5b9376d098a9640046e0de4483fd6191d396f10bb4727728',
   'cancel-light-test.yml': '1c942f3c0fee849f41a14bedf4d79e0a1efc017e2936611e7950f91e12917e94',
   'a38-guard.yml': 'f62d6d658d95c4ac936bfbc7ff839feacf16f81682bd26ed27ea4d3dd018cda3',
@@ -972,6 +1008,20 @@ function check(dir) {
           if (pr.length > 0) fail('c', `${key} starts on ${pr.join(', ')}`);
           continue;
         }
+        if (key === RELEASE_GATE) {
+          // the release pull request into main, a release record comment of
+          // the accepted posters, or a manual run; nothing else
+          const exactTriggers =
+            sameList(triggerNames, ['pull_request', 'issue_comment', 'workflow_dispatch']) &&
+            sameList(triggers.pull_request?.branches, ['main']) &&
+            !triggers.pull_request?.['branches-ignore'] &&
+            sameList(triggers.pull_request?.types, LIGHT_PR_TYPES) &&
+            sameList(triggers.issue_comment?.types, ['created', 'edited', 'deleted']);
+          if (cond !== normalise(RELEASE_GATE_IF) || !exactTriggers) {
+            fail('c', `${key} must have exactly the release gate condition and the triggers pull_request into main [opened, synchronize, reopened], issue_comment [created, edited, deleted] and workflow_dispatch`);
+          }
+          continue;
+        }
         if (!releaseOnly) {
           fail('c', `${key} can take a runner on ${prRelated.join(', ')} of an ordinary pull request without the Review 1 gate`);
           continue;
@@ -1004,6 +1054,44 @@ function check(dir) {
         fail('d', `${GUARD} must keep exactly the job-level group ${GUARD_GROUP} with cancel-in-progress: false`);
       }
     }
+    // b), d) the release gate: no workflow permission, exactly its job
+    //    permissions and step env, a job-level queue per pull request that
+    //    never cancels a run in progress (a skipped comment run never enters
+    //    it), and no workflow-level group
+    if (file === RELEASE_GATE_FILE) {
+      const body = jobs['release-gate'];
+      if (!body || jobKeys.length !== 1) {
+        fail('b', `${file} must have exactly the job release-gate`);
+      } else {
+        if (workflow.permissions === undefined || JSON.stringify(workflow.permissions) !== '{}') {
+          fail('b', `${file} must set workflow permissions exactly {} (found ${JSON.stringify(workflow.permissions)})`);
+        }
+        if (JSON.stringify(body.permissions) !== JSON.stringify(RELEASE_GATE_PERMISSIONS)) {
+          fail('b', `${RELEASE_GATE} job permissions must be exactly ${JSON.stringify(RELEASE_GATE_PERMISSIONS)} (found ${JSON.stringify(body.permissions)})`);
+        }
+        if (workflow.env !== undefined || body.env !== undefined) fail('b', `${RELEASE_GATE} must have no workflow or job env`);
+        for (const step of body.steps ?? []) {
+          const keys = Object.keys(step).sort();
+          if (JSON.stringify(keys) !== JSON.stringify(['env', 'name', 'run'])) fail('b', `${RELEASE_GATE}: its step must have exactly the keys env, name and run (found ${keys.join(', ')})`);
+          if (JSON.stringify(step.env ?? {}) !== JSON.stringify(RELEASE_GATE_STEP_ENV)) fail('b', `${RELEASE_GATE}: its step env must be exactly ${JSON.stringify(RELEASE_GATE_STEP_ENV)}`);
+          if (String(step.run ?? '').includes('${{')) fail('b', `${RELEASE_GATE}: its run text must contain no \${{ }} expression (values come through the step env)`);
+        }
+        if (workflow.concurrency !== undefined) fail('d', `${file} must have no workflow-level concurrency (a skipped comment run would replace a waiting gate run)`);
+        if (body.concurrency?.group !== RELEASE_GATE_GROUP || body.concurrency?.['cancel-in-progress'] !== false) {
+          fail('d', `${RELEASE_GATE} must keep exactly the job-level group ${RELEASE_GATE_GROUP} with cancel-in-progress: false`);
+        }
+      }
+    }
+    // j) workflow-level permissions everywhere; only the release gate job
+    //    writes check runs
+    if (workflow.permissions === undefined) fail('j', `${file} sets no workflow-level permissions (the repository default could grant checks: write)`);
+    const grants = [[`${file} (workflow)`, workflow.permissions, false], ...Object.entries(jobs).map(([job, body]) => [`${file}:${job}`, body.permissions, `${file}:${job}` === RELEASE_GATE])];
+    for (const [where, permissions, allowed] of grants) {
+      if (permissions === undefined) continue;
+      const writesChecks = typeof permissions === 'string' ? /write/i.test(permissions) : String(permissions?.checks ?? '').toLowerCase() === 'write';
+      if (writesChecks && !allowed) fail('j', `${where} may write check runs; only ${RELEASE_GATE} writes the check run ${RELEASE_GATE_CHECK}`);
+    }
+
     // b) exact permissions of the light workflow and its canceller
     if (file in EXACT_PERMISSIONS) {
       if (JSON.stringify(workflow.permissions) !== JSON.stringify(EXACT_PERMISSIONS[file])) {
@@ -1087,6 +1175,11 @@ function check(dir) {
       }
       if (body.if === false && checkName.toLowerCase() in Object.fromEntries(Object.keys(REQUIRED_CHECK_OWNERS).map((r) => [r.toLowerCase(), 1]))) {
         fail('f', `${key} is skipped but carries a required check name`);
+      }
+      // the release gate's check run is written through the API; a job of
+      // that name (also the gate's own, when it is skipped) would stand for it
+      if ([checkName, job].some((n) => n.toLowerCase() === RELEASE_GATE_CHECK.toLowerCase())) {
+        fail('f', `${key} carries the required check name '${RELEASE_GATE_CHECK}', which only the check run of ${RELEASE_GATE} may have`);
       }
     }
 
@@ -1664,6 +1757,30 @@ const MUTATIONS = [
   { id: 'trig-event-types', file: 'a38-pr-event.yml', from: 'types: [opened, reopened, synchronize, edited, ready_for_review]', to: 'types: [opened, reopened, synchronize, edited, ready_for_review, labeled]', rule: 'h' },
   { id: 'trig-unlisted-push', file: 'notify.yml', add: 'name: notify\non:\n  push:\n    branches: [develop]\njobs: {}\n', rule: 'h' },
   { id: 'deploy-cancels', file: 'front-api-stg.yaml', from: 'cancel-in-progress: false', to: 'cancel-in-progress: true', rule: 'd' },
+  // the release gate of main (its behaviour: test/release-gate-main.test.js)
+  { id: 'rg-ordinary-pr', file: RELEASE_GATE_FILE, from: '    branches: [main]\n', to: '', rule: 'c' },
+  { id: 'rg-into-develop', file: RELEASE_GATE_FILE, from: '    branches: [main]\n', to: '    branches: [main, develop]\n', rule: 'c' },
+  { id: 'rg-labeled', file: RELEASE_GATE_FILE, from: 'types: [opened, synchronize, reopened]', to: 'types: [opened, synchronize, reopened, labeled]', rule: 'c' },
+  { id: 'rg-any-head', file: RELEASE_GATE_FILE, from: " && github.event.pull_request.head.ref == 'staging')", to: ')', rule: 'c' },
+  { id: 'rg-any-comment', file: RELEASE_GATE_FILE, from: "contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ')", to: "contains(github.event.comment.body, '<!--')", rule: 'c' },
+  { id: 'rg-any-author', file: RELEASE_GATE_FILE, from: ` && ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))`, to: ')', rule: 'c' },
+  { id: 'rg-workflow-run', file: RELEASE_GATE_FILE, from: 'on:\n', to: 'on:\n  workflow_run:\n    workflows: [test]\n    types: [completed]\n', rule: 'c' },
+  { id: 'rg-check-suite', file: RELEASE_GATE_FILE, from: 'on:\n', to: 'on:\n  check_suite:\n    types: [completed]\n', rule: 'h' },
+  { id: 'rg-job-required-name', file: RELEASE_GATE_FILE, from: '    name: release gate evaluation\n', to: '    name: Release gate (main)\n', rule: 'f' },
+  { id: 'rg-other-job-required-name', file: 'auto-release-pr.yaml', from: '    name: Create Release PR\n', to: '    name: release GATE (main)\n', rule: 'f' },
+  { id: 'rg-workflow-concurrency', file: RELEASE_GATE_FILE, from: '\npermissions: {}\n', to: '\nconcurrency:\n  group: release-gate\n  cancel-in-progress: false\n\npermissions: {}\n', rule: 'd' },
+  { id: 'rg-cancels', file: RELEASE_GATE_FILE, from: '      cancel-in-progress: false', to: '      cancel-in-progress: true', rule: 'd' },
+  { id: 'rg-group-shared', file: RELEASE_GATE_FILE, from: 'group: release-gate-main-${{ github.event.pull_request.number || ', to: 'group: release-gate-main-${{ ', rule: 'd' },
+  { id: 'rg-no-queue', file: RELEASE_GATE_FILE, from: '    concurrency:\n      group:', to: '    xconcurrency:\n      group:', rule: 'd' },
+  { id: 'rg-workflow-permissions', file: RELEASE_GATE_FILE, from: '\npermissions: {}\n', to: '\npermissions:\n  checks: write\n', rule: 'j' },
+  { id: 'rg-job-write-all', file: RELEASE_GATE_FILE, from: '    permissions:\n      checks: write\n', to: '    permissions:\n      actions: write\n      checks: write\n', rule: 'b' },
+  { id: 'rg-starts-workflow', file: RELEASE_GATE_FILE, from: '          set -euo pipefail\n          case "$PR" in', to: '          set -euo pipefail\n          gh workflow run full-stack-e2e.yml --repo DFXswiss/app\n          case "$PR" in', rule: 'b' },
+  { id: 'rg-checkout', file: RELEASE_GATE_FILE, from: '    steps:\n', to: '    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n', rule: 'b' },
+  { id: 'rg-env-repo', file: RELEASE_GATE_FILE, from: '          E2E_REPO: DFXswiss/app\n', to: '          E2E_REPO: someone/app\n', rule: 'b' },
+  { id: 'rg-text-changed', file: RELEASE_GATE_FILE, from: '[ "$head" = "$head_sha" ] || continue', to: 'true', rule: 'i' },
+  { id: 'checks-write-elsewhere', file: 'auto-release-pr.yaml', from: 'permissions:\n', to: 'permissions:\n  checks: write\n', rule: 'j' },
+  { id: 'checks-write-all-elsewhere', file: 'front-api-dev.yaml', from: 'jobs:\n  build-and-push:\n', to: 'jobs:\n  build-and-push:\n    permissions: write-all\n', rule: 'j' },
+  { id: 'no-workflow-permissions', file: 'auto-release-pr.yaml', from: 'permissions:\n', to: 'xpermissions:\n', rule: 'j' },
   { id: 'control-extra-step', file: 'auto-release-pr.yaml', from: '      - name: Open the missing release pull requests\n', to: '      - name: Extra\n        run: echo\n\n      - name: Open the missing release pull requests\n', rule: 'b' },
 ];
 
@@ -1895,6 +2012,36 @@ const CONDITION_CASES = [
   // GitHub's == ignores case: the signal job runs, its first step fails it, and the guard skips a failed signal
   ['a38-pr-event.yml', 'event', 'head Develop -> staging runs (and fails in its first step)', prEvent('opened', { base: 'staging', head: 'Develop' })],
   ['a38-guard.yml', 'guard', 'a failed signal (case-variant head) is skipped', workflowRunEvent('a38 pr event', 'failure', 'Develop'), false],
+  // the release gate of main: the release pull request into main, a release
+  // record of the accepted posters, a manual run; nothing else
+  ...(() => {
+    const rec = '<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"' + HEAD + '","result":"pass"} -->';
+    const edited = (body, from) => {
+      const e = commentEvent(body);
+      e.github.event.action = 'edited';
+      e.github.event.changes = { body: { from } };
+      return e;
+    };
+    return [
+      ['release pull request staging -> main runs', prEvent('synchronize', { base: 'main', head: 'staging' })],
+      ['feature -> main is skipped (no check run: the required check stays missing)', prEvent('opened', { base: 'main', head: 'feature-x' }), false],
+      ['release pull request develop -> staging is skipped', prEvent('opened', { base: 'staging', head: 'develop' }), false],
+      ['a fork staging -> main is skipped', prEvent('opened', { base: 'main', head: 'staging', repo: 'someone/front-api' }), false],
+      ['an ordinary pull request into develop is skipped', prEvent('opened'), false],
+      ['a release record of a member runs', commentEvent(rec)],
+      ['a release record of a private member (CONTRIBUTOR) runs; the job checks the permission', commentEvent(rec, 'CONTRIBUTOR')],
+      ['a release record of the platform App runs', commentEvent(rec, 'NONE', true, 'dfx-agent[bot]', 'Bot')],
+      ['a release record of association NONE is skipped', commentEvent(rec, 'NONE'), false],
+      ['a release record of another bot is skipped', commentEvent(rec, 'CONTRIBUTOR', true, 'github-actions[bot]', 'Bot'), false],
+      ['a release record on an issue is skipped', commentEvent(rec, 'MEMBER', false), false],
+      ['a Review 1 comment is skipped', commentEvent(reviewBody()), false],
+      ['a plain comment is skipped', commentEvent('ship it'), false],
+      ['a record edited away runs (its old text had the marker)', edited('withdrawn', rec)],
+      ['an edit of a plain comment is skipped', edited('ship it now', 'ship it'), false],
+      ['a manual run runs', { github: { event_name: 'workflow_dispatch' }, inputs: { pr: '5' } }],
+      ['a push is skipped', pushEvent('main'), false],
+    ].map(([name, context, expected = true]) => [RELEASE_GATE_FILE, 'release-gate', name, context, expected]);
+  })(),
 ].map(([file, job, name, context, expected = true]) => ({ file, job, name, context, expected }));
 
 // [case name, context, expected group of test.yml and cancel-light-test.yml]

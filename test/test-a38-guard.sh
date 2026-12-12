@@ -16,6 +16,7 @@
 #   docs, workflows, tests name no private repository public_hygiene
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
+#   stage 3: the release gate of main and its records  release_gate_main
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -137,7 +138,7 @@ grep -Fq '".github/workflows/a38-guard.yml"' "$guard_cfg" || fail "pr_guard: gua
 grep -Fq '".github/workflows/a38-pr-event.yml"' "$guard_cfg" || fail "pr_guard: event signal missing from ignored_workflows"
 # The gate and the canceller are no checks the guard waits for: both must be
 # in lifecycle.ignored_workflows (parsed, not only named somewhere).
-for ignored in .github/workflows/ci-after-review-1.yml .github/workflows/cancel-light-test.yml; do
+for ignored in .github/workflows/ci-after-review-1.yml .github/workflows/cancel-light-test.yml .github/workflows/release-gate-main.yml; do
   node -e '
     const cfg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
     const list = (cfg.lifecycle && cfg.lifecycle.ignored_workflows) || [];
@@ -230,6 +231,22 @@ if [ ! -d "$repo_root/node_modules/yaml" ]; then
   (cd "$repo_root" && npm ci --no-audit --no-fund) || fail "ci_start_rule: npm ci failed"
 fi
 node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/ci-start-rule.test.js failed"
+# release_gate_main: stage 3 of the A38 test and review protocol
+# (CONTRIBUTING.md, Test and review protocol). The gate's step runs against a
+# fake gh in every case, and each of its conditions removed alone makes a case
+# fail (test/release-gate-main.test.js).
+node "$repo_root/test/release-gate-main.test.js" || fail "release_gate_main: node test/release-gate-main.test.js failed"
+gate_wf="$repo_root/.github/workflows/release-gate-main.yml"
+grep -Fxq 'name: Release gate (main)' "$gate_wf" || fail "release_gate_main: the workflow must be named Release gate (main)"
+grep -Fxq '          CHECK_NAME: Release gate (main)' "$gate_wf" || fail "release_gate_main: the check run must be named Release gate (main)"
+if grep -Eq 'gh (workflow|run) ' "$gate_wf"; then
+  fail "release_gate_main: the release gate must start no workflow run; the heavy suite stays a manual start"
+fi
+grep -Fq '## Test and review protocol (A38)' "$contrib" || fail "release_gate_main: CONTRIBUTING must have the section Test and review protocol (A38)"
+grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the release review record"
+grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the Cloudflare security review record"
+grep -Fq 'gh workflow run release-gate-main.yml -f pr=<number>' "$contrib" || fail "release_gate_main: CONTRIBUTING must name the manual run of the release gate"
+grep -Fq '| `DFXswiss/front-api` | develop, staging, main |' "$contrib" || fail "release_gate_main: CONTRIBUTING must state this repository's row of the protocol"
 # manifest: every job of every workflow (the gate and the canceller included)
 # is in jobs or exclusions of .github/a38.json, every entry names an existing
 # job, and no reason states the old start rule (a draft, a label, every pull
@@ -592,6 +609,7 @@ expected_limits=(
   "front-api-dev.yaml|4"
   "front-api-prd.yaml|4"
   "auto-release-pr.yaml|4"
+  "release-gate-main.yml|3"
 )
 for file in "${workflows[@]}"; do
   base=$(basename "$file")
