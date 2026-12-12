@@ -433,6 +433,9 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   the same false conflict.
 - Merging into `staging` publishes the `stg` image tag; merging into `main`
   publishes the production image tag, and that merge is a human decision.
+  Publishing that tag is not the production rollout, which needs two SSH
+  approvals from two different approver devices (Development and release
+  workflow, Production rollout).
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
   environment (`production`, `staging` or `development`) and starts with a
   `Check publish branch` step that refuses every ref except that environment's
@@ -680,9 +683,12 @@ repository cannot meet a point today, the deviations after the list name it.
 - Development, deployment and feature activation are separate steps.
 - Branch flow: feature branch → `develop` → `staging` → `main`. `develop`
   deploys Develop (DEV) only, `staging` deploys Staging (STG) only, and `main`
-  is Production.
-- Deployments are fully automatic: no manual step and no approval between a
-  merge and the rollout to the environment of that branch.
+  is the branch of Production.
+- Deployments to Develop and Staging are fully automatic: no manual step and
+  no approval between a merge and the rollout to the environment of that
+  branch. Production is rolled out only after two SSH approvals from two
+  different approver devices; a merge into `main` is not the production
+  rollout (Production rollout, below).
 - The release pull requests `develop` → `staging` and `staging` → `main` are
   opened only by the repository's release automation, never by hand and never
   by an AI agent, also not through the API.
@@ -721,7 +727,7 @@ repository cannot meet a point today, the deviations after the list name it.
   same conditions.
 - An AI agent never merges into `main`, the production branch of this
   repository. Merging into `main` publishes the production image tag; that
-  merge is a human decision.
+  merge is a human decision, and it is not the production rollout.
 - The AI agent develops and tests a feature locally, merges its pull request
   into `develop` (feature on) and tests it on Develop. After passing tests it
   merges the release pull request from `develop` into `staging` (feature off),
@@ -739,8 +745,8 @@ repository cannot meet a point today, the deviations after the list name it.
 - After a failed test an AI agent neither moves on to the next release stage
   nor reports the change or the activation as ready for Production; on errors
   it gives no release recommendation.
-- Only a person merges into production; only that merge activates a feature in
-  Production.
+- Only a person merges into `main`; a feature is on in Production only once
+  that commit is rolled out after the two device approvals.
 - Emergency exception: switching a process or a feature off at runtime without
   a pull request (an operational kill switch that can only switch off), and
   later back to the value of its file, is an explicit exception to this rule
@@ -818,18 +824,19 @@ Deviations of today's state from the model and the rule:
 
 ### Branches and environments
 
-Every pull request targets `develop`. The release path is `develop` -> `staging` -> `main`: a push to `develop` deploys DEV, a push to `staging` deploys STG and a push to `main` deploys PRD. `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand. The check `Release source branch` fails a pull request into `staging` whose head is not this repository's `develop` and one into `main` whose head is not this repository's `staging`. Release pull requests are merged with a merge commit. An AI agent may merge into `develop` and, under the conditions of this file, the release pull request `develop` -> `staging`; only a person merges `staging` -> `main`.
+Every pull request targets `develop`. The release path is `develop` -> `staging` -> `main`: a push to `develop` deploys DEV and a push to `staging` deploys STG; a push to `main` only publishes the image `:latest`, and PRD is rolled out only after two SSH approvals from two different approver devices (see Production rollout below). `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand. The check `Release source branch` fails a pull request into `staging` whose head is not this repository's `develop` and one into `main` whose head is not this repository's `staging`. Release pull requests are merged with a merge commit. An AI agent may merge into `develop` and, under the conditions of this file, the release pull request `develop` -> `staging`; only a person merges `staging` -> `main`.
 
 | Environment | Branch | Feature configuration |
 |---|---|---|
 | Develop (DEV) | `develop`, after a merge of a feature pull request | `FEATURE_ENV=dev` |
 | Staging (STG) | `staging`, after a merge of the release pull request from `develop` | `FEATURE_ENV=stg` (equal to `prd.json`) |
-| Production | `main`, after a person merges the release pull request from `staging` | `FEATURE_ENV=prd` |
+| Production | `main` (image `:latest`), rolled out only after two SSH approvals from two different approver devices | `FEATURE_ENV=prd` |
 
 Each push to one of these branches publishes the image of its environment
 only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
 with the git SHA) and notifies the deployment environment, with no manual
-step in between. Host names of the environments follow
+step in between. For Develop and Staging that is the whole release; for
+Production it is not (see Production rollout below). Host names of the environments follow
 `<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
 names no host.
 
@@ -856,3 +863,19 @@ Deviations of today's state from this flow, outside this repository's files:
   required check of `staging` and `main`.
 - The deployment environment sets no `FEATURE_ENV` yet (Feature configuration,
   above).
+
+### Production rollout
+
+Production is rolled out only after two SSH approvals from two different
+approver devices. Develop and Staging keep deploying automatically from
+`develop` and `staging`, without any approval. A merge into `main` by a
+person is not the production rollout.
+
+- `front-api PRD` (`.github/workflows/front-api-prd.yaml`) only publishes the
+  image `:latest` with the git SHA. Publishing `:latest` is no production
+  rollout, and neither the published tag nor the notice to the deployment
+  environment may roll Production out.
+- A pull agent on the production host that follows `:latest` would roll out
+  without the two approvals, so such an agent must not be armed there.
+- Open point: no tool for the two device approvals exists yet. Until it exists
+  and both approvals are given, Production of this service is not rolled out.
