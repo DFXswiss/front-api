@@ -593,6 +593,25 @@ Missing any applicable item = changes requested.
   of a known route exceed 100ms. `REQUEST_TIMEOUT_MS` may only lower
   background outbound waits for cache/swagger refresh, never raise them
   above 100ms. Do not attach that budget to forwarded unknown requests.
+- Every HTTP request and upgrade path passes `applyCanonicalTarget` (the only
+  caller of `canonicalRequestTarget` on `req.url`) before routing. An
+  unsafe path (not starting with `/`, `//`, a `.` or `..` segment, `%2f`,
+  `%2e` or `%5c` in any case, a backslash, a `#`, a `;`, any other
+  character outside the RFC 3986 path characters `PATH_CHARS` such as a
+  space, `[`, `]` or U+00A0, a `%` not followed by two hex
+  digits) is a local `400` `invalid path` and is never forwarded; an unsafe
+  upgrade is closed locally and never tunnelled. Unreserved escapes are
+  decoded exactly once; a path that still holds an unreserved escape after
+  that decode is rejected, never decoded again. Routing decisions read the same target that is
+  forwarded; do not route on one form of the path and forward another.
+  Code after that step reads the checked `req.url` and adds no
+  missing-URL fallback (no `req.url ?? '/'`, also not in exported helpers
+  such as `cacheKey` and `isCacheable`).
+- Forwarded requests, including tunnelled upgrades, get their headers from
+  `forwardHeaders`: client
+  `X-Forwarded-For`, `X-Real-IP` and `Forwarded` are dropped and
+  `X-Forwarded-For` is the socket address. `CF-Connecting-IP` is passed
+  unchanged.
 - Do not expose internals in responses (SQL credentials, backend hosts, or
   other secrets).
 
@@ -629,7 +648,9 @@ coverage. The coverage gate is the CI job, not a review courtesy.
 crosses every `offered-routes.json` path, an unsupported nested path under every
 prefix row, the method, `Authorization` (absent, empty, set), the query string
 and the swagger snapshot. For each row it asserts `isKnownLocalRequest` and the
-real round-trip: a local answer without a backend call, or exactly one forward.
+real round-trip: a local answer without a backend call, exactly one forward,
+or, for a path the path check rejects (the literal swagger template with `{`
+and `}`), a local `400` `invalid path` without a backend call.
 `isKnownLocalRequest` is the one predicate that decides local versus forwarded;
 prefix membership or a cache entry alone never makes a request local. A change
 to which requests are answered here updates the expected rule in that file in
