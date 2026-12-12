@@ -431,8 +431,9 @@ const RELEASE_ONLY_IF = {
   'a38-pr-event.yml:event': `github.event_name == 'pull_request' && ${RELEASE_PR}`,
 };
 // Release source branch runs on every pull request into staging or main: it is
-// the required check that rejects a non-release pull request there; skipped, it
-// would count as passed.
+// the check that rejects a non-release pull request there, a required check
+// once an admin applies README.md step 5; skipped, it would then count as
+// passed.
 const RELEASE_FAIL_CLOSED = new Set(['release-source-branch.yml:release-source']);
 // A private organization member shows as CONTRIBUTOR; the gate checks the
 // poster's permission inside its job.
@@ -2167,9 +2168,9 @@ const HEAVY_KEY_CASES = [
   ['close of a pull request of a deleted fork', prEvent('closed', { head: 'feature-x', repo: null, number: 12 }), 'heavy-e2e-pr:12'],
 ].map(([name, context, expected]) => ({ name, context, expected }));
 
-function heavyWorkflows(suiteKey, cancellerKey) {
-  const suite = `name: heavy e2e\non:\n  workflow_dispatch:\npermissions:\n  contents: read\nconcurrency:\n  group: >-\n    heavy-e2e-${suiteKey}\n  cancel-in-progress: true\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - run: echo e2e\n`;
-  const canceller = `name: cancel older heavy e2e run\non:\n  push:\n    branches-ignore: [develop, staging, main]\n  pull_request:\n    types: [closed]\npermissions: {}\nconcurrency:\n  group: >-\n    heavy-e2e-${cancellerKey}\n  cancel-in-progress: true\njobs:\n  cancel:\n    name: cancel older heavy e2e run\n    if: false\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - name: Nothing to run\n        run: 'true'\n`;
+function heavyWorkflows(suiteKey, cancellerKey, { suiteCancels = true, cancellerCancels = true } = {}) {
+  const suite = `name: heavy e2e\non:\n  workflow_dispatch:\npermissions:\n  contents: read\nconcurrency:\n  group: >-\n    heavy-e2e-${suiteKey}\n  cancel-in-progress: ${suiteCancels}\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - run: echo e2e\n`;
+  const canceller = `name: cancel older heavy e2e run\non:\n  push:\n    branches-ignore: [develop, staging, main]\n  pull_request:\n    types: [closed]\npermissions: {}\nconcurrency:\n  group: >-\n    heavy-e2e-${cancellerKey}\n  cancel-in-progress: ${cancellerCancels}\njobs:\n  cancel:\n    name: cancel older heavy e2e run\n    if: false\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - name: Nothing to run\n        run: 'true'\n`;
   return { 'heavy-e2e.yml': suite, 'cancel-heavy-e2e.yml': canceller };
 }
 
@@ -2185,11 +2186,19 @@ function runHeavyCases(dir) {
   }
   const weakRelease = interpolate(`heavy-e2e-${WEAK_HEAVY_KEY}`, HEAVY_KEY_CASES[4].context);
   if (weakRelease !== 'heavy-e2e-develop') failures.push(`the weak heavy key no longer shows the defect: ${weakRelease}`);
+  // [name, suite key, canceller key, options, expected: null (accepted) or
+  //  the problem that must be reported]
+  const CANCELLER_GROUP = /^d\) cancel-heavy-e2e\.yml: concurrency must be exactly group heavy-<suite>-/;
+  const SUITE_GROUP = /^d\) cancel-heavy-e2e\.yml: the group of heavy-e2e\.yml must be the same, with cancel-in-progress: true$/;
+  const MISSING_FILE = /^g\) cancel-heavy-e2e\.yml -> heavy-e2e\.yml is listed but a file does not exist$/;
   const CHECK_CASES = [
-    ['the documented group in suite and canceller', HEAVY_KEY, HEAVY_KEY, true],
-    ['the weak branch-only group', WEAK_HEAVY_KEY, WEAK_HEAVY_KEY, false],
-    ['the workflow-keyed group', '${{ github.workflow }}-${{ github.ref }}', '${{ github.workflow }}-${{ github.ref }}', false],
-    ['a suite group that differs from the canceller group', WEAK_HEAVY_KEY, HEAVY_KEY, false],
+    ['the documented group in suite and canceller', HEAVY_KEY, HEAVY_KEY, {}, null],
+    ['the weak branch-only group', WEAK_HEAVY_KEY, WEAK_HEAVY_KEY, {}, CANCELLER_GROUP],
+    ['the workflow-keyed group', '${{ github.workflow }}-${{ github.ref }}', '${{ github.workflow }}-${{ github.ref }}', {}, CANCELLER_GROUP],
+    ['a suite group that differs from the canceller group', WEAK_HEAVY_KEY, HEAVY_KEY, {}, SUITE_GROUP],
+    ['a canceller without cancel-in-progress: true', HEAVY_KEY, HEAVY_KEY, { cancellerCancels: false }, CANCELLER_GROUP],
+    ['a suite without cancel-in-progress: true', HEAVY_KEY, HEAVY_KEY, { suiteCancels: false }, SUITE_GROUP],
+    ['a listed canceller whose suite file is missing', HEAVY_KEY, HEAVY_KEY, { dropSuite: true }, MISSING_FILE],
   ];
   const add = () => {
     HEAVY_CANCELLERS['cancel-heavy-e2e.yml'] = 'heavy-e2e.yml';
@@ -2203,16 +2212,18 @@ function runHeavyCases(dir) {
     delete EXACT_PERMISSIONS['cancel-heavy-e2e.yml'];
     delete TRIGGER_ALLOWLIST['cancel-heavy-e2e.yml'];
   };
-  for (const [name, suiteKey, cancellerKey, accepted] of CHECK_CASES) {
+  for (const [name, suiteKey, cancellerKey, options, expected] of CHECK_CASES) {
     const target = fs.mkdtempSync(path.join(os.tmpdir(), 'heavy-'));
     try {
       for (const f of fs.readdirSync(dir)) fs.copyFileSync(path.join(dir, f), path.join(target, f));
-      for (const [f, text] of Object.entries(heavyWorkflows(suiteKey, cancellerKey))) fs.writeFileSync(path.join(target, f), text);
+      for (const [f, text] of Object.entries(heavyWorkflows(suiteKey, cancellerKey, options))) {
+        if (!(options.dropSuite && f === 'heavy-e2e.yml')) fs.writeFileSync(path.join(target, f), text);
+      }
       add();
       const problems = check(target);
-      if (accepted && problems.length > 0) failures.push(`heavy check ${name}: refused: ${problems.join('; ')}`);
-      if (!accepted && !problems.some((p) => p.startsWith('d)') && p.includes('cancel-heavy-e2e.yml'))) {
-        failures.push(`heavy check ${name}: not refused under rule d (${problems.join('; ') || 'no problem'})`);
+      if (expected === null && problems.length > 0) failures.push(`heavy check ${name}: refused: ${problems.join('; ')}`);
+      if (expected !== null && !problems.some((p) => expected.test(p))) {
+        failures.push(`heavy check ${name}: not refused with ${expected} (${problems.join('; ') || 'no problem'})`);
       }
     } finally {
       remove();
