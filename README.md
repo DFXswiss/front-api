@@ -66,7 +66,7 @@ exceeded`, emits an `ERROR` log, and CI fails.
 
 ## Images
 
-Push to `develop` publishes `dfxswiss/front-api:beta` and the git SHA. Push to `staging` publishes `dfxswiss/front-api:stg` and the git SHA. Push to `main` publishes `dfxswiss/front-api:latest` and the git SHA. The release path is `develop` → `staging` → `main`: `staging` and `main` take changes only through the automatic release pull requests (`auto-release-pr.yaml`), checked by `Release source branch`. After a successful push the workflow notifies the configured infrastructure repo (`DISPATCH_TOKEN` + `DISPATCH_REPO`). If those secrets are unset, the image is still published.
+Push to `develop` publishes `dfxswiss/front-api:beta` and the git SHA. Push to `staging` publishes `dfxswiss/front-api:stg` and the git SHA. Push to `main` publishes `dfxswiss/front-api:latest` and the git SHA; publishing `:latest` is no production rollout. Production is rolled out only after two SSH approvals from two different approver devices, and no tool for these approvals exists yet ([CONTRIBUTING.md](CONTRIBUTING.md), Production rollout). The release path is `develop` → `staging` → `main`: `staging` and `main` take changes only through the automatic release pull requests (`auto-release-pr.yaml`), checked by `Release source branch`. After a successful push the workflow notifies the configured infrastructure repo (`DISPATCH_TOKEN` + `DISPATCH_REPO`). If those secrets are unset, the image is still published.
 
 This repository does not describe a particular deployment environment.
 
