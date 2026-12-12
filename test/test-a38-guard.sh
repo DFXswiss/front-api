@@ -243,6 +243,12 @@ if grep -Eq 'gh (workflow|run) ' "$gate_wf"; then
   fail "release_gate_main: the release gate must start no workflow run; the heavy suite stays a manual start"
 fi
 grep -Fq '## Test and review protocol (A38)' "$contrib" || fail "release_gate_main: CONTRIBUTING must have the section Test and review protocol (A38)"
+# The recorder list: a JSON object with the list recorders (logins); the gate
+# reads it from the default branch only, and an empty list lets no record count.
+recorders_file="$repo_root/.github/release-recorders.json"
+[ -f "$recorders_file" ] || fail "release_gate_main: .github/release-recorders.json is missing"
+jq -e '(keys == ["recorders"]) and (.recorders | type == "array" and all(.[]; type == "string"))' "$recorders_file" >/dev/null || fail "release_gate_main: .github/release-recorders.json must be exactly {\"recorders\": [<logins>]}"
+grep -Fq 'records count only from logins on `.github/release-recorders.json` of the default branch' "$contrib" || fail "release_gate_main: CONTRIBUTING must state the recorder list of the default branch"
 grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the release review record"
 grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the Cloudflare security review record"
 grep -Fq 'gh workflow run release-gate-main.yml -f pr=<number>' "$contrib" || fail "release_gate_main: CONTRIBUTING must name the manual run of the release gate"

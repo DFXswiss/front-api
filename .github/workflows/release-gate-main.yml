@@ -2,14 +2,15 @@ name: Release gate (main)
 
 # Stage 3 of the A38 test and review protocol (CONTRIBUTING.md, Test and
 # review protocol): before every merge of the release pull request
-# staging -> main, on exactly its head, the heavy suite of this repository has
-# a successful run, and a release review record and a Cloudflare security
-# review record with the result pass exist. This workflow judges that and
-# writes the check run "Release gate (main)" on the head commit through the
-# checks API; that check run, not this job, is the required check of main.
+# staging -> main, on exactly its head, the newest completed run of the heavy
+# suite for that head succeeded, and a release review record and a Cloudflare
+# security review record with the result pass exist. This workflow judges that
+# and writes the check run "Release gate (main)" on the head commit through
+# the checks API; that check run, not a job of this workflow, is the required
+# check of main.
 #
-# Fail closed: the job first writes the check run "in progress" on the head
-# (a required check in progress blocks the merge) and completes it with
+# Fail closed: the gate job first writes the check run "in progress" on the
+# head (a required check in progress blocks the merge) and completes it with
 # success only when every condition holds; any other end, an error included,
 # completes it with failure. A head that never got a run has no such check
 # run, which blocks the merge too. A newer head needs a new evaluation: the
@@ -17,22 +18,27 @@ name: Release gate (main)
 #
 # It starts no heavy suite: the heavy suite stays a manual start of a person.
 # It checks out nothing and runs no code of the pull request; it reads the
-# pull request, its comments, the poster permissions and the runs of the
-# heavy suite with the API.
+# pull request, its comments, the poster permissions, the recorder list of the
+# default branch and the runs of the heavy suite with the API.
 #
 # Triggers: the release pull request into main (opened, synchronize,
-# reopened), a record comment (created, edited, deleted) of a human GitHub
+# reopened); a record comment (created, edited, deleted) of a human GitHub
 # user (type User, never a bot or App) with the association OWNER, MEMBER,
-# COLLABORATOR or CONTRIBUTOR (the job then checks the write permission), and
-# a manual run for a pull request number (after the heavy suite
-# finished, since a run in another repository starts nothing here). On a
-# pull request whose base is not main it writes nothing.
+# COLLABORATOR or CONTRIBUTOR; a manual run for a pull request number, only
+# from the default branch (a dispatch from another branch would run that
+# branch's copy of this file); and a sweep every 15 minutes over the open
+# release pull requests into main, since a run of the heavy suite in another
+# repository starts nothing here: a later failed run withdraws a success
+# within 15 minutes. On a pull request whose base is not main it writes
+# nothing.
 on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
   issue_comment:
     types: [created, edited, deleted]
+  schedule:
+    - cron: '4,19,34,49 * * * *'
   workflow_dispatch:
     inputs:
       pr:
@@ -40,30 +46,62 @@ on:
         required: true
         type: string
 
-# No workflow-level permission; the one job gets exactly what it needs.
+# No workflow-level permission; each job gets exactly what it needs.
 permissions: {}
 
 jobs:
+  release-prs:
+    # The sweep: the open release pull requests staging -> main of this
+    # repository, as a JSON list of numbers for the matrix of the gate job.
+    name: release gate sweep
+    permissions:
+      pull-requests: read
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      prs: ${{ steps.list.outputs.prs }}
+    steps:
+      - name: List the open release pull requests into main
+        id: list
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prs=$(gh api "repos/${REPO}/pulls?state=open&base=main&per_page=100" | jq -c --arg repo "$REPO" '[.[] | select(.head.ref == "staging" and .head.repo.full_name == $repo) | .number | tostring]')
+          echo "Open release pull requests into main: ${prs}"
+          echo "prs=${prs}" >>"$GITHUB_OUTPUT"
+
   release-gate:
     # Not the required check name: the required check is the check run this
     # job writes. A skipped job of that name would count as passed.
     name: release gate evaluation
+    needs: release-prs
     permissions:
       checks: write
       contents: read
       issues: read
       pull-requests: read
     if: >-
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')
-      || github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 ')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))
-    # One queue per pull request at job level, so a skipped run of an
-    # ordinary comment never enters it. A run in progress is never
-    # cancelled; a newer run replaces a waiting one, and the newest run
-    # judges last. No group is shared with the heavy suite (it runs in
+      !cancelled() && (needs.release-prs.result == 'success' || needs.release-prs.result == 'skipped') && (
+      (github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')
+      || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')
+      || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 ')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))
+    # One pull request per matrix entry: every trigger, the sweep included,
+    # judges one pull request in the group of its number.
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(github.event_name == 'schedule' && needs.release-prs.outputs.prs || format('["{0}"]', github.event.pull_request.number || github.event.issue.number || inputs.pr)) }}
+    # One queue per pull request at job level, the same for every trigger, so
+    # a skipped run of an ordinary comment never enters it. A run in progress
+    # is never cancelled; a newer run replaces a waiting one, and the newest
+    # run judges last. No group is shared with the heavy suite (it runs in
     # another repository), so this gate never cancels it.
     concurrency:
-      group: release-gate-main-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr || github.run_id }}
+      group: release-gate-main-pr-${{ matrix.pr }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -72,8 +110,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
+          PR: ${{ matrix.pr }}
           CHECK_NAME: Release gate (main)
+          RECORDERS_FILE: .github/release-recorders.json
           E2E_REPO: DFXswiss/app
           E2E_WORKFLOW: full-stack-e2e.yml
         run: |
@@ -123,17 +162,36 @@ jobs:
           if [ "$head_ref" != "staging" ] || [ "$head_repo" != "$REPO" ]; then
             missing+=("the head is ${head_repo:-a deleted repository}:${head_ref}, not ${REPO}:staging")
           fi
-          # 1. The records: the newest counted record of each kind for this
+          # 1. The recorders: the logins of the list on the default branch
+          #    only (a list on the pull request head never counts). A missing
+          #    file or an empty list lets no record count.
+          default_branch=$(gh api "repos/${REPO}" --jq '.default_branch')
+          recorders=" "
+          if gh api "repos/${REPO}/contents/${RECORDERS_FILE}?ref=${default_branch}" >"$workdir/recorders.json" 2>"$workdir/recorders.err"; then
+            jq -r '.content' "$workdir/recorders.json" | base64 -d >"$workdir/recorders.list.json"
+            jq -r '.recorders | if type == "array" then .[] | strings else empty end' "$workdir/recorders.list.json" >"$workdir/recorders.txt"
+            while IFS= read -r recorder; do
+              recorders="${recorders}${recorder,,} "
+            done <"$workdir/recorders.txt"
+          elif grep -q 'HTTP 404' "$workdir/recorders.err"; then
+            echo "::notice::${default_branch} has no ${RECORDERS_FILE}; no release record counts."
+          else
+            cat "$workdir/recorders.err" >&2
+            exit 1
+          fi
+          # 2. The records: the newest counted record of each kind for this
           #    head decides. A record counts when its comment holds exactly one
-          #    marker with exactly the keys kind, head and result, and its
-          #    poster is a human GitHub user (type User; no bot or App counts)
-          #    with write, maintain or admin permission. Only the result
-          #    "pass" passes; any other value of the newest record fails the
-          #    condition.
+          #    marker with exactly the keys kind, head and result, was never
+          #    edited (a correction is a new comment), was not posted through
+          #    an App, and its poster is a human GitHub user (type User; no bot
+          #    or App counts) on the recorder list with write, maintain or
+          #    admin permission. Only the result "pass" passes; any other value
+          #    of the newest record fails the condition.
           gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []' >"$workdir/comments.json"
           jq -r '
             sort_by(.created_at, .id) | .[]
             | select(.user.type == "User" and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR"))
+            | select(.updated_at == .created_at and .performed_via_github_app == null)
             | . as $c
             | [(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->")]
             | select(length == 1)
@@ -146,6 +204,10 @@ jobs:
           writers=" "
           while IFS=$'\t' read -r login kind head result; do
             [ "$head" = "$head_sha" ] || continue
+            if [[ "$recorders" != *" ${login,,} "* ]]; then
+              echo "::notice::The ${kind} record of ${login} does not count: ${login} is not on ${RECORDERS_FILE} of ${default_branch}."
+              continue
+            fi
             if [[ "$writers" != *" ${login} "* ]]; then
               permission=$(gh api "repos/${REPO}/collaborators/${login}/permission" --jq '[.permission] | map(select(. == "admin" or . == "maintain" or . == "write")) | length' </dev/null)
               if [ "$permission" -eq 0 ]; then
@@ -165,24 +227,29 @@ jobs:
           if [ "$security_review" != "pass" ]; then
             missing+=("Cloudflare security review of ${head_sha}: ${security_review:-no record}")
           fi
-          # 2. The heavy suite: a successful run of Full-stack E2E of
-          #    ${E2E_REPO} from one of its long-lived branches whose job
-          #    "Resolve heads" resolved front-api to exactly this head.
+          # 3. The heavy suite: the newest completed run of Full-stack E2E of
+          #    ${E2E_REPO}, from one of its long-lived branches, whose job
+          #    "Resolve heads" resolved front-api to exactly this head, decides;
+          #    only success passes, so a later failed run withdraws a success.
           head_date=$(gh api "repos/${REPO}/commits/${head_sha}" --jq '.commit.committer.date')
-          gh api "repos/${E2E_REPO}/actions/workflows/${E2E_WORKFLOW}/runs?event=workflow_dispatch&status=success&created=%3E%3D${head_date}&per_page=30" >"$workdir/runs.json"
-          jq -r --arg repo "$E2E_REPO" '.workflow_runs[] | select(.conclusion == "success" and .head_repository.full_name == $repo and (.head_branch == "develop" or .head_branch == "staging" or .head_branch == "main")) | [.id, .html_url] | @tsv' "$workdir/runs.json" >"$workdir/runs.tsv"
+          gh api "repos/${E2E_REPO}/actions/workflows/${E2E_WORKFLOW}/runs?event=workflow_dispatch&status=completed&created=%3E%3D${head_date}&per_page=30" >"$workdir/runs.json"
+          jq -r --arg repo "$E2E_REPO" '.workflow_runs | sort_by(.created_at) | reverse | .[] | select(.head_repository.full_name == $repo and (.head_branch == "develop" or .head_branch == "staging" or .head_branch == "main")) | [.id, .conclusion, .html_url] | @tsv' "$workdir/runs.json" >"$workdir/runs.tsv"
           e2e_run=""
-          while IFS=$'\t' read -r run_id run_url; do
+          e2e_conclusion=""
+          while IFS=$'\t' read -r run_id run_conclusion run_url; do
             resolve_job=$(gh api "repos/${E2E_REPO}/actions/runs/${run_id}/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Resolve heads" and .conclusion == "success") | .id] | first // ""' </dev/null)
             [ -n "$resolve_job" ] || continue
             gh api "repos/${E2E_REPO}/actions/jobs/${resolve_job}/logs" </dev/null | tr -d '\r' >"$workdir/resolve.log"
             if grep -Eq "Branch (develop|staging|main): app [0-9a-f]{40}, API [0-9a-f]{40}, wallet-api [0-9a-f]{40}, front-api ${head_sha}\$" "$workdir/resolve.log"; then
               e2e_run=$run_url
+              e2e_conclusion=$run_conclusion
               break
             fi
           done <"$workdir/runs.tsv"
           if [ -z "$e2e_run" ]; then
-            missing+=("Full-stack E2E of ${E2E_REPO} with front-api at ${head_sha}: no successful run")
+            missing+=("Full-stack E2E of ${E2E_REPO} with front-api at ${head_sha}: no completed run")
+          elif [ "$e2e_conclusion" != "success" ]; then
+            missing+=("Full-stack E2E of ${E2E_REPO} with front-api at ${head_sha}: the newest run ${e2e_run} ended ${e2e_conclusion}")
           fi
           if [ "${#missing[@]}" -eq 0 ]; then
             summary="Head ${head_sha}: release review pass, Cloudflare security review pass, Full-stack E2E ${e2e_run}."

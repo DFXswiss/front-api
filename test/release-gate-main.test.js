@@ -5,9 +5,12 @@
 // against a fake `gh` and checks which check run it writes on the head:
 // success only when the head is this repository's staging, the newest counted
 // release review record and Cloudflare security review record of that head
-// say pass, and a successful Full-stack E2E run resolved front-api to that
-// head; failure in every other case, an evaluation error included; nothing
-// for a pull request whose base is not main.
+// say pass (counted: an unedited comment, not posted through an App, of a
+// human user on the recorder list of the default branch with write access),
+// and the newest completed Full-stack E2E run that resolved front-api to that
+// head succeeded; failure in every other case, an evaluation error included;
+// nothing for a pull request whose base is not main. The job conditions,
+// triggers, the sweep and the groups are checked in test/ci-start-rule.test.js.
 //
 // Run directly, it also proves every condition with a mutation matrix: each
 // mutation alone, applied to a copy of the workflow, must make a case fail
@@ -32,9 +35,19 @@ const record = (kind, { head = HEAD, result = 'pass', extra = '' } = {}) =>
 const releaseReview = (o) => record('release-review', o);
 const securityReview = (o) => record('cloudflare-security-review', o);
 let nextId = 100;
-const comment = (body, { association = 'MEMBER', login = 'alice', type = 'User', created = null } = {}) => {
+const comment = (body, { association = 'MEMBER', login = 'alice', type = 'User', created = null, edited = false, app = null } = {}) => {
   nextId += 1;
-  return { id: nextId, body, author_association: association, user: { login, type }, created_at: created ?? `2026-12-12T10:${String(nextId % 60).padStart(2, '0')}:00Z` };
+  const createdAt = created ?? `2026-12-12T10:${String(nextId % 60).padStart(2, '0')}:00Z`;
+  return {
+    id: nextId,
+    body,
+    author_association: association,
+    user: { login, type },
+    created_at: createdAt,
+    // an edited comment has a later updated_at; a comment posted through an App names it
+    updated_at: edited ? '2026-12-12T23:59:00Z' : createdAt,
+    performed_via_github_app: app,
+  };
 };
 const prJson = ({ state = 'open', base = 'main', ref = 'staging', repo = REPO, sha = HEAD } = {}) => ({
   number: 5,
@@ -50,7 +63,8 @@ const PERM = {
 };
 // A run of Full-stack E2E and the log of its job "Resolve heads".
 const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging' } = {}) => ({
-  run: { id, conclusion, head_branch: branch, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
+  // created_at follows the id: a higher id is a newer run
+  run: { id, conclusion, created_at: `2026-12-12T11:${String(id % 60).padStart(2, '0')}:00Z`, head_branch: branch, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
   jobs: [
     { id: id * 10, name: 'Resolve heads', conclusion: resolve },
     { id: id * 10 + 1, name: 'Full-stack E2E', conclusion: 'success' },
@@ -70,10 +84,24 @@ const CASES = [
   { name: 'all three conditions on the head pass', comments: ALL(), runs: [run()], expect: SUCCESS, summary: /release review pass, Cloudflare security review pass, Full-stack E2E https:\/\/github\.com\/DFXswiss\/app\/actions\/runs\/9001/ },
   // only a human GitHub user (type User) counts: a bot or App record is refused,
   // also with a trusted association and a write permission on file
-  { name: 'records of the platform App dfx-agent[bot] are refused', comments: [comment(releaseReview(), { association: 'CONTRIBUTOR', login: 'dfx-agent[bot]', type: 'Bot' }), comment(securityReview(), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: no record; Cloudflare security review of a+: no record/ },
-  { name: 'a later App record does not override a human pass', comments: [...ALL(), comment(releaseReview({ result: 'fail' }), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { alice: PERM.write, 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: SUCCESS },
-  { name: 'an Organization account is refused', comments: [comment(releaseReview(), { login: 'some-org', type: 'Organization' }), comment(securityReview())], perms: { alice: PERM.write, 'some-org': PERM.write }, runs: [run()], expect: FAILURE },
-  { name: 'a private member (CONTRIBUTOR) with write counts', comments: [comment(releaseReview(), { association: 'CONTRIBUTOR', login: 'bob' }), comment(securityReview(), { association: 'CONTRIBUTOR', login: 'bob' })], perms: { bob: PERM.write }, runs: [run()], expect: SUCCESS },
+  // (on the recorder list, so only the account type decides)
+  { name: 'records of the platform App dfx-agent[bot] are refused', recorders: ['alice', 'dfx-agent[bot]'], comments: [comment(releaseReview(), { association: 'CONTRIBUTOR', login: 'dfx-agent[bot]', type: 'Bot' }), comment(securityReview(), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: no record; Cloudflare security review of a+: no record/ },
+  { name: 'a later App record does not override a human pass', recorders: ['alice', 'dfx-agent[bot]'], comments: [...ALL(), comment(releaseReview({ result: 'fail' }), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { alice: PERM.write, 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: SUCCESS },
+  { name: 'an Organization account is refused', recorders: ['alice', 'some-org'], comments: [comment(releaseReview(), { login: 'some-org', type: 'Organization' }), comment(securityReview())], perms: { alice: PERM.write, 'some-org': PERM.write }, runs: [run()], expect: FAILURE },
+  { name: 'a private member (CONTRIBUTOR) with write counts', recorders: ['bob'], comments: [comment(releaseReview(), { association: 'CONTRIBUTOR', login: 'bob' }), comment(securityReview(), { association: 'CONTRIBUTOR', login: 'bob' })], perms: { bob: PERM.write }, runs: [run()], expect: SUCCESS },
+  // the recorder list of the default branch (.github/release-recorders.json)
+  { name: 'a writer who is not on the recorder list does not count and says why', recorders: ['bob'], comments: ALL(), perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, stdout: /The release-review record of alice does not count: alice is not on \.github\/release-recorders\.json of develop/ },
+  { name: 'the recorder list is matched without case', recorders: ['ALICE'], comments: ALL(), runs: [run()], expect: SUCCESS },
+  { name: 'an empty recorder list lets no record count', recorders: [], comments: ALL(), runs: [run()], expect: FAILURE },
+  { name: 'a missing recorder list lets no record count', recorders: null, comments: ALL(), runs: [run()], expect: FAILURE, stdout: /develop has no \.github\/release-recorders\.json; no release record counts/ },
+  { name: 'a recorder list that is no list lets no record count', recordersRaw: '{"recorders":"alice"}', comments: ALL(), runs: [run()], expect: FAILURE },
+  { name: 'a recorder file that is no JSON fails closed', recordersRaw: 'alice', comments: ALL(), runs: [run()], expect: FAILURE, exit: 1 },
+  { name: 'a recorder list on the pull request head does not count', recorders: [], headRecorders: ['alice'], comments: ALL(), runs: [run()], expect: FAILURE },
+  { name: 'a failed read of the recorder list fails closed', comments: ALL(), runs: [run()], fake: 'recorders-down', expect: FAILURE, exit: 1 },
+  // edited records and records posted through an App
+  { name: 'an edited record does not count (a correction is a new comment)', comments: [comment(releaseReview(), { edited: true }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: no record/ },
+  { name: 'a later new record corrects an edited one', comments: [comment(releaseReview({ result: 'fail' }), { edited: true }), comment(securityReview()), comment(releaseReview())], runs: [run()], expect: SUCCESS },
+  { name: 'a record posted through an App does not count', comments: [comment(releaseReview(), { app: { slug: 'some-app' } }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: no record/ },
   { name: 'a maintainer counts', comments: ALL(), perms: { alice: PERM.maintain }, runs: [run()], expect: SUCCESS },
   { name: 'an admin counts', comments: ALL(), perms: { alice: PERM.admin }, runs: [run()], expect: SUCCESS },
   { name: 'spaced record JSON counts', comments: [comment(releaseReview().replace('{"kind":', '{ "kind": ')), comment(securityReview())], runs: [run()], expect: SUCCESS },
@@ -92,11 +120,11 @@ const CASES = [
   { name: 'a Cloudflare security review of an older head fails', comments: [comment(releaseReview()), comment(securityReview({ head: OTHER }))], runs: [run()], expect: FAILURE },
   { name: 'two release reviews do not stand for a security review', comments: [comment(releaseReview()), comment(releaseReview())], runs: [run()], expect: FAILURE },
   // who may post a record
-  { name: 'a poster with read permission does not count and says why', comments: [comment(releaseReview(), { login: 'carol' }), comment(securityReview())], perms: { alice: PERM.write, carol: PERM.read }, runs: [run()], expect: FAILURE, stdout: /The release-review record of carol has no write, maintain or admin permission behind it/ },
+  { name: 'a recorder with read permission does not count and says why', recorders: ['alice', 'carol'], comments: [comment(releaseReview(), { login: 'carol' }), comment(securityReview())], perms: { alice: PERM.write, carol: PERM.read }, runs: [run()], expect: FAILURE, stdout: /The release-review record of carol has no write, maintain or admin permission behind it/ },
   { name: 'an author association NONE does not count', comments: [comment(releaseReview(), { association: 'NONE' }), comment(securityReview())], runs: [run()], expect: FAILURE },
-  { name: 'another App does not count', comments: [comment(releaseReview(), { association: 'NONE', login: 'other-app[bot]', type: 'Bot' }), comment(securityReview())], runs: [run()], expect: FAILURE },
-  ...['github-actions[bot]', 'renovate[bot]', 'dependabot[bot]'].map((login) => ({ name: `${login} with association MEMBER does not count`, comments: [comment(releaseReview(), { login, type: 'Bot' }), comment(securityReview())], perms: { alice: PERM.write, [login]: PERM.write }, runs: [run()], expect: FAILURE })),
-  { name: 'a failed permission read fails closed', comments: [comment(releaseReview(), { login: 'ghost' }), comment(securityReview())], perms: { alice: PERM.write }, runs: [run()], expect: FAILURE, exit: 1, summary: /stopped with exit/ },
+  { name: 'another App does not count', recorders: ['alice', 'other-app[bot]'], comments: [comment(releaseReview(), { association: 'NONE', login: 'other-app[bot]', type: 'Bot' }), comment(securityReview())], runs: [run()], expect: FAILURE },
+  ...['github-actions[bot]', 'renovate[bot]', 'dependabot[bot]'].map((login) => ({ name: `${login} with association MEMBER does not count`, recorders: ['alice', login], comments: [comment(releaseReview(), { login, type: 'Bot' }), comment(securityReview())], perms: { alice: PERM.write, [login]: PERM.write }, runs: [run()], expect: FAILURE })),
+  { name: 'a failed permission read fails closed', recorders: ['alice', 'ghost'], comments: [comment(releaseReview(), { login: 'ghost' }), comment(securityReview())], perms: { alice: PERM.write }, runs: [run()], expect: FAILURE, exit: 1, summary: /stopped with exit/ },
   // the record format
   { name: 'a record without the marker does not count', comments: [comment(releaseReview().replace(MARKER, 'A38-RELEASE:v1')), comment(securityReview())], runs: [run()], expect: FAILURE },
   { name: 'two markers in one comment do not count', comments: [comment(`${releaseReview()}\n${releaseReview()}`), comment(securityReview())], runs: [run()], expect: FAILURE },
@@ -106,9 +134,15 @@ const CASES = [
   { name: 'a short head does not count', comments: [comment(releaseReview({ head: 'a'.repeat(39) })), comment(securityReview())], runs: [run()], expect: FAILURE },
   { name: 'broken JSON does not count', comments: [comment(releaseReview().replace('"result"', 'result')), comment(securityReview())], runs: [run()], expect: FAILURE },
   // the heavy suite
-  { name: 'no E2E run fails', comments: ALL(), runs: [], expect: FAILURE, summary: /Full-stack E2E of DFXswiss\/app with front-api at a+: no successful run/ },
+  { name: 'no E2E run fails', comments: ALL(), runs: [], expect: FAILURE, summary: /Full-stack E2E of DFXswiss\/app with front-api at a+: no completed run/ },
   { name: 'an E2E run of another front-api commit fails', comments: ALL(), runs: [run({ frontApi: OTHER })], expect: FAILURE },
-  { name: 'a failed E2E run fails', comments: ALL(), runs: [run({ conclusion: 'failure' })], expect: FAILURE },
+  { name: 'a failed E2E run fails', comments: ALL(), runs: [run({ conclusion: 'failure' })], expect: FAILURE, summary: /the newest run https:\/\/github\.com\/DFXswiss\/app\/actions\/runs\/9001 ended failure/ },
+  // the newest completed run for the head decides (listed oldest first here;
+  // the gate sorts by time): a later failure withdraws a success
+  { name: 'a newer failed E2E run withdraws an older success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'failure' })], expect: FAILURE, summary: /runs\/20 ended failure/ },
+  { name: 'a newer successful E2E run replaces an older failure', comments: ALL(), runs: [run({ id: 10, conclusion: 'failure' }), run({ id: 20 })], expect: SUCCESS, summary: /runs\/20\./ },
+  { name: 'a newer cancelled E2E run withdraws an older success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'cancelled' })], expect: FAILURE },
+  { name: 'a newer failed E2E run of another front-api commit does not matter', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'failure', frontApi: OTHER })], expect: SUCCESS },
   { name: 'an E2E run from a feature branch of the app fails', comments: ALL(), runs: [run({ branch: 'feature-x' })], expect: FAILURE },
   { name: 'an E2E run of a fork fails', comments: ALL(), runs: [run({ repo: 'someone/app' })], expect: FAILURE },
   { name: 'an E2E run whose Resolve heads did not succeed fails', comments: ALL(), runs: [run({ resolve: 'failure' })], expect: FAILURE },
@@ -156,8 +190,17 @@ case "$method:$path" in
     login=\${login%/permission}
     [ -f "$FAKE_DIR/perm-$login.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
     out "$FAKE_DIR/perm-$login.json" ;;
+  GET:repos/DFXswiss/front-api) echo '{"default_branch":"develop"}' >"$FAKE_DIR/repo.json"; out "$FAKE_DIR/repo.json" ;;
+  # the recorder list: of the default branch, or (any other ref or none) of the head
+  GET:"repos/DFXswiss/front-api/contents/.github/release-recorders.json?ref=develop")
+    [ "\${FAKE_MODE:-}" != recorders-down ] || { echo 'gh: Server Error (HTTP 500)' >&2; exit 1; }
+    [ -f "$FAKE_DIR/recorders.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    out "$FAKE_DIR/recorders.json" ;;
+  GET:repos/DFXswiss/front-api/contents/.github/release-recorders.json*)
+    [ -f "$FAKE_DIR/recorders-head.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    out "$FAKE_DIR/recorders-head.json" ;;
   GET:repos/DFXswiss/front-api/commits/$FAKE_HEAD) echo '{"commit":{"committer":{"date":"2026-12-12T09:00:00Z"}}}' >"$FAKE_DIR/commit.json"; out "$FAKE_DIR/commit.json" ;;
-  GET:"repos/DFXswiss/app/actions/workflows/full-stack-e2e.yml/runs?event=workflow_dispatch&status=success&created=%3E%3D2026-12-12T09:00:00Z&per_page=30")
+  GET:"repos/DFXswiss/app/actions/workflows/full-stack-e2e.yml/runs?event=workflow_dispatch&status=completed&created=%3E%3D2026-12-12T09:00:00Z&per_page=30")
     [ "\${FAKE_MODE:-}" != runs-down ] || { echo 'gh: Server Error (HTTP 500)' >&2; exit 1; }
     out "$FAKE_DIR/runs.json" ;;
   GET:repos/DFXswiss/app/actions/runs/*/jobs?per_page=100)
@@ -192,8 +235,15 @@ function runCases(workflowText) {
     for (const [login, answer] of Object.entries(c.perms ?? { alice: PERM.write })) {
       fs.writeFileSync(path.join(fake, `perm-${login}.json`), JSON.stringify(answer));
     }
-    // like GitHub's filter status=success, the list holds only successful runs,
-    // except where a case puts in another one on purpose
+    // the recorder list of the default branch (default: alice; null: no file;
+    // recordersRaw: the file text as is) and, where a case sets it, of the head;
+    // the contents API answers base64 with line breaks, like GitHub
+    const encode = (text) => JSON.stringify({ encoding: 'base64', content: Buffer.from(text).toString('base64').replace(/(.{60})/g, '$1\n') });
+    const recorders = c.recordersRaw ?? (c.recorders === null ? null : JSON.stringify({ recorders: c.recorders ?? ['alice'] }));
+    if (recorders !== null) fs.writeFileSync(path.join(fake, 'recorders.json'), encode(recorders));
+    if (c.headRecorders) fs.writeFileSync(path.join(fake, 'recorders-head.json'), encode(JSON.stringify({ recorders: c.headRecorders })));
+    // like GitHub's filter status=completed, the list holds runs of every
+    // conclusion, in the order a case gives
     fs.writeFileSync(path.join(fake, 'runs.json'), JSON.stringify({ workflow_runs: c.runs.map((r) => r.run) }));
     for (const r of c.runs) {
       fs.writeFileSync(path.join(fake, `jobs-${r.run.id}.json`), JSON.stringify({ jobs: r.jobs }));
@@ -212,6 +262,7 @@ function runCases(workflowText) {
         CHECK_NAME: env.CHECK_NAME,
         E2E_REPO: env.E2E_REPO,
         E2E_WORKFLOW: env.E2E_WORKFLOW,
+        RECORDERS_FILE: env.RECORDERS_FILE,
       },
     });
     const read = (f) => (fs.existsSync(path.join(fake, f)) ? fs.readFileSync(path.join(fake, f), 'utf8').trim() : '');
@@ -245,7 +296,16 @@ const MUTATIONS = [
   { id: 'no-head-repo-check', from: ' || [ "$head_repo" != "$REPO" ]', to: '' },
   { id: 'no-release-review', from: 'if [ "$release_review" != "pass" ]; then', to: 'if false; then' },
   { id: 'no-security-review', from: 'if [ "$security_review" != "pass" ]; then', to: 'if false; then' },
-  { id: 'no-heavy-suite', from: 'if [ -z "$e2e_run" ]; then', to: 'if false; then' },
+  { id: 'no-heavy-suite', from: 'missing+=("Full-stack E2E of ${E2E_REPO} with front-api at ${head_sha}: no completed run")', to: 'true' },
+  // the recorder list of the default branch
+  { id: 'recorders-any', from: 'if [[ "$recorders" != *" ${login,,} "* ]]; then', to: 'if false; then' },
+  { id: 'recorders-empty-open', from: 'if [[ "$recorders" != *" ${login,,} "* ]]; then', to: 'if [ "$recorders" != " " ] && [[ "$recorders" != *" ${login,,} "* ]]; then' },
+  { id: 'recorders-case-sensitive', from: 'recorders="${recorders}${recorder,,} "', to: 'recorders="${recorders}${recorder} "' },
+  { id: 'recorders-from-head', from: '?ref=${default_branch}"', to: '"' },
+  { id: 'recorders-read-error-ignored', from: '            cat "$workdir/recorders.err" >&2\n            exit 1\n', to: '            true\n' },
+  // edited records and records posted through an App
+  { id: 'record-edited-counts', from: 'select(.updated_at == .created_at and ', to: 'select(' },
+  { id: 'record-app-posted-counts', from: ' and .performed_via_github_app == null)', to: ')' },
   { id: 'record-any-head', from: '[ "$head" = "$head_sha" ] || continue', to: 'true' },
   { id: 'record-any-association', from: ' and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR"))', to: ')' },
   { id: 'record-bot-counts', from: 'select(.user.type == "User" and ', to: 'select((.user.type == "User" or .user.type == "Bot") and ' },
@@ -260,9 +320,11 @@ const MUTATIONS = [
   { id: 'record-any-kind', from: 'cloudflare-security-review) security_review=$result ;;', to: '*) security_review=$result ;;' },
   { id: 'record-pass-like', from: 'if [ "$release_review" != "pass" ]; then', to: 'if [[ "$release_review" != pass* ]]; then' },
   { id: 'e2e-any-front-api', from: 'front-api ${head_sha}\\$', to: 'front-api [0-9a-f]{40}\\$' },
-  { id: 'e2e-any-conclusion', from: 'select(.conclusion == "success" and ', to: 'select(' },
+  { id: 'e2e-any-conclusion', from: 'elif [ "$e2e_conclusion" != "success" ]; then', to: 'elif false; then' },
+  { id: 'e2e-oldest-decides', from: '.workflow_runs | sort_by(.created_at) | reverse | .[]', to: '.workflow_runs | .[]' },
+  { id: 'e2e-any-success-counts', from: '.workflow_runs | sort_by(.created_at) | reverse | .[]', to: '.workflow_runs | sort_by(.conclusion != "success") | .[]' },
   { id: 'e2e-any-branch', from: ' and (.head_branch == "develop" or .head_branch == "staging" or .head_branch == "main")', to: '' },
-  { id: 'e2e-any-repo', from: ' and .head_repository.full_name == $repo', to: '' },
+  { id: 'e2e-any-repo', from: 'select(.head_repository.full_name == $repo and ', to: 'select(true and ' },
   { id: 'e2e-resolve-any-conclusion', from: 'select(.name == "Resolve heads" and .conclusion == "success")', to: 'select(.name == "Resolve heads")' },
   { id: 'no-in-progress-first', from: '-f status=in_progress', to: '-f status=completed -f conclusion=success' },
   { id: 'error-leaves-pass', from: 'finish failure "The evaluation stopped"', to: 'finish success "The evaluation stopped"' },
