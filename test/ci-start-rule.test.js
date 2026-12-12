@@ -441,14 +441,14 @@ const GUARD_WORKFLOW_RUN = ['a38 pr event'];
 // job writes the check run "Release gate (main)" on the head of the release
 // pull request into main through the checks API; that check run is the
 // required check of main. It runs on the release pull request into main, on a
-// release record comment of the posters the gate and the guard accept, and by
-// hand. No job carries the check name (a skipped job of that name would count
+// release record comment of a human GitHub user (type User; unlike the gate
+// and the guard, no bot or App, also not dfx-agent[bot]), and by hand. No job carries the check name (a skipped job of that name would count
 // as passed), and no other workflow may write check runs (rule j).
 const RELEASE_GATE_FILE = 'release-gate-main.yml';
 const RELEASE_GATE = `${RELEASE_GATE_FILE}:release-gate`;
 const RELEASE_GATE_CHECK = 'Release gate (main)';
 const RELEASE_RECORD_MARKER = '<!-- A38-RELEASE-RECORD:v1 ';
-const RELEASE_GATE_IF = `(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging') || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '${RELEASE_RECORD_MARKER}') || contains(github.event.changes.body.from, '${RELEASE_RECORD_MARKER}')) && ${TRUSTED_AUTHOR})`;
+const RELEASE_GATE_IF = `(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging') || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '${RELEASE_RECORD_MARKER}') || contains(github.event.changes.body.from, '${RELEASE_RECORD_MARKER}')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))`;
 // Job level, one queue per pull request, never cancelling a run in progress.
 const RELEASE_GATE_GROUP = 'release-gate-main-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr || github.run_id }}';
 const RELEASE_GATE_PERMISSIONS = { checks: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
@@ -1763,7 +1763,9 @@ const MUTATIONS = [
   { id: 'rg-labeled', file: RELEASE_GATE_FILE, from: 'types: [opened, synchronize, reopened]', to: 'types: [opened, synchronize, reopened, labeled]', rule: 'c' },
   { id: 'rg-any-head', file: RELEASE_GATE_FILE, from: " && github.event.pull_request.head.ref == 'staging')", to: ')', rule: 'c' },
   { id: 'rg-any-comment', file: RELEASE_GATE_FILE, from: "contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ')", to: "contains(github.event.comment.body, '<!--')", rule: 'c' },
-  { id: 'rg-any-author', file: RELEASE_GATE_FILE, from: ` && ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))`, to: ')', rule: 'c' },
+  { id: 'rg-any-author', file: RELEASE_GATE_FILE, from: ` && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
+  { id: 'rg-app-author', file: RELEASE_GATE_FILE, from: ` && github.event.comment.user.type == 'User' && contains(`, to: ` && (github.event.comment.user.type == 'User' || github.event.comment.user.login == 'dfx-agent[bot]') && contains(`, rule: 'c' },
+  { id: 'cond-rg-app-author', file: RELEASE_GATE_FILE, from: `github.event.comment.user.type == 'User' && contains(`, to: `github.event.comment.user.type != 'Organization' && contains(`, cond: true },
   { id: 'rg-workflow-run', file: RELEASE_GATE_FILE, from: 'on:\n', to: 'on:\n  workflow_run:\n    workflows: [test]\n    types: [completed]\n', rule: 'c' },
   { id: 'rg-check-suite', file: RELEASE_GATE_FILE, from: 'on:\n', to: 'on:\n  check_suite:\n    types: [completed]\n', rule: 'h' },
   { id: 'rg-job-required-name', file: RELEASE_GATE_FILE, from: '    name: release gate evaluation\n', to: '    name: Release gate (main)\n', rule: 'f' },
@@ -2030,7 +2032,10 @@ const CONDITION_CASES = [
       ['an ordinary pull request into develop is skipped', prEvent('opened'), false],
       ['a release record of a member runs', commentEvent(rec)],
       ['a release record of a private member (CONTRIBUTOR) runs; the job checks the permission', commentEvent(rec, 'CONTRIBUTOR')],
-      ['a release record of the platform App runs', commentEvent(rec, 'NONE', true, 'dfx-agent[bot]', 'Bot')],
+      // only a human GitHub user (type User) counts: no bot or App, not even the platform App
+      ['a release record of the platform App is skipped', commentEvent(rec, 'NONE', true, 'dfx-agent[bot]', 'Bot'), false],
+      ['a release record of the platform App with association MEMBER is skipped', commentEvent(rec, 'MEMBER', true, 'dfx-agent[bot]', 'Bot'), false],
+      ['a release record of an Organization account is skipped', commentEvent(rec, 'MEMBER', true, 'some-org', 'Organization'), false],
       ['a release record of association NONE is skipped', commentEvent(rec, 'NONE'), false],
       ['a release record of another bot is skipped', commentEvent(rec, 'CONTRIBUTOR', true, 'github-actions[bot]', 'Bot'), false],
       ['a release record on an issue is skipped', commentEvent(rec, 'MEMBER', false), false],

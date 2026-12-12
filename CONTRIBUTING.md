@@ -215,7 +215,7 @@ Each workflow and its decision:
 | `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception submitted to the owner for confirmation); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | runs on a push to `develop` or `staging` and by hand; no pull request event |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer run (push or dispatch) replaces a still waiting run, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` fails its branch check, so the workflow is then run again on `staging` |
-| `Release gate (main)` (`release-gate-main.yml`), control | the release pull request `staging` → `main` (opened, synchronize, reopened); release record comments of a human poster with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR` or of the platform App `dfx-agent[bot]`; by hand | job `if:` skips every other pull request and comment; it writes the check run `Release gate (main)` on the head of a pull request into `main` only (Test and review protocol); it starts no run and its job-level queue never cancels a run in progress |
+| `Release gate (main)` (`release-gate-main.yml`), control | the release pull request `staging` → `main` (opened, synchronize, reopened); release record comments of a human GitHub user (type `User`, no bot or App) with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR`; by hand | job `if:` skips every other pull request and comment; it writes the check run `Release gate (main)` on the head of a pull request into `main` only (Test and review protocol); it starts no run and its job-level queue never cancels a run in progress |
 
 Light checks of this repository:
 
@@ -534,9 +534,11 @@ exactly the keys `kind`, `head` and `result`, `result` either `pass` or
 <!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<40-hex head SHA>","result":"pass"} -->
 ```
 
-A record counts only from a human poster with `write`, `maintain` or `admin`
-permission (the gate reads it, as the gate `ci after review 1` does) or from
-the platform App `dfx-agent[bot]`. For each kind the newest counted record
+A record counts only from a human GitHub user (account type `User`) with
+`write`, `maintain` or `admin` permission (the gate reads it, as the gate
+`ci after review 1` does). No bot or App counts, also not the platform App
+`dfx-agent[bot]`, whose comments the gate `ci after review 1` and the guard
+accept: a person stands behind each release record. For each kind the newest counted record
 that names the head decides; only `pass` passes. The record states the
 poster's result of that review; the gate does not judge the review's
 content.

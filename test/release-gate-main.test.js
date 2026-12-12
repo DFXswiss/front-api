@@ -68,7 +68,11 @@ const FAILURE = { conclusion: 'failure' };
 
 const CASES = [
   { name: 'all three conditions on the head pass', comments: ALL(), runs: [run()], expect: SUCCESS, summary: /release review pass, Cloudflare security review pass, Full-stack E2E https:\/\/github\.com\/DFXswiss\/app\/actions\/runs\/9001/ },
-  { name: 'records of the platform App count without a permission read', comments: [comment(releaseReview(), { association: 'NONE', login: 'dfx-agent[bot]', type: 'Bot' }), comment(securityReview(), { association: 'CONTRIBUTOR', login: 'dfx-agent[bot]', type: 'Bot' })], perms: {}, runs: [run()], expect: SUCCESS },
+  // only a human GitHub user (type User) counts: a bot or App record is refused,
+  // also with a trusted association and a write permission on file
+  { name: 'records of the platform App dfx-agent[bot] are refused', comments: [comment(releaseReview(), { association: 'CONTRIBUTOR', login: 'dfx-agent[bot]', type: 'Bot' }), comment(securityReview(), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: no record; Cloudflare security review of a+: no record/ },
+  { name: 'a later App record does not override a human pass', comments: [...ALL(), comment(releaseReview({ result: 'fail' }), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { alice: PERM.write, 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: SUCCESS },
+  { name: 'an Organization account is refused', comments: [comment(releaseReview(), { login: 'some-org', type: 'Organization' }), comment(securityReview())], perms: { alice: PERM.write, 'some-org': PERM.write }, runs: [run()], expect: FAILURE },
   { name: 'a private member (CONTRIBUTOR) with write counts', comments: [comment(releaseReview(), { association: 'CONTRIBUTOR', login: 'bob' }), comment(securityReview(), { association: 'CONTRIBUTOR', login: 'bob' })], perms: { bob: PERM.write }, runs: [run()], expect: SUCCESS },
   { name: 'a maintainer counts', comments: ALL(), perms: { alice: PERM.maintain }, runs: [run()], expect: SUCCESS },
   { name: 'an admin counts', comments: ALL(), perms: { alice: PERM.admin }, runs: [run()], expect: SUCCESS },
@@ -243,8 +247,10 @@ const MUTATIONS = [
   { id: 'no-security-review', from: 'if [ "$security_review" != "pass" ]; then', to: 'if false; then' },
   { id: 'no-heavy-suite', from: 'if [ -z "$e2e_run" ]; then', to: 'if false; then' },
   { id: 'record-any-head', from: '[ "$head" = "$head_sha" ] || continue', to: 'true' },
-  { id: 'record-any-poster', from: 'select((.user.type != "Bot" and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR")) or (.user.type == "Bot" and .user.login == "dfx-agent[bot]"))', to: 'select(true)' },
-  { id: 'record-any-bot', from: '(.user.type == "Bot" and .user.login == "dfx-agent[bot]")', to: '(.user.type == "Bot")' },
+  { id: 'record-any-association', from: ' and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR"))', to: ')' },
+  { id: 'record-bot-counts', from: 'select(.user.type == "User" and ', to: 'select((.user.type == "User" or .user.type == "Bot") and ' },
+  { id: 'record-app-allowlisted', from: 'select(.user.type == "User" and ', to: 'select((.user.type == "User" or .user.login == "dfx-agent[bot]") and ' },
+  { id: 'record-not-bot-only', from: 'select(.user.type == "User" and ', to: 'select(.user.type != "Bot" and ' },
   { id: 'record-no-permission-read', from: '[ "$permission" -eq 0 ]', to: 'false' },
   { id: 'record-read-permission-counts', from: 'select(. == "admin" or . == "maintain" or . == "write")', to: 'select(. != "none")' },
   { id: 'record-first-wins', from: 'release-review) release_review=$result ;;', to: 'release-review) release_review=${release_review:-$result} ;;' },

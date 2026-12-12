@@ -21,10 +21,10 @@ name: Release gate (main)
 # heavy suite with the API.
 #
 # Triggers: the release pull request into main (opened, synchronize,
-# reopened), a record comment (created, edited, deleted) of a human poster
-# with the association OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (the job
-# then checks the write permission) or of the platform App dfx-agent[bot],
-# and a manual run for a pull request number (after the heavy suite
+# reopened), a record comment (created, edited, deleted) of a human GitHub
+# user (type User, never a bot or App) with the association OWNER, MEMBER,
+# COLLABORATOR or CONTRIBUTOR (the job then checks the write permission), and
+# a manual run for a pull request number (after the heavy suite
 # finished, since a run in another repository starts nothing here). On a
 # pull request whose base is not main it writes nothing.
 on:
@@ -56,7 +56,7 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')
       || github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 ')) && ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 ')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))
     # One queue per pull request at job level, so a skipped run of an
     # ordinary comment never enters it. A run in progress is never
     # cancelled; a newer run replaces a waiting one, and the newest run
@@ -126,26 +126,27 @@ jobs:
           # 1. The records: the newest counted record of each kind for this
           #    head decides. A record counts when its comment holds exactly one
           #    marker with exactly the keys kind, head and result, and its
-          #    poster is a human with write, maintain or admin permission, or
-          #    the platform App dfx-agent[bot]. Only the result "pass" passes;
-          #    any other value of the newest record fails the condition.
+          #    poster is a human GitHub user (type User; no bot or App counts)
+          #    with write, maintain or admin permission. Only the result
+          #    "pass" passes; any other value of the newest record fails the
+          #    condition.
           gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []' >"$workdir/comments.json"
           jq -r '
             sort_by(.created_at, .id) | .[]
-            | select((.user.type != "Bot" and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR")) or (.user.type == "Bot" and .user.login == "dfx-agent[bot]"))
+            | select(.user.type == "User" and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR"))
             | . as $c
             | [(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->")]
             | select(length == 1)
             | (.[0][0] | try fromjson catch null)
             | select(type == "object" and (keys == ["head", "kind", "result"]))
-            | [$c.user.login, $c.user.type, .kind, .head, .result] | @tsv
+            | [$c.user.login, .kind, .head, .result] | @tsv
           ' "$workdir/comments.json" >"$workdir/records.tsv"
           release_review=""
           security_review=""
           writers=" "
-          while IFS=$'\t' read -r login user_type kind head result; do
+          while IFS=$'\t' read -r login kind head result; do
             [ "$head" = "$head_sha" ] || continue
-            if [ "$user_type" != "Bot" ] && [[ "$writers" != *" ${login} "* ]]; then
+            if [[ "$writers" != *" ${login} "* ]]; then
               permission=$(gh api "repos/${REPO}/collaborators/${login}/permission" --jq '[.permission] | map(select(. == "admin" or . == "maintain" or . == "write")) | length' </dev/null)
               if [ "$permission" -eq 0 ]; then
                 echo "::notice::The ${kind} record of ${login} has no write, maintain or admin permission behind it; it does not count."
