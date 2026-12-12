@@ -43,7 +43,9 @@
 //   i) a whole-file-pinned control workflow (gate, canceller, guard, a38 pr
 //      event, release source branch) differs from its pinned content hash.
 // A new heavy suite is a workflow with `on: workflow_dispatch` (and
-// workflow_call) only; it needs no entry here.
+// workflow_call) only; it needs no entry here. Its runner-free canceller
+// (CONTRIBUTING.md, heavy suites) is listed in CANCELLER_KEYS,
+// HEAVY_CANCELLERS, TRIGGER_ALLOWLIST and EXACT_PERMISSIONS, not in CANCELLERS.
 //
 // Run directly, it checks .github/workflows, then proves every rule: each
 // mutation of MUTATIONS alone (on a copy) must make the check or the gate
@@ -69,6 +71,15 @@ const GATE_STEPS = ['Dispatch the light checks of the reviewed head'];
 // Canceller workflow of each light workflow.
 const CANCELLERS = { 'cancel-light-test.yml': 'test.yml' };
 const CANCELLER_KEYS = new Set(['cancel-light-test.yml:cancel']);
+// Canceller workflow of each heavy suite (none today): both carry the same
+// literal group heavy-<suite>-<HEAVY_KEY>. The key is the branch, except for
+// the close of a pull request from a fork or with head develop, staging or
+// main (a release pull request), which gets the key of its number, so such a
+// close never cancels a manual heavy run of a branch of the same name.
+const HEAVY_CANCELLERS = {};
+const HEAVY_KEY =
+  "${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(fromJSON('[\"develop\",\"staging\",\"main\"]'), github.head_ref)) && format('pr:{0}', github.event.pull_request.number) || github.head_ref || github.ref_name }}";
+const HEAVY_GROUP = new RegExp(`^heavy-[a-z0-9][a-z0-9-]*-${HEAVY_KEY.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 // Control workflows run no build and no test of the change.
 const CONTROL = new Set([
   'a38-guard.yml:guard',
@@ -420,8 +431,9 @@ const RELEASE_ONLY_IF = {
   'a38-pr-event.yml:event': `github.event_name == 'pull_request' && ${RELEASE_PR}`,
 };
 // Release source branch runs on every pull request into staging or main: it is
-// the required check that rejects a non-release pull request there; skipped, it
-// would count as passed.
+// the check that rejects a non-release pull request there, a required check
+// once an admin applies README.md step 5; skipped, it would then count as
+// passed.
 const RELEASE_FAIL_CLOSED = new Set(['release-source-branch.yml:release-source']);
 // A private organization member shows as CONTRIBUTOR; the gate checks the
 // poster's permission inside its job.
@@ -628,7 +640,7 @@ const FILE_PINS = {
   'cancel-light-test.yml': '1c942f3c0fee849f41a14bedf4d79e0a1efc017e2936611e7950f91e12917e94',
   'a38-guard.yml': 'f62d6d658d95c4ac936bfbc7ff839feacf16f81682bd26ed27ea4d3dd018cda3',
   'a38-pr-event.yml': 'f76289892d8d1dbb301ae582ae09213a7b85dcb87c7db778204b850b164afdbb',
-  'release-source-branch.yml': '44e2391aa67fca539fb7d0f5e771a65273f118b9b50fb9b95b2128fd2d9ec068',
+  'release-source-branch.yml': 'f64953094e9ed57167d24fbb751717b75c6585eb6cc9db63821a91d8c8518bd6',
 };
 const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
 // A condition value as written: without ${{ it is an expression; with ${{ it
@@ -1042,6 +1054,20 @@ function check(dir) {
       if (isCanceller && parsed[lightFile] && groupOf(concurrency) !== groupOf(parsed[lightFile].workflow.concurrency)) {
         fail('d', `${file}: the canceller group differs from the group of ${lightFile}`);
       }
+    } else if (file in HEAVY_CANCELLERS) {
+      // d) a heavy suite and its canceller share one literal group keyed by
+      //    the branch, or by the pull request number for the close of a fork
+      //    or release pull request (HEAVY_KEY): github.workflow differs
+      //    between them, and on a closed pull request github.ref is the
+      //    merge ref or the base branch.
+      const suite = parsed[HEAVY_CANCELLERS[file]]?.workflow.concurrency;
+      const group = normalise(groupOf(workflow.concurrency) ?? '');
+      if (!HEAVY_GROUP.test(group) || workflow.concurrency?.['cancel-in-progress'] !== true) {
+        fail('d', `${file}: concurrency must be exactly group heavy-<suite>-${HEAVY_KEY} with cancel-in-progress: true`);
+      }
+      if (!suite || normalise(groupOf(suite) ?? '') !== group || suite['cancel-in-progress'] !== true) {
+        fail('d', `${file}: the group of ${HEAVY_CANCELLERS[file]} must be the same, with cancel-in-progress: true`);
+      }
     } else {
       // d) other pull request or push workflows: one group per pull request
       //    or ref, a newer commit cancels the older run (not while a pull
@@ -1131,6 +1157,9 @@ function check(dir) {
   // every listed workflow exists, so no list entry outlives its file
   for (const key of [...LIGHT, GATE, ...CANCELLER_KEYS, ...CONTROL, ...DEPLOY]) {
     if (!files.includes(fileOf(key))) fail('a', `${key} is listed but ${fileOf(key)} does not exist`);
+  }
+  for (const [canceller, suite] of Object.entries(HEAVY_CANCELLERS)) {
+    if (!files.includes(canceller) || !files.includes(suite)) fail('g', `${canceller} -> ${suite} is listed but a file does not exist`);
   }
   return problems;
 }
@@ -2121,6 +2150,89 @@ function runMutations(source) {
   return { failures, rows };
 }
 
+// The heavy-suite group (CONTRIBUTING.md, heavy suites), proven without a
+// heavy suite in the repository: the key of each event, then check() on a
+// copy with a sample suite and canceller listed for the duration of the case.
+// The weak key heavy-<suite>-${{ github.head_ref || github.ref_name }} lets
+// the close of a release pull request or of a fork pull request with a branch
+// of the same name cancel a manual heavy run; check() refuses it.
+const WEAK_HEAVY_KEY = '${{ github.head_ref || github.ref_name }}';
+const HEAVY_KEY_CASES = [
+  ['dispatch on a feature branch', dispatchEvent('feature-x', HEAD), 'heavy-e2e-feature-x'],
+  ['push to that branch (same group: the push cancels it)', pushEvent('feature-x'), 'heavy-e2e-feature-x'],
+  ['close of its pull request (same group: the close cancels it)', prEvent('closed', { head: 'feature-x' }), 'heavy-e2e-feature-x'],
+  ['dispatch on develop', dispatchEvent('develop', HEAD), 'heavy-e2e-develop'],
+  ['close of the release pull request (not the develop group)', prEvent('closed', { base: 'staging', head: 'develop', number: 9 }), 'heavy-e2e-pr:9'],
+  ['close of the release pull request staging -> main (not the staging group)', prEvent('closed', { base: 'main', head: 'staging', number: 10 }), 'heavy-e2e-pr:10'],
+  ['close of a fork pull request with a branch of the same name', prEvent('closed', { head: 'feature-x', repo: 'someone/front-api', number: 11 }), 'heavy-e2e-pr:11'],
+  ['close of a pull request of a deleted fork', prEvent('closed', { head: 'feature-x', repo: null, number: 12 }), 'heavy-e2e-pr:12'],
+].map(([name, context, expected]) => ({ name, context, expected }));
+
+function heavyWorkflows(suiteKey, cancellerKey, { suiteCancels = true, cancellerCancels = true } = {}) {
+  const suite = `name: heavy e2e\non:\n  workflow_dispatch:\npermissions:\n  contents: read\nconcurrency:\n  group: >-\n    heavy-e2e-${suiteKey}\n  cancel-in-progress: ${suiteCancels}\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - run: echo e2e\n`;
+  const canceller = `name: cancel older heavy e2e run\non:\n  push:\n    branches-ignore: [develop, staging, main]\n  pull_request:\n    types: [closed]\npermissions: {}\nconcurrency:\n  group: >-\n    heavy-e2e-${cancellerKey}\n  cancel-in-progress: ${cancellerCancels}\njobs:\n  cancel:\n    name: cancel older heavy e2e run\n    if: false\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - name: Nothing to run\n        run: 'true'\n`;
+  return { 'heavy-e2e.yml': suite, 'cancel-heavy-e2e.yml': canceller };
+}
+
+function runHeavyCases(dir) {
+  const failures = [];
+  for (const c of HEAVY_KEY_CASES) {
+    try {
+      const group = interpolate(`heavy-e2e-${HEAVY_KEY}`, c.context);
+      if (group !== c.expected) failures.push(`heavy group for ${c.name}: ${group}, expected ${c.expected}`);
+    } catch (error) {
+      failures.push(`heavy group for ${c.name}: ${error.message}`);
+    }
+  }
+  const weakRelease = interpolate(`heavy-e2e-${WEAK_HEAVY_KEY}`, HEAVY_KEY_CASES[4].context);
+  if (weakRelease !== 'heavy-e2e-develop') failures.push(`the weak heavy key no longer shows the defect: ${weakRelease}`);
+  // [name, suite key, canceller key, options, expected: null (accepted) or
+  //  the problem that must be reported]
+  const CANCELLER_GROUP = /^d\) cancel-heavy-e2e\.yml: concurrency must be exactly group heavy-<suite>-/;
+  const SUITE_GROUP = /^d\) cancel-heavy-e2e\.yml: the group of heavy-e2e\.yml must be the same, with cancel-in-progress: true$/;
+  const MISSING_FILE = /^g\) cancel-heavy-e2e\.yml -> heavy-e2e\.yml is listed but a file does not exist$/;
+  const CHECK_CASES = [
+    ['the documented group in suite and canceller', HEAVY_KEY, HEAVY_KEY, {}, null],
+    ['the weak branch-only group', WEAK_HEAVY_KEY, WEAK_HEAVY_KEY, {}, CANCELLER_GROUP],
+    ['the workflow-keyed group', '${{ github.workflow }}-${{ github.ref }}', '${{ github.workflow }}-${{ github.ref }}', {}, CANCELLER_GROUP],
+    ['a suite group that differs from the canceller group', WEAK_HEAVY_KEY, HEAVY_KEY, {}, SUITE_GROUP],
+    ['a canceller without cancel-in-progress: true', HEAVY_KEY, HEAVY_KEY, { cancellerCancels: false }, CANCELLER_GROUP],
+    ['a suite without cancel-in-progress: true', HEAVY_KEY, HEAVY_KEY, { suiteCancels: false }, SUITE_GROUP],
+    ['a listed canceller whose suite file is missing', HEAVY_KEY, HEAVY_KEY, { dropSuite: true }, MISSING_FILE],
+  ];
+  const add = () => {
+    HEAVY_CANCELLERS['cancel-heavy-e2e.yml'] = 'heavy-e2e.yml';
+    CANCELLER_KEYS.add('cancel-heavy-e2e.yml:cancel');
+    EXACT_PERMISSIONS['cancel-heavy-e2e.yml'] = {};
+    TRIGGER_ALLOWLIST['cancel-heavy-e2e.yml'] = { push: { 'branches-ignore': ['develop', 'staging', 'main'] }, pull_request: { types: ['closed'] } };
+  };
+  const remove = () => {
+    delete HEAVY_CANCELLERS['cancel-heavy-e2e.yml'];
+    CANCELLER_KEYS.delete('cancel-heavy-e2e.yml:cancel');
+    delete EXACT_PERMISSIONS['cancel-heavy-e2e.yml'];
+    delete TRIGGER_ALLOWLIST['cancel-heavy-e2e.yml'];
+  };
+  for (const [name, suiteKey, cancellerKey, options, expected] of CHECK_CASES) {
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'heavy-'));
+    try {
+      for (const f of fs.readdirSync(dir)) fs.copyFileSync(path.join(dir, f), path.join(target, f));
+      for (const [f, text] of Object.entries(heavyWorkflows(suiteKey, cancellerKey, options))) {
+        if (!(options.dropSuite && f === 'heavy-e2e.yml')) fs.writeFileSync(path.join(target, f), text);
+      }
+      add();
+      const problems = check(target);
+      if (expected === null && problems.length > 0) failures.push(`heavy check ${name}: refused: ${problems.join('; ')}`);
+      if (expected !== null && !problems.some((p) => expected.test(p))) {
+        failures.push(`heavy check ${name}: not refused with ${expected} (${problems.join('; ') || 'no problem'})`);
+      }
+    } finally {
+      remove();
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+  }
+  return failures;
+}
+
 module.exports = { check, runGateCases, runMutations, MUTATIONS, GATE_IF, GUARD_IF, LIGHT_IF, LIGHT, CONTROL, DEPLOY, SERIALIZED_CONTROL };
 
 if (require.main === module) {
@@ -2129,6 +2241,7 @@ if (require.main === module) {
   problems.push(...runGateCases(dir).map((p) => `ci_start_rule: gate case ${p}`));
   problems.push(...runConditionCases(dir).map((p) => `ci_start_rule: condition case ${p}`));
   problems.push(...runExpressionCases().map((p) => `ci_start_rule: expression case ${p}`));
+  problems.push(...runHeavyCases(dir).map((p) => `ci_start_rule: ${p}`));
   problems.push(...checkBeforeGateFixture(fs.readFileSync(BEFORE_GATE_FIXTURE, 'utf8')).map((p) => `ci_start_rule: ${p}`));
   if (problems.length === 0 && process.argv[2] === undefined) {
     const { failures, rows } = runMutations(dir);

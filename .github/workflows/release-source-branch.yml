@@ -16,7 +16,9 @@
 # CI start rule (CONTRIBUTING.md, item 5): it starts only on pull requests into
 # staging and main. The release pull requests are the first exception of that
 # rule. Any other pull request into staging or main is forbidden by this
-# repository's rules, and this required check is what rejects it, so it runs
+# repository's rules, and this check is what rejects it. No branch requires a
+# status check today; once an admin applies README.md step 5 it is a required
+# check, and a skipped job would then count as passed, so it runs
 # there too (fail closed, in its first step, before any checkout) instead of
 # being skipped: the second, narrow exception, a fail-closed exception
 # submitted to the owner for confirmation. An ordinary pull request into
