@@ -154,7 +154,7 @@ it (`gh api repos/<repo>/contents/.github/workflows/<file>?ref=<head sha>`).
 The gate dispatches only a light workflow file whose `workflow_dispatch` declares the inputs `pr` and `head`, always with them; it never dispatches without inputs, because an older light workflow would run without the head check and in an old group that no newer commit cancels.
 Any other file (an older one without these inputs, one without `workflow_dispatch`, or no file at the head) is skipped with the notice to take `develop` into the branch once, then post Review 1 for the new head; any other failure to read the file or to dispatch fails the gate run.
 
-Old branches and required checks: a branch created from `develop` before the gate has the old light workflow without these inputs, so the gate skips it and the required check `test` does not run on that branch. Its pull request events use the workflows of the merge with `develop` (no run before Review 1).
+Old branches and required checks: a branch created from `develop` before the gate has the old light workflow without these inputs, so the gate skips it and the intended required check `test` does not run on that branch. Its pull request events use the workflows of the merge with `develop` (no run before Review 1).
 For such a branch the owner's order is to take `develop` into it once (a merge of `develop`), then post Review 1 for the new head; after that the gate dispatches as usual.
 
 **How to start CI on a pull request:**
@@ -230,12 +230,24 @@ demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
 branch-keyed group and a runner-free canceller like `cancel-light-test.yml`
 (push with `branches-ignore: [develop, staging, main]` and `pull_request`
 closed, `permissions: {}`, one job skipped by `if: false`, never a required
-check name). Suite and canceller carry the same literal group,
-`concurrency: group: heavy-<suite>-${{ github.head_ref || github.ref_name }}`
-with `cancel-in-progress: true`, where `<suite>` is the suite's own fixed
-name: `github.workflow` differs between the two workflows, and on a closed
-pull request `github.ref` is the merge ref or, after a merge, the base
-branch, so neither may be part of the key. The suite needs no entry in
+check name). Suite and canceller carry the same literal group with
+`cancel-in-progress: true`:
+
+```yaml
+concurrency:
+  group: heavy-<suite>-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(fromJSON('["develop","staging","main"]'), github.head_ref)) && format('pr:{0}', github.event.pull_request.number) || github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+```
+
+`<suite>` is the suite's own fixed name. The key is the branch: a push to it
+and the close of its pull request cancel a manual run on it. The close of a
+pull request from a fork, or with head `develop`, `staging` or `main` (a
+release pull request), gets the key `pr:<number>` instead, so it never
+cancels a manual run on a branch of the same name. `github.workflow` differs
+between the two workflows, and on a closed pull request `github.ref` is the
+merge ref or, after a merge, the base branch, so neither may be part of the
+key; the branch-only key `${{ github.head_ref || github.ref_name }}` is
+refused. The suite needs no entry in
 `test/ci-start-rule.test.js`; its canceller is listed there in
 `CANCELLER_KEYS` (`<file>:<job>`), `HEAVY_CANCELLERS` (canceller file to
 suite file; the test checks that both carry that group), `TRIGGER_ALLOWLIST`
@@ -363,14 +375,15 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 Required checks: no branch of this repository requires a status check today.
 The rules of `develop`, `staging` and `main` hold only deletion,
 non-fast-forward and pull request rules, no ruleset requires a status check,
-and classic branch protection is off. Once an admin applies README.md step 5,
-the required checks are `test` on `develop`, and on `staging` and `main`
-`test` (the run of the release pull request's head) and `Release source
-branch`; a skipped job of a required check would then count as passed, which
-is why `test` and `Release source branch` run (fail closed) instead of being
-skipped. All of them are light or control checks; the CI start rule made no
-check optional. Until then the review (REVIEW.md, item 2) and the person who
-merges enforce them. Check runs belong to a commit, not to a pull request:
+and classic branch protection is off. README.md step 5, once an admin applies
+it, makes only `Release source branch` a required check of `staging` and
+`main`. `test` is intended to be required as well (on `develop`, and on
+`staging` and `main` the run of the release pull request's head), but no
+setting requires it yet. A skipped job of a required check counts as passed,
+which is why `test` and `Release source branch` run (fail closed) instead of
+being skipped. Both are light or control checks; the CI start rule made no
+check optional. Until a setting requires them, the review (REVIEW.md, item 2)
+and the person who merges enforce them. Check runs belong to a commit, not to a pull request:
 before its Review 1 comment an ordinary pull request starts no `test` run
 itself, but its head commit may already show a `test` check, for example a run
 on another branch or pull request with the same commit, and GitHub may then
