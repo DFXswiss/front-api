@@ -113,7 +113,13 @@ const CASES = [
   { name: 'a later new record does not clear an edited one (it must be deleted)', comments: [comment(releaseReview({ result: 'fail' }), { edited: true }), comment(securityReview()), comment(releaseReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
   { name: 'an edited security review fails its kind only', comments: [comment(releaseReview()), comment(securityReview(), { edited: true })], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: Cloudflare security review of a+: edited record - post a new record comment/ },
   { name: 'a record posted through an App fails its kind', comments: [comment(releaseReview(), { app: { slug: 'some-app' } }), ...ALL()], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
-  { name: 'an edited record of a poster who would not count still fails its kind', comments: [comment(releaseReview(), { association: 'NONE', login: 'mallory', edited: true }), ...ALL()], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  // only a listed recorder's edited or App-posted record blocks: a stranger on
+  // the public repository cannot block a release by posting and editing one
+  { name: "a stranger's edited record does not block", comments: [comment(releaseReview(), { association: 'NONE', login: 'mallory', edited: true }), ...ALL()], runs: [run()], expect: SUCCESS },
+  { name: "a writer's edited record does not block when the writer is not listed", comments: [comment(releaseReview(), { login: 'carol', edited: true }), ...ALL()], perms: { alice: PERM.write, carol: PERM.write }, runs: [run()], expect: SUCCESS },
+  { name: "a stranger's App-posted record does not block", comments: [comment(securityReview(), { association: 'NONE', login: 'mallory', app: { slug: 'some-app' } }), ...ALL()], runs: [run()], expect: SUCCESS },
+  { name: "another listed recorder's edited record blocks its kind", recorders: ['alice', 'bob'], comments: [...ALL(), comment(securityReview(), { login: 'bob', edited: true })], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /Cloudflare security review of a+: edited record/ },
+  { name: "a listed recorder's edited record blocks, matched without case", recorders: ['alice', 'bob'], comments: [...ALL(), comment(releaseReview(), { login: 'Bob', edited: true })], perms: { alice: PERM.write, Bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
   { name: 'an edited record of an older head does not matter', comments: [comment(releaseReview({ head: OTHER }), { edited: true }), ...ALL()], runs: [run()], expect: SUCCESS },
   { name: 'an edited comment without a record does not matter', comments: [comment('looks good', { edited: true }), ...ALL()], runs: [run()], expect: SUCCESS },
   // the pull_request run carries the verdict in its own result
@@ -329,8 +335,9 @@ const MUTATIONS = [
   { id: 'taint-ignored-security', from: 'if [ -n "$security_tainted" ]; then', to: 'if false; then' },
   { id: 'taint-no-edit-check', from: '.updated_at != .created_at or ', to: '' },
   { id: 'taint-no-app-check', from: ' or .performed_via_github_app != null', to: '' },
-  { id: 'taint-any-head', from: '            [ "$head" = "$head_sha" ] || continue\n            case "$kind" in\n              release-review) release_tainted=yes ;;', to: '            case "$kind" in\n              release-review) release_tainted=yes ;;' },
-  { id: 'taint-counted-posters-only', from: '            | select(.updated_at != .created_at or', to: '            | select(.author_association != "NONE")\n            | select(.updated_at != .created_at or' },
+  { id: 'taint-any-head', from: '            [ "$head" = "$head_sha" ] || continue\n            [[ "$recorders" == *" ${login,,} "* ]] || continue\n', to: '            [[ "$recorders" == *" ${login,,} "* ]] || continue\n' },
+  { id: 'taint-any-commenter', from: '            [[ "$recorders" == *" ${login,,} "* ]] || continue\n', to: '' },
+  { id: 'taint-recorders-case-sensitive', from: '[[ "$recorders" == *" ${login,,} "* ]] || continue', to: '[[ "$recorders" == *" ${login} "* ]] || continue' },
   // the pull_request run carries the verdict; the other runs end green
   { id: 'pr-failure-green', from: '          if [ "$EVENT_NAME" = "pull_request" ]; then\n            exit 1\n          fi\n', to: '' },
   { id: 'every-failure-red', from: 'if [ "$EVENT_NAME" = "pull_request" ]; then\n            exit 1', to: 'if true; then\n            exit 1' },

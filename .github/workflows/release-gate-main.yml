@@ -208,21 +208,25 @@ jobs:
           #    poster is a human GitHub user (type User; no bot or App counts)
           #    on the recorder list with write, maintain or admin permission.
           #    Only the result "pass" passes; any other value of the newest
-          #    record fails the condition. A comment of any poster that names
-          #    a kind for this head and was edited or posted through an App
-          #    keeps that kind from passing (a correction is a new comment;
-          #    the edited one must go).
+          #    record fails the condition. A comment of a listed recorder that
+          #    names a kind for this head and was edited or posted through an
+          #    App keeps that kind from passing (a correction is a new comment;
+          #    the edited one must go). Comments of anyone else never block:
+          #    the repository is public, and a stranger could otherwise block
+          #    a release by posting and editing a record.
           gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []' >"$workdir/comments.json"
           jq -r '
             .[]
             | select(.updated_at != .created_at or .performed_via_github_app != null)
+            | . as $c
             | [(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->") | .[0] | try fromjson catch null | select(type == "object")]
-            | .[] | [(.kind | tostring), (.head | tostring)] | @tsv
+            | .[] | [($c.user.login // ""), (.kind | tostring), (.head | tostring)] | @tsv
           ' "$workdir/comments.json" >"$workdir/tainted.tsv"
           release_tainted=""
           security_tainted=""
-          while IFS=$'\t' read -r kind head; do
+          while IFS=$'\t' read -r login kind head; do
             [ "$head" = "$head_sha" ] || continue
+            [[ "$recorders" == *" ${login,,} "* ]] || continue
             case "$kind" in
               release-review) release_tainted=yes ;;
               cloudflare-security-review) security_tainted=yes ;;

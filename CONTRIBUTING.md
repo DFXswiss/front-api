@@ -554,11 +554,14 @@ A record counts only when all of these hold:
   it, as the gate `ci after review 1` does).
 
 For each kind the newest counted record that names the head decides; only
-`pass` passes. A comment of any poster whose record names a kind for this head
-and that was edited (`updated_at` differs from `created_at`) or posted through
-an App (`performed_via_github_app` is set) keeps that kind from passing:
-"edited record - post a new record comment". A correction is a new comment,
-and the edited or App-posted one is deleted. The record states the poster's
+`pass` passes. A comment of a listed recorder (`A38_RELEASE_RECORDERS`) whose
+record names a kind for this head and that was edited (`updated_at` differs
+from `created_at`) or posted through an App (`performed_via_github_app` is
+set) keeps that kind from passing: "edited record - post a new record
+comment". A correction is a new comment, and the edited or App-posted one is
+deleted. An edited or App-posted record of anyone else neither counts nor
+blocks: the repository is public, and a stranger must not be able to block a
+release by posting and editing a record. The record states the poster's
 result of that review; the gate does not judge the review's content.
 
 **The release gate.** `Release gate (main)` (`release-gate-main.yml`) judges
@@ -625,9 +628,9 @@ Limits of the gate:
 
 - Records: the same write access that can forge a check run can post a
   record; the recorder variable limits counted records to named persons.
-- Edited records: any poster can keep a kind from passing by posting a record
-  for the head and editing it; a person with write access deletes that
-  comment.
+- Edited records: only a listed recorder's edited or App-posted record keeps a
+  kind from passing, until that recorder or a person with write access
+  deletes the comment; a stranger's records never block.
 - Staleness: a `success` stays on its head until the gate runs again: on a
   record comment, a manual run or the next sweep (at most 15 minutes).
 - Evidence of the heavy suite: the gate reads the log line of the app's job
