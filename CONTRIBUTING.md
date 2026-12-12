@@ -506,10 +506,15 @@ exactly its head:
 2. the heavy suite: a person starts `Full-stack E2E` of the public app
    repository for this head, for example
    `gh workflow run full-stack-e2e.yml --repo DFXswiss/app --ref develop -f branch=staging -f front_api=<head sha>`;
-   the newest completed run that ran from `develop`, `staging` or `main` of
-   the app repository itself and whose job `Resolve heads` resolved front-api
-   to exactly the head decides, and it must have succeeded (a later failed or
-   cancelled run withdraws an earlier success);
+   only a run on the release stack counts: the input `branch` is `staging`,
+   no override of app, wallet-api or the API, front-api either not
+   overridden or overridden with exactly the head, and its job
+   `Resolve heads` logged `Branch staging: app <sha>, API <sha>,
+   wallet-api <sha>, front-api <head>` (the gate reads the step's input
+   lines and that line from the log, and any other run is no evidence);
+   the newest completed such run, from `develop`, `staging` or `main` of the
+   app repository itself, decides, and it must have succeeded (a later
+   failed or cancelled release-stack run withdraws an earlier success);
 3. the release review: one review run of the diff between `main` and the
    head, posted on the release pull request without the A38 review marker
    (so it is no Review 1 or Review 2 comment, and item 5 of the CI start rule
@@ -589,7 +594,9 @@ group `release-gate-main-pr-<number>`, which never cancels a run in progress;
 it shares no group with the heavy suite. Item 1 stays with the required
 checks `test` and `Release source branch`.
 On the release pull request's own run (`pull_request`) the job also fails
-when stage 3 does not hold, so that run's result carries the verdict; comment,
+when stage 3 does not hold, so that run's result carries the verdict; such a
+run judges exactly the head of its event and fails without judging when the
+pull request has moved on (the run of the new head decides); comment,
 manual and sweep runs end green and leave the verdict in the check run. Once
 stage 3 holds, a person re-runs that failed `pull_request` run (Actions → the
 run → Re-run jobs) or a new head starts a new one.
@@ -633,11 +640,15 @@ Limits of the gate:
   deletes the comment; a stranger's records never block.
 - Staleness: a `success` stays on its head until the gate runs again: on a
   record comment, a manual run or the next sweep (at most 15 minutes).
-- Evidence of the heavy suite: the gate reads the log line of the app's job
-  `Resolve heads` (`Branch <branch>: app <sha>, API <sha>, wallet-api <sha>,
-  front-api <sha>`) of the completed runs created after the head commit (at
-  most 30, newest first). If that line changes, or the log is gone, the gate
-  fails closed.
+- Evidence of the heavy suite: the gate reads, from the log of the app's job
+  `Resolve heads`, the step's input lines (`BRANCH`, `APP`, `WALLET_API`,
+  `FRONT_API`, `BACKEND`; GitHub may leave empty ones out) and the line
+  `Branch staging: app <sha>, API <sha>, wallet-api <sha>, front-api <sha>`
+  of the completed runs created after the head commit (at most 30, newest
+  first). If that format changes, or the log is gone, no run counts and the
+  gate fails closed. The resolved app, API and wallet-api commits are the
+  heads of their `staging` when that run started; the gate does not compare
+  them with later heads.
 - A check run left in progress (a runner that died) blocks the merge until
   the gate runs again.
 

@@ -65,7 +65,11 @@ const PERM = {
   read: { permission: 'read' },
 };
 // A run of Full-stack E2E and the log of its job "Resolve heads".
-const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging' } = {}) => ({
+// The log shows the step's env block as GitHub prints it (inputs: BRANCH and
+// the overrides; envLines false leaves the empty overrides out, as GitHub may),
+// then the resolved line. Defaults: the release stack (branch staging, no
+// override, front-api resolved to the head).
+const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false } = {}) => ({
   // created_at follows the id: a higher id is a newer run
   run: { id, conclusion, created_at: `2026-12-12T11:${String(id % 60).padStart(2, '0')}:00Z`, head_branch: branch, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
   jobs: [
@@ -74,7 +78,16 @@ const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DF
   ],
   log: [
     `2026-12-12T11:00:00.0000000Z ##[group]Run set -euo pipefail`,
+    '2026-12-12T11:00:00.0000000Z \u001b[36;1m  app="$(resolve app https://github.com/DFXswiss/app.git "$APP" yes)"\u001b[0m',
     '2026-12-12T11:00:00.0000000Z echo "Branch ${BRANCH}: app ${app}, API ${api}, wallet-api ${wallet_api}, front-api ${front_api}"',
+    '2026-12-12T11:00:00.0000000Z env:',
+    ...(noBranchEnv ? [] : [`2026-12-12T11:00:00.0000000Z   BRANCH: ${inputs.BRANCH ?? target}`]),
+    ...['APP', 'WALLET_API', 'FRONT_API', 'BACKEND']
+      .filter((k) => envLines || inputs[k])
+      .map((k) => `2026-12-12T11:00:00.0000000Z   ${k}: ${inputs[k] ?? ''}`),
+    '2026-12-12T11:00:00.0000000Z   KEY: ***',
+    '2026-12-12T11:00:00.0000000Z   GH_TOKEN: ***',
+    '2026-12-12T11:00:00.0000000Z ##[endgroup]',
     `2026-12-12T11:00:05.0000000Z Branch ${target}: app ${APP_SHA}, API ${APP_SHA}, wallet-api ${APP_SHA}, front-api ${frontApi}\r`,
   ].join('\n'),
 });
@@ -129,7 +142,27 @@ const CASES = [
   { name: 'a maintainer counts', comments: ALL(), perms: { alice: PERM.maintain }, runs: [run()], expect: SUCCESS },
   { name: 'an admin counts', comments: ALL(), perms: { alice: PERM.admin }, runs: [run()], expect: SUCCESS },
   { name: 'spaced record JSON counts', comments: [comment(releaseReview().replace('{"kind":', '{ "kind": ')), comment(securityReview())], runs: [run()], expect: SUCCESS },
-  { name: 'an E2E run from staging of the app with target branch main counts', comments: ALL(), runs: [run({ branch: 'staging', target: 'main' })], expect: SUCCESS },
+  { name: 'an E2E run from staging of the app on the release stack counts', comments: ALL(), runs: [run({ branch: 'staging' })], expect: SUCCESS },
+  // the accepted E2E run tested the release stack: input branch staging, no
+  // override but front-api = this head, every repository resolved on staging
+  { name: 'an E2E run with branch main is no evidence', comments: ALL(), runs: [run({ target: 'main' })], expect: FAILURE, summary: /on the release stack .*: no completed run/ },
+  { name: 'an E2E run whose resolved line is not on staging is no evidence', comments: ALL(), runs: [run({ target: 'main', inputs: { BRANCH: 'staging' } })], expect: FAILURE },
+  { name: 'an E2E run with branch develop is no evidence', comments: ALL(), runs: [run({ target: 'develop' })], expect: FAILURE },
+  { name: 'an E2E run whose BRANCH input differs from its resolved line is no evidence', comments: ALL(), runs: [run({ inputs: { BRANCH: 'develop' } })], expect: FAILURE },
+  { name: 'an E2E run without the BRANCH env line is no evidence (fail closed)', comments: ALL(), runs: [run({ noBranchEnv: true })], expect: FAILURE },
+  { name: 'an E2E run with front_api overridden to this head counts', comments: ALL(), runs: [run({ inputs: { FRONT_API: HEAD } })], expect: SUCCESS },
+  { name: 'an E2E run with front_api overridden to the branch name is no evidence', comments: ALL(), runs: [run({ inputs: { FRONT_API: 'staging' } })], expect: FAILURE },
+  { name: 'an E2E run with front_api overridden to a pull request is no evidence', comments: ALL(), runs: [run({ inputs: { FRONT_API: '70' } })], expect: FAILURE },
+  { name: 'an E2E run with an app override is no evidence', comments: ALL(), runs: [run({ inputs: { APP: 'feature-x' } })], expect: FAILURE },
+  { name: 'an E2E run with a wallet-api override is no evidence', comments: ALL(), runs: [run({ inputs: { WALLET_API: '150' } })], expect: FAILURE },
+  { name: 'an E2E run with an API override is no evidence', comments: ALL(), runs: [run({ inputs: { BACKEND: 'develop' } })], expect: FAILURE },
+  { name: 'an E2E run whose log omits the empty overrides counts', comments: ALL(), runs: [run({ envLines: false })], expect: SUCCESS },
+  { name: 'a newer E2E run on another stack does not withdraw a release-stack success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'failure', target: 'develop' })], expect: SUCCESS, summary: /runs\/10\./ },
+  { name: 'a newer release-stack run with an override found first is skipped for an older clean one', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, inputs: { APP: 'feature-x' } })], expect: SUCCESS, summary: /runs\/10\./ },
+  // a pull_request run judges exactly the head of its event
+  { name: 'a pull_request run whose event head is older than the pull request head judges nothing and fails', event: 'pull_request', prHead: OTHER, comments: ALL(), runs: [run()], expect: null, exit: 1 },
+  { name: 'a pull_request run of the current head judges it', event: 'pull_request', prHead: HEAD, comments: ALL(), runs: [run()], expect: SUCCESS },
+  { name: 'a comment run judges the current head whatever an event head would be', event: 'issue_comment', prHead: OTHER, comments: ALL(), runs: [run()], expect: SUCCESS },
   { name: 'the matching run is found among others', comments: ALL(), runs: [run({ id: 1, frontApi: OTHER }), run({ id: 2 })], expect: SUCCESS, summary: /runs\/2\./ },
   // the release review
   { name: 'no release review fails', comments: [comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: no record/ },
@@ -282,6 +315,8 @@ function runCases(workflowText) {
         REPO,
         PR: c.prNumber ?? '5',
         EVENT_NAME: c.event ?? 'issue_comment',
+        // the head of a pull_request event (empty for other events, as on GitHub)
+        PR_HEAD: c.prHead ?? ((c.event ?? 'issue_comment') === 'pull_request' ? HEAD : ''),
         CHECK_NAME: env.CHECK_NAME,
         RECORDERS: recorders,
         E2E_REPO: env.E2E_REPO,
@@ -321,7 +356,17 @@ const MUTATIONS = [
   { id: 'no-head-repo-check', from: ' || [ "$head_repo" != "$REPO" ]', to: '' },
   { id: 'no-release-review', from: 'if [ "$release_review" != "pass" ]; then', to: 'if false; then' },
   { id: 'no-security-review', from: 'if [ "$security_review" != "pass" ]; then', to: 'if false; then' },
-  { id: 'no-heavy-suite', from: 'missing+=("Full-stack E2E of ${E2E_REPO} with front-api at ${head_sha}: no completed run")', to: 'true' },
+  { id: 'no-heavy-suite', from: 'missing+=("Full-stack E2E of ${E2E_REPO} on the release stack (branch staging, front-api at ${head_sha}, no other override): no completed run")', to: 'true' },
+  // the accepted E2E run tested the release stack
+  { id: 'e2e-any-branch-line', from: 'grep -Eq "Branch staging: app', to: 'grep -Eq "Branch (develop|staging|main): app' },
+  { id: 'e2e-branch-env-unchecked', from: "            grep -Eq '^[^ ]+ +BRANCH: staging$' \"$1\" || return 1\n", to: '' },
+  { id: 'e2e-overrides-unchecked', from: "if grep -Eq '^[^ ]+ +(APP|WALLET_API|BACKEND): *[^ ]' \"$1\"; then", to: 'if false; then' },
+  { id: 'e2e-api-override-unchecked', from: '(APP|WALLET_API|BACKEND)', to: '(APP|WALLET_API)' },
+  { id: 'e2e-wallet-override-unchecked', from: '(APP|WALLET_API|BACKEND)', to: '(APP|BACKEND)' },
+  { id: 'e2e-front-api-input-any', from: '[ -z "$front_api_input" ] || [ "$front_api_input" = "$head_sha" ] || return 1', to: 'true' },
+  // a pull_request run judges exactly the head of its event
+  { id: 'pr-head-unchecked', from: 'if [ "$EVENT_NAME" = "pull_request" ] && [ "$head_sha" != "$PR_HEAD" ]; then', to: 'if false; then' },
+  { id: 'pr-head-checked-on-every-event', from: 'if [ "$EVENT_NAME" = "pull_request" ] && [ "$head_sha" != "$PR_HEAD" ]; then', to: 'if [ "$head_sha" != "$PR_HEAD" ]; then' },
   // the recorders of the admin-only variable
   { id: 'recorders-any', from: 'if [[ "$recorders" != *" ${login,,} "* ]]; then', to: 'if false; then' },
   { id: 'recorders-empty-open', from: 'if [[ "$recorders" != *" ${login,,} "* ]]; then', to: 'if [ "$recorders" != " " ] && [[ "$recorders" != *" ${login,,} "* ]]; then' },

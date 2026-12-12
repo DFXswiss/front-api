@@ -121,6 +121,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ matrix.pr }}
           EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           CHECK_NAME: Release gate (main)
           # Admin-only Actions repository variable: a JSON array or a
           # comma-separated list of logins.
@@ -152,6 +153,13 @@ jobs:
           fi
           if ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Pull request #${PR} has no valid head SHA ('${head_sha}')."
+            exit 1
+          fi
+          # A pull_request run judges exactly the head of its event: its result
+          # (the required workflow's verdict) belongs to that commit. A newer
+          # head has a run of its own.
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$head_sha" != "$PR_HEAD" ]; then
+            echo "::error::Pull request #${PR} moved from ${PR_HEAD:-an unknown head} to ${head_sha}; this pull_request run judges nothing. The run of the new head decides."
             exit 1
           fi
           # From here the head carries the check run in progress, which blocks
@@ -276,9 +284,25 @@ jobs:
             missing+=("Cloudflare security review of ${head_sha}: ${security_review:-no record}")
           fi
           # 3. The heavy suite: the newest completed run of Full-stack E2E of
-          #    ${E2E_REPO}, from one of its long-lived branches, whose job
-          #    "Resolve heads" resolved front-api to exactly this head, decides;
-          #    only success passes, so a later failed run withdraws a success.
+          #    ${E2E_REPO}, from one of its long-lived branches, that tested
+          #    the release stack, decides; only success passes, so a later
+          #    failed run withdraws a success. The release stack, read from
+          #    the log of its job "Resolve heads": the input branch is staging
+          #    (its env line BRANCH: staging), no override of app, wallet-api
+          #    or the API (their env lines empty or absent), front-api either
+          #    not overridden or overridden with exactly this head, and the
+          #    resolved line "Branch staging: ... front-api <this head>". Any
+          #    other run is no evidence.
+          release_stack() {
+            grep -Eq "Branch staging: app [0-9a-f]{40}, API [0-9a-f]{40}, wallet-api [0-9a-f]{40}, front-api ${head_sha}\$" "$1" || return 1
+            grep -Eq '^[^ ]+ +BRANCH: staging$' "$1" || return 1
+            if grep -Eq '^[^ ]+ +(APP|WALLET_API|BACKEND): *[^ ]' "$1"; then
+              return 1
+            fi
+            local front_api_input
+            front_api_input=$(sed -nE 's/^[^ ]+ +FRONT_API: *(.*[^ ])? *$/\1/p' "$1")
+            [ -z "$front_api_input" ] || [ "$front_api_input" = "$head_sha" ] || return 1
+          }
           head_date=$(gh api "repos/${REPO}/commits/${head_sha}" --jq '.commit.committer.date')
           gh api "repos/${E2E_REPO}/actions/workflows/${E2E_WORKFLOW}/runs?event=workflow_dispatch&status=completed&created=%3E%3D${head_date}&per_page=30" >"$workdir/runs.json"
           jq -r --arg repo "$E2E_REPO" '.workflow_runs | sort_by(.created_at) | reverse | .[] | select(.head_repository.full_name == $repo and (.head_branch == "develop" or .head_branch == "staging" or .head_branch == "main")) | [.id, .conclusion, .html_url] | @tsv' "$workdir/runs.json" >"$workdir/runs.tsv"
@@ -288,14 +312,14 @@ jobs:
             resolve_job=$(gh api "repos/${E2E_REPO}/actions/runs/${run_id}/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Resolve heads" and .conclusion == "success") | .id] | first // ""' </dev/null)
             [ -n "$resolve_job" ] || continue
             gh api "repos/${E2E_REPO}/actions/jobs/${resolve_job}/logs" </dev/null | tr -d '\r' >"$workdir/resolve.log"
-            if grep -Eq "Branch (develop|staging|main): app [0-9a-f]{40}, API [0-9a-f]{40}, wallet-api [0-9a-f]{40}, front-api ${head_sha}\$" "$workdir/resolve.log"; then
+            if release_stack "$workdir/resolve.log"; then
               e2e_run=$run_url
               e2e_conclusion=$run_conclusion
               break
             fi
           done <"$workdir/runs.tsv"
           if [ -z "$e2e_run" ]; then
-            missing+=("Full-stack E2E of ${E2E_REPO} with front-api at ${head_sha}: no completed run")
+            missing+=("Full-stack E2E of ${E2E_REPO} on the release stack (branch staging, front-api at ${head_sha}, no other override): no completed run")
           elif [ "$e2e_conclusion" != "success" ]; then
             missing+=("Full-stack E2E of ${E2E_REPO} with front-api at ${head_sha}: the newest run ${e2e_run} ended ${e2e_conclusion}")
           fi

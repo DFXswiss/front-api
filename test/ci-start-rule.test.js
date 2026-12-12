@@ -476,6 +476,8 @@ const RELEASE_GATE_STEP_ENV = {
   REPO: '${{ github.repository }}',
   PR: '${{ matrix.pr }}',
   EVENT_NAME: '${{ github.event_name }}',
+  // a pull_request run judges exactly the head of its event
+  PR_HEAD: '${{ github.event.pull_request.head.sha }}',
   CHECK_NAME: RELEASE_GATE_CHECK,
   // the recorders: only the admin-only Actions repository variable, no file
   RECORDERS: '${{ vars.A38_RELEASE_RECORDERS }}',
