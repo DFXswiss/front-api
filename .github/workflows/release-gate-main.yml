@@ -18,8 +18,17 @@ name: Release gate (main)
 #
 # It starts no heavy suite: the heavy suite stays a manual start of a person.
 # It checks out nothing and runs no code of the pull request; it reads the
-# pull request, its comments, the poster permissions, the recorder list of the
-# default branch and the runs of the heavy suite with the API.
+# pull request, its comments, the poster permissions and the runs of the heavy
+# suite with the API. The recorders whose records count come from the Actions
+# repository variable A38_RELEASE_RECORDERS, which only an admin can change;
+# no file of any branch counts.
+#
+# On a pull_request run the job also fails when stage 3 does not hold: the
+# admin ruleset "Require workflows to pass" pins this file on the default
+# branch for pull requests into main, and its result is the one verdict a
+# workflow on another branch cannot forge (CONTRIBUTING.md, Test and review
+# protocol). Comment, manual and sweep runs end green and leave the verdict
+# in the check run.
 #
 # Triggers: the release pull request into main (opened, synchronize,
 # reopened); a record comment (created, edited, deleted) of a human GitHub
@@ -88,7 +97,7 @@ jobs:
       (github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')
       || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')
       || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 ')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || contains(github.event.changes.body.from, 'A38-RELEASE-RECORD:v1')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))
     # One pull request per matrix entry: every trigger, the sweep included,
     # judges one pull request in the group of its number.
     strategy:
@@ -111,8 +120,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PR: ${{ matrix.pr }}
+          EVENT_NAME: ${{ github.event_name }}
           CHECK_NAME: Release gate (main)
-          RECORDERS_FILE: .github/release-recorders.json
+          # Admin-only Actions repository variable: a JSON array or a
+          # comma-separated list of logins.
+          RECORDERS: ${{ vars.A38_RELEASE_RECORDERS }}
           E2E_REPO: DFXswiss/app
           E2E_WORKFLOW: full-stack-e2e.yml
         run: |
@@ -162,36 +174,63 @@ jobs:
           if [ "$head_ref" != "staging" ] || [ "$head_repo" != "$REPO" ]; then
             missing+=("the head is ${head_repo:-a deleted repository}:${head_ref}, not ${REPO}:staging")
           fi
-          # 1. The recorders: the logins of the list on the default branch
-          #    only (a list on the pull request head never counts). A missing
-          #    file or an empty list lets no record count.
-          default_branch=$(gh api "repos/${REPO}" --jq '.default_branch')
+          # 1. The recorders: only the Actions repository variable
+          #    A38_RELEASE_RECORDERS, which only an admin can change (a JSON
+          #    array of logins, or logins separated by commas). Unset, empty
+          #    or malformed (any entry that is no login) lets no record count.
+          #    No file of any branch is read.
           recorders=" "
-          if gh api "repos/${REPO}/contents/${RECORDERS_FILE}?ref=${default_branch}" >"$workdir/recorders.json" 2>"$workdir/recorders.err"; then
-            jq -r '.content' "$workdir/recorders.json" | base64 -d >"$workdir/recorders.list.json"
-            jq -r '.recorders | if type == "array" then .[] | strings else empty end' "$workdir/recorders.list.json" >"$workdir/recorders.txt"
-            while IFS= read -r recorder; do
-              recorders="${recorders}${recorder,,} "
-            done <"$workdir/recorders.txt"
-          elif grep -q 'HTTP 404' "$workdir/recorders.err"; then
-            echo "::notice::${default_branch} has no ${RECORDERS_FILE}; no release record counts."
+          login_re='^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$'
+          recorder_list=""
+          if [[ "$RECORDERS" =~ ^[[:space:]]*\[ ]]; then
+            recorder_list=$(jq -r 'if type == "array" and all(.[]; type == "string") then .[] else error("not an array of logins") end' <<<"$RECORDERS" 2>/dev/null) || recorder_list="!malformed"
           else
-            cat "$workdir/recorders.err" >&2
-            exit 1
+            recorder_list=$(tr ',' '\n' <<<"$RECORDERS" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | sed '/^$/d')
+          fi
+          valid=yes
+          while IFS= read -r recorder; do
+            [ -n "$recorder" ] || continue
+            if ! [[ "$recorder" =~ $login_re ]]; then
+              valid=""
+              break
+            fi
+            recorders="${recorders}${recorder,,} "
+          done <<<"$recorder_list"
+          if [ -z "$valid" ]; then
+            recorders=" "
+            echo "::notice::The variable A38_RELEASE_RECORDERS is malformed; no release record counts."
+          elif [ "$recorders" = " " ]; then
+            echo "::notice::The variable A38_RELEASE_RECORDERS is unset or empty; no release record counts."
           fi
           # 2. The records: the newest counted record of each kind for this
           #    head decides. A record counts when its comment holds exactly one
-          #    marker with exactly the keys kind, head and result, was never
-          #    edited (a correction is a new comment), was not posted through
-          #    an App, and its poster is a human GitHub user (type User; no bot
-          #    or App counts) on the recorder list with write, maintain or
-          #    admin permission. Only the result "pass" passes; any other value
-          #    of the newest record fails the condition.
+          #    marker with exactly the keys kind, head and result and its
+          #    poster is a human GitHub user (type User; no bot or App counts)
+          #    on the recorder list with write, maintain or admin permission.
+          #    Only the result "pass" passes; any other value of the newest
+          #    record fails the condition. A comment of any poster that names
+          #    a kind for this head and was edited or posted through an App
+          #    keeps that kind from passing (a correction is a new comment;
+          #    the edited one must go).
           gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []' >"$workdir/comments.json"
+          jq -r '
+            .[]
+            | select(.updated_at != .created_at or .performed_via_github_app != null)
+            | [(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->") | .[0] | try fromjson catch null | select(type == "object")]
+            | .[] | [(.kind | tostring), (.head | tostring)] | @tsv
+          ' "$workdir/comments.json" >"$workdir/tainted.tsv"
+          release_tainted=""
+          security_tainted=""
+          while IFS=$'\t' read -r kind head; do
+            [ "$head" = "$head_sha" ] || continue
+            case "$kind" in
+              release-review) release_tainted=yes ;;
+              cloudflare-security-review) security_tainted=yes ;;
+            esac
+          done <"$workdir/tainted.tsv"
           jq -r '
             sort_by(.created_at, .id) | .[]
             | select(.user.type == "User" and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR"))
-            | select(.updated_at == .created_at and .performed_via_github_app == null)
             | . as $c
             | [(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->")]
             | select(length == 1)
@@ -205,7 +244,7 @@ jobs:
           while IFS=$'\t' read -r login kind head result; do
             [ "$head" = "$head_sha" ] || continue
             if [[ "$recorders" != *" ${login,,} "* ]]; then
-              echo "::notice::The ${kind} record of ${login} does not count: ${login} is not on ${RECORDERS_FILE} of ${default_branch}."
+              echo "::notice::The ${kind} record of ${login} does not count: ${login} is not in the variable A38_RELEASE_RECORDERS."
               continue
             fi
             if [[ "$writers" != *" ${login} "* ]]; then
@@ -221,10 +260,15 @@ jobs:
               cloudflare-security-review) security_review=$result ;;
             esac
           done <"$workdir/records.tsv"
-          if [ "$release_review" != "pass" ]; then
+          tainted_reason="edited record - post a new record comment (and delete the edited or App-posted one)"
+          if [ -n "$release_tainted" ]; then
+            missing+=("release review of ${head_sha}: ${tainted_reason}")
+          elif [ "$release_review" != "pass" ]; then
             missing+=("release review of ${head_sha}: ${release_review:-no record}")
           fi
-          if [ "$security_review" != "pass" ]; then
+          if [ -n "$security_tainted" ]; then
+            missing+=("Cloudflare security review of ${head_sha}: ${tainted_reason}")
+          elif [ "$security_review" != "pass" ]; then
             missing+=("Cloudflare security review of ${head_sha}: ${security_review:-no record}")
           fi
           # 3. The heavy suite: the newest completed run of Full-stack E2E of
@@ -261,7 +305,12 @@ jobs:
           summary="Head ${head_sha} misses: $(printf '%s; ' "${missing[@]}")"
           echo "::notice::${summary}"
           judged=yes
-          # The verdict is the check run on the head; this job ends green so a
-          # comment run leaves no red mark on the default branch.
           finish failure "Stage 3 does not hold on this head" "$summary"
+          # The pull_request run, which the required workflow of main runs
+          # from the default branch, carries the verdict in its own result.
+          # Comment, manual and sweep runs end green so they leave no red mark
+          # on the default branch; their verdict is the check run.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            exit 1
+          fi
           exit 0

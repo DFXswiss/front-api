@@ -542,27 +542,30 @@ A record counts only when all of these hold:
 - its poster is a human GitHub user (account type `User`); no bot or App
   counts, also not the platform App `dfx-agent[bot]`, whose comments the gate
   `ci after review 1` and the guard accept;
-- records count only from logins on `.github/release-recorders.json` of the default branch
-  (`{"recorders": ["<login>", ...]}`, compared without case). The gate reads
-  that file from the default branch only, so a list on the pull request head
-  never counts. A missing file or an empty list lets no record count. The
-  list ships empty; the owner fills it. It exists because the platform's
-  agent accounts are users of type `User` with write access;
+- records count only from logins in the Actions repository variable `A38_RELEASE_RECORDERS`,
+  which only an admin can change (Settings → Secrets and variables →
+  Actions → Variables): a JSON array of logins (`["alice","bob"]`) or logins
+  separated by commas (`alice, bob`), compared without case. Unset, empty or
+  malformed (any entry that is no login) lets no record count. No file of any
+  branch counts: `develop` can be changed by pull requests of agents, so a
+  list in the repository would not hold. The list exists because the
+  platform's agent accounts are users of type `User` with write access;
 - the poster has `write`, `maintain` or `admin` permission (the gate reads
-  it, as the gate `ci after review 1` does);
-- the comment was never edited (`updated_at` equals `created_at`): a
-  correction is a new comment; and it was not posted through an App
-  (`performed_via_github_app` is empty).
+  it, as the gate `ci after review 1` does).
 
 For each kind the newest counted record that names the head decides; only
-`pass` passes. The record states the poster's result of that review; the
-gate does not judge the review's content.
+`pass` passes. A comment of any poster whose record names a kind for this head
+and that was edited (`updated_at` differs from `created_at`) or posted through
+an App (`performed_via_github_app` is set) keeps that kind from passing:
+"edited record - post a new record comment". A correction is a new comment,
+and the edited or App-posted one is deleted. The record states the poster's
+result of that review; the gate does not judge the review's content.
 
 **The release gate.** `Release gate (main)` (`release-gate-main.yml`) judges
 stage 3 on the head and writes the check run `Release gate (main)` on that
 commit. It runs on the release pull request into `main` (opened,
 synchronize, reopened), on a release record comment (created, edited,
-deleted; an edit or a deletion withdraws that record), by hand from the
+deleted, also when an edit removed the marker), by hand from the
 default branch only (`gh workflow run release-gate-main.yml -f pr=<number>`
 dispatches the default branch; a dispatch with `--ref` of another branch
 judges nothing, since it would run that branch's copy of the file), and
@@ -582,30 +585,49 @@ sweep included, judges one pull request per matrix entry in the job-level
 group `release-gate-main-pr-<number>`, which never cancels a run in progress;
 it shares no group with the heavy suite. Item 1 stays with the required
 checks `test` and `Release source branch`.
+On the release pull request's own run (`pull_request`) the job also fails
+when stage 3 does not hold, so that run's result carries the verdict; comment,
+manual and sweep runs end green and leave the verdict in the check run. Once
+stage 3 holds, a person re-runs that failed `pull_request` run (Actions → the
+run → Re-run jobs) or a new head starts a new one.
 
-Admin setting: in the ruleset of `main`, rule "Require status checks to
-pass", the check `Release gate (main)` with the expected source GitHub
-Actions (README.md, Release environments, step 7). Recommended in addition:
-an organization ruleset "Require workflows to pass" that pins
-`.github/workflows/release-gate-main.yml` at the default branch for pull
-requests into `main`.
+Forging, stated plainly: any account that can push a branch to this
+repository can add a workflow to that branch that writes a `success` check
+run or status named `Release gate (main)` on the release head, and GitHub
+shows its source as GitHub Actions, the same as the real gate. The expected
+source GitHub Actions does not tell the two apart. Rule j of
+`test/ci-start-rule.test.js` and the default-branch-only dispatch bind only
+the reviewed files, never a branch's own workflow file. The check run alone
+therefore does not hold against a writer.
+
+Admin settings, both required:
+
+1. In the ruleset of `main`, rule "Require status checks to pass", the check
+   `Release gate (main)` with the expected source GitHub Actions (README.md,
+   Release environments, step 7).
+2. A ruleset "Require workflows to pass" for pull requests into `main` of
+   this repository that pins `.github/workflows/release-gate-main.yml` on the
+   default branch (better: at a reviewed commit SHA of it, so a later change
+   of `develop` does not change the gate). GitHub runs that pinned file for
+   the release pull request and blocks the merge until its run passed; a
+   branch's own workflow cannot stand in for that result. This is the setting
+   that makes the gate hold against a forged check run.
+
+Where the ruleset "Require workflows to pass" is not available (it is an
+organization ruleset, and not every GitHub plan offers it), the gate does not hold against
+a writer who forges the check run: the person who merges then checks stage 3
+on the head themselves, and the check run is only an aid.
+
+The variable `A38_RELEASE_RECORDERS` is the third admin setting: until an
+admin sets it, no record counts and the gate stays red.
 
 Limits of the gate:
 
-- Forging, the residual gap: the expected source GitHub Actions accepts a
-  check run from any workflow of this repository that has `checks: write`.
-  A person with write access can push a branch with an own workflow (a
-  `push` trigger, or a changed copy dispatched with `--ref`) that writes a
-  `success` check run named `Release gate (main)` on the release head (a pull
-  request's workflow changes take effect before review, CI start rule).
-  Within the reviewed files only `release-gate-main.yml` may write check runs
-  (`test/ci-start-rule.test.js`, rule j), and a dispatch of the gate from
-  another branch judges nothing, but neither binds a branch's own workflow
-  file. The required workflow above runs the default branch's file and closes
-  that only for its own result, not for the check run; the remaining
-  protection is the review of workflow changes and the restriction of write
-  access. The same write access can post a record, which the recorder list
-  limits to named persons.
+- Records: the same write access that can forge a check run can post a
+  record; the recorder variable limits counted records to named persons.
+- Edited records: any poster can keep a kind from passing by posting a record
+  for the head and editing it; a person with write access deletes that
+  comment.
 - Staleness: a `success` stays on its head until the gate runs again: on a
   record comment, a manual run or the next sweep (at most 15 minutes).
 - Evidence of the heavy suite: the gate reads the log line of the app's job

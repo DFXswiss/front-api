@@ -5,11 +5,14 @@
 // against a fake `gh` and checks which check run it writes on the head:
 // success only when the head is this repository's staging, the newest counted
 // release review record and Cloudflare security review record of that head
-// say pass (counted: an unedited comment, not posted through an App, of a
-// human user on the recorder list of the default branch with write access),
-// and the newest completed Full-stack E2E run that resolved front-api to that
-// head succeeded; failure in every other case, an evaluation error included;
-// nothing for a pull request whose base is not main. The job conditions,
+// say pass (counted: a comment of a human user named in the admin-only
+// variable A38_RELEASE_RECORDERS with write access; no comment naming that
+// kind for the head was edited or posted through an App), and the newest
+// completed Full-stack E2E run that resolved front-api to that head
+// succeeded; failure in every other case, an evaluation error included;
+// nothing for a pull request whose base is not main. A failure also fails the
+// job of a pull_request run (the required workflow's verdict). The gate reads
+// no repository file: the fake gh records any read of one. The job conditions,
 // triggers, the sweep and the groups are checked in test/ci-start-rule.test.js.
 //
 // Run directly, it also proves every condition with a mutation matrix: each
@@ -84,24 +87,39 @@ const CASES = [
   { name: 'all three conditions on the head pass', comments: ALL(), runs: [run()], expect: SUCCESS, summary: /release review pass, Cloudflare security review pass, Full-stack E2E https:\/\/github\.com\/DFXswiss\/app\/actions\/runs\/9001/ },
   // only a human GitHub user (type User) counts: a bot or App record is refused,
   // also with a trusted association and a write permission on file
-  // (on the recorder list, so only the account type decides)
-  { name: 'records of the platform App dfx-agent[bot] are refused', recorders: ['alice', 'dfx-agent[bot]'], comments: [comment(releaseReview(), { association: 'CONTRIBUTOR', login: 'dfx-agent[bot]', type: 'Bot' }), comment(securityReview(), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: no record; Cloudflare security review of a+: no record/ },
-  { name: 'a later App record does not override a human pass', recorders: ['alice', 'dfx-agent[bot]'], comments: [...ALL(), comment(releaseReview({ result: 'fail' }), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { alice: PERM.write, 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: SUCCESS },
+  // (a bot login cannot be a recorder at all: it makes the list malformed)
+  { name: 'records of the platform App dfx-agent[bot] are refused', recorders: ['alice'], comments: [comment(releaseReview(), { association: 'CONTRIBUTOR', login: 'dfx-agent[bot]', type: 'Bot' }), comment(securityReview(), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: no record; Cloudflare security review of a+: no record/ },
+  { name: 'a later App record does not override a human pass', recorders: ['alice'], comments: [...ALL(), comment(releaseReview({ result: 'fail' }), { association: 'MEMBER', login: 'dfx-agent[bot]', type: 'Bot' })], perms: { alice: PERM.write, 'dfx-agent[bot]': PERM.write }, runs: [run()], expect: SUCCESS },
   { name: 'an Organization account is refused', recorders: ['alice', 'some-org'], comments: [comment(releaseReview(), { login: 'some-org', type: 'Organization' }), comment(securityReview())], perms: { alice: PERM.write, 'some-org': PERM.write }, runs: [run()], expect: FAILURE },
   { name: 'a private member (CONTRIBUTOR) with write counts', recorders: ['bob'], comments: [comment(releaseReview(), { association: 'CONTRIBUTOR', login: 'bob' }), comment(securityReview(), { association: 'CONTRIBUTOR', login: 'bob' })], perms: { bob: PERM.write }, runs: [run()], expect: SUCCESS },
-  // the recorder list of the default branch (.github/release-recorders.json)
-  { name: 'a writer who is not on the recorder list does not count and says why', recorders: ['bob'], comments: ALL(), perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, stdout: /The release-review record of alice does not count: alice is not on \.github\/release-recorders\.json of develop/ },
-  { name: 'the recorder list is matched without case', recorders: ['ALICE'], comments: ALL(), runs: [run()], expect: SUCCESS },
-  { name: 'an empty recorder list lets no record count', recorders: [], comments: ALL(), runs: [run()], expect: FAILURE },
-  { name: 'a missing recorder list lets no record count', recorders: null, comments: ALL(), runs: [run()], expect: FAILURE, stdout: /develop has no \.github\/release-recorders\.json; no release record counts/ },
-  { name: 'a recorder list that is no list lets no record count', recordersRaw: '{"recorders":"alice"}', comments: ALL(), runs: [run()], expect: FAILURE },
-  { name: 'a recorder file that is no JSON fails closed', recordersRaw: 'alice', comments: ALL(), runs: [run()], expect: FAILURE, exit: 1 },
-  { name: 'a recorder list on the pull request head does not count', recorders: [], headRecorders: ['alice'], comments: ALL(), runs: [run()], expect: FAILURE },
-  { name: 'a failed read of the recorder list fails closed', comments: ALL(), runs: [run()], fake: 'recorders-down', expect: FAILURE, exit: 1 },
-  // edited records and records posted through an App
-  { name: 'an edited record does not count (a correction is a new comment)', comments: [comment(releaseReview(), { edited: true }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: no record/ },
-  { name: 'a later new record corrects an edited one', comments: [comment(releaseReview({ result: 'fail' }), { edited: true }), comment(securityReview()), comment(releaseReview())], runs: [run()], expect: SUCCESS },
-  { name: 'a record posted through an App does not count', comments: [comment(releaseReview(), { app: { slug: 'some-app' } }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: no record/ },
+  // the recorders: only the admin-only Actions variable A38_RELEASE_RECORDERS
+  // (default here: ["alice"]); every case also fails when the gate reads any
+  // repository file
+  { name: 'a writer who is not a recorder does not count and says why', recorders: ['bob'], comments: ALL(), perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, stdout: /The release-review record of alice does not count: alice is not in the variable A38_RELEASE_RECORDERS/ },
+  { name: 'the recorders are matched without case', recorders: ['ALICE'], comments: ALL(), runs: [run()], expect: SUCCESS },
+  { name: 'comma-separated recorders count', recordersRaw: ' bob , alice ', comments: ALL(), runs: [run()], expect: SUCCESS },
+  { name: 'a JSON array with spaces counts', recordersRaw: ' [ "bob", "alice" ] ', comments: ALL(), runs: [run()], expect: SUCCESS },
+  { name: 'an empty JSON array lets no record count', recorders: [], comments: ALL(), runs: [run()], expect: FAILURE, stdout: /A38_RELEASE_RECORDERS is unset or empty; no release record counts/ },
+  { name: 'an unset variable lets no record count', recordersRaw: '', comments: ALL(), runs: [run()], expect: FAILURE, stdout: /unset or empty/ },
+  { name: 'a variable of commas only lets no record count', recordersRaw: ' , ,', comments: ALL(), runs: [run()], expect: FAILURE },
+  { name: 'malformed JSON lets no record count', recordersRaw: '["alice"', comments: ALL(), runs: [run()], expect: FAILURE, stdout: /A38_RELEASE_RECORDERS is malformed; no release record counts/ },
+  { name: 'a JSON array with a non-string lets no record count', recordersRaw: '["alice", 7]', comments: ALL(), runs: [run()], expect: FAILURE, stdout: /malformed/ },
+  { name: 'a JSON object lets no record count', recordersRaw: '{"recorders":["alice"]}', comments: ALL(), runs: [run()], expect: FAILURE, stdout: /malformed/ },
+  { name: 'one entry that is no login makes the whole list malformed', recordersRaw: 'alice, bob smith', comments: ALL(), runs: [run()], expect: FAILURE, stdout: /malformed/ },
+  { name: 'a bot login in the list makes it malformed', recordersRaw: 'alice,dfx-agent[bot]', comments: ALL(), runs: [run()], expect: FAILURE, stdout: /malformed/ },
+  { name: 'a recorder file on any branch does not count', recordersRaw: '', recorderFile: ['alice'], comments: ALL(), runs: [run()], expect: FAILURE },
+  // records edited or posted through an App keep their kind from passing
+  { name: 'an edited record fails its kind', comments: [comment(releaseReview(), { edited: true }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record - post a new record comment/ },
+  { name: 'a later new record does not clear an edited one (it must be deleted)', comments: [comment(releaseReview({ result: 'fail' }), { edited: true }), comment(securityReview()), comment(releaseReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  { name: 'an edited security review fails its kind only', comments: [comment(releaseReview()), comment(securityReview(), { edited: true })], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: Cloudflare security review of a+: edited record - post a new record comment/ },
+  { name: 'a record posted through an App fails its kind', comments: [comment(releaseReview(), { app: { slug: 'some-app' } }), ...ALL()], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  { name: 'an edited record of a poster who would not count still fails its kind', comments: [comment(releaseReview(), { association: 'NONE', login: 'mallory', edited: true }), ...ALL()], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  { name: 'an edited record of an older head does not matter', comments: [comment(releaseReview({ head: OTHER }), { edited: true }), ...ALL()], runs: [run()], expect: SUCCESS },
+  { name: 'an edited comment without a record does not matter', comments: [comment('looks good', { edited: true }), ...ALL()], runs: [run()], expect: SUCCESS },
+  // the pull_request run carries the verdict in its own result
+  { name: 'a failing pull_request run fails its job', event: 'pull_request', comments: [comment(securityReview())], runs: [run()], expect: FAILURE, exit: 1 },
+  { name: 'a passing pull_request run passes its job', event: 'pull_request', comments: ALL(), runs: [run()], expect: SUCCESS },
+  { name: 'a failing sweep run ends green (the verdict is the check run)', event: 'schedule', comments: [comment(securityReview())], runs: [run()], expect: FAILURE },
   { name: 'a maintainer counts', comments: ALL(), perms: { alice: PERM.maintain }, runs: [run()], expect: SUCCESS },
   { name: 'an admin counts', comments: ALL(), perms: { alice: PERM.admin }, runs: [run()], expect: SUCCESS },
   { name: 'spaced record JSON counts', comments: [comment(releaseReview().replace('{"kind":', '{ "kind": ')), comment(securityReview())], runs: [run()], expect: SUCCESS },
@@ -122,8 +140,8 @@ const CASES = [
   // who may post a record
   { name: 'a recorder with read permission does not count and says why', recorders: ['alice', 'carol'], comments: [comment(releaseReview(), { login: 'carol' }), comment(securityReview())], perms: { alice: PERM.write, carol: PERM.read }, runs: [run()], expect: FAILURE, stdout: /The release-review record of carol has no write, maintain or admin permission behind it/ },
   { name: 'an author association NONE does not count', comments: [comment(releaseReview(), { association: 'NONE' }), comment(securityReview())], runs: [run()], expect: FAILURE },
-  { name: 'another App does not count', recorders: ['alice', 'other-app[bot]'], comments: [comment(releaseReview(), { association: 'NONE', login: 'other-app[bot]', type: 'Bot' }), comment(securityReview())], runs: [run()], expect: FAILURE },
-  ...['github-actions[bot]', 'renovate[bot]', 'dependabot[bot]'].map((login) => ({ name: `${login} with association MEMBER does not count`, recorders: ['alice', login], comments: [comment(releaseReview(), { login, type: 'Bot' }), comment(securityReview())], perms: { alice: PERM.write, [login]: PERM.write }, runs: [run()], expect: FAILURE })),
+  { name: 'another App does not count', recorders: ['alice'], comments: [comment(releaseReview(), { association: 'NONE', login: 'other-app[bot]', type: 'Bot' }), comment(securityReview())], runs: [run()], expect: FAILURE },
+  ...['github-actions[bot]', 'renovate[bot]', 'dependabot[bot]'].map((login) => ({ name: `${login} with association MEMBER does not count`, recorders: ['alice'], comments: [comment(releaseReview(), { login, type: 'Bot' }), comment(securityReview())], perms: { alice: PERM.write, [login]: PERM.write }, runs: [run()], expect: FAILURE })),
   { name: 'a failed permission read fails closed', recorders: ['alice', 'ghost'], comments: [comment(releaseReview(), { login: 'ghost' }), comment(securityReview())], perms: { alice: PERM.write }, runs: [run()], expect: FAILURE, exit: 1, summary: /stopped with exit/ },
   // the record format
   { name: 'a record without the marker does not count', comments: [comment(releaseReview().replace(MARKER, 'A38-RELEASE:v1')), comment(securityReview())], runs: [run()], expect: FAILURE },
@@ -190,15 +208,12 @@ case "$method:$path" in
     login=\${login%/permission}
     [ -f "$FAKE_DIR/perm-$login.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
     out "$FAKE_DIR/perm-$login.json" ;;
-  GET:repos/DFXswiss/front-api) echo '{"default_branch":"develop"}' >"$FAKE_DIR/repo.json"; out "$FAKE_DIR/repo.json" ;;
-  # the recorder list: of the default branch, or (any other ref or none) of the head
-  GET:"repos/DFXswiss/front-api/contents/.github/release-recorders.json?ref=develop")
-    [ "\${FAKE_MODE:-}" != recorders-down ] || { echo 'gh: Server Error (HTTP 500)' >&2; exit 1; }
-    [ -f "$FAKE_DIR/recorders.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
-    out "$FAKE_DIR/recorders.json" ;;
-  GET:repos/DFXswiss/front-api/contents/.github/release-recorders.json*)
-    [ -f "$FAKE_DIR/recorders-head.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
-    out "$FAKE_DIR/recorders-head.json" ;;
+  # any repository file, of any branch: served (a recorder list where a case
+  # has one), and every read is recorded, since the gate must read none
+  GET:repos/DFXswiss/front-api/contents/*)
+    printf '%s\\n' "$path" >>"$FAKE_DIR/contents.log"
+    [ -f "$FAKE_DIR/recorder-file.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    out "$FAKE_DIR/recorder-file.json" ;;
   GET:repos/DFXswiss/front-api/commits/$FAKE_HEAD) echo '{"commit":{"committer":{"date":"2026-12-12T09:00:00Z"}}}' >"$FAKE_DIR/commit.json"; out "$FAKE_DIR/commit.json" ;;
   GET:"repos/DFXswiss/app/actions/workflows/full-stack-e2e.yml/runs?event=workflow_dispatch&status=completed&created=%3E%3D2026-12-12T09:00:00Z&per_page=30")
     [ "\${FAKE_MODE:-}" != runs-down ] || { echo 'gh: Server Error (HTTP 500)' >&2; exit 1; }
@@ -235,13 +250,14 @@ function runCases(workflowText) {
     for (const [login, answer] of Object.entries(c.perms ?? { alice: PERM.write })) {
       fs.writeFileSync(path.join(fake, `perm-${login}.json`), JSON.stringify(answer));
     }
-    // the recorder list of the default branch (default: alice; null: no file;
-    // recordersRaw: the file text as is) and, where a case sets it, of the head;
-    // the contents API answers base64 with line breaks, like GitHub
-    const encode = (text) => JSON.stringify({ encoding: 'base64', content: Buffer.from(text).toString('base64').replace(/(.{60})/g, '$1\n') });
-    const recorders = c.recordersRaw ?? (c.recorders === null ? null : JSON.stringify({ recorders: c.recorders ?? ['alice'] }));
-    if (recorders !== null) fs.writeFileSync(path.join(fake, 'recorders.json'), encode(recorders));
-    if (c.headRecorders) fs.writeFileSync(path.join(fake, 'recorders-head.json'), encode(JSON.stringify({ recorders: c.headRecorders })));
+    // the variable A38_RELEASE_RECORDERS (default: ["alice"]; recordersRaw: the
+    // value as is) and, where a case sets it, a recorder file in the repository,
+    // which must never count; the contents API answers base64 like GitHub
+    const recorders = c.recordersRaw ?? JSON.stringify(c.recorders ?? ['alice']);
+    if (c.recorderFile) {
+      const content = Buffer.from(JSON.stringify({ recorders: c.recorderFile })).toString('base64').replace(/(.{60})/g, '$1\n');
+      fs.writeFileSync(path.join(fake, 'recorder-file.json'), JSON.stringify({ encoding: 'base64', content }));
+    }
     // like GitHub's filter status=completed, the list holds runs of every
     // conclusion, in the order a case gives
     fs.writeFileSync(path.join(fake, 'runs.json'), JSON.stringify({ workflow_runs: c.runs.map((r) => r.run) }));
@@ -259,10 +275,11 @@ function runCases(workflowText) {
         GH_TOKEN: 'x',
         REPO,
         PR: c.prNumber ?? '5',
+        EVENT_NAME: c.event ?? 'issue_comment',
         CHECK_NAME: env.CHECK_NAME,
+        RECORDERS: recorders,
         E2E_REPO: env.E2E_REPO,
         E2E_WORKFLOW: env.E2E_WORKFLOW,
-        RECORDERS_FILE: env.RECORDERS_FILE,
       },
     });
     const read = (f) => (fs.existsSync(path.join(fake, f)) ? fs.readFileSync(path.join(fake, f), 'utf8').trim() : '');
@@ -272,6 +289,8 @@ function runCases(workflowText) {
     const why = `(exit ${result.status}; ${result.stderr.trim().split('\n').slice(-2).join(' | ')})`;
     if (result.status !== exit) failures.push(`${c.name}: exit ${result.status}, expected ${exit} ${why}`);
     if (c.stdout && !c.stdout.test(result.stdout)) failures.push(`${c.name}: output lacks ${c.stdout}`);
+    // the recorders come only from the variable: the gate reads no repository file
+    if (read('contents.log')) failures.push(`${c.name}: the gate read a repository file (${read('contents.log')})`);
     if (c.expect === null) {
       if (created || patches.length > 0) failures.push(`${c.name}: wrote a check run, expected none`);
     } else {
@@ -297,16 +316,25 @@ const MUTATIONS = [
   { id: 'no-release-review', from: 'if [ "$release_review" != "pass" ]; then', to: 'if false; then' },
   { id: 'no-security-review', from: 'if [ "$security_review" != "pass" ]; then', to: 'if false; then' },
   { id: 'no-heavy-suite', from: 'missing+=("Full-stack E2E of ${E2E_REPO} with front-api at ${head_sha}: no completed run")', to: 'true' },
-  // the recorder list of the default branch
+  // the recorders of the admin-only variable
   { id: 'recorders-any', from: 'if [[ "$recorders" != *" ${login,,} "* ]]; then', to: 'if false; then' },
   { id: 'recorders-empty-open', from: 'if [[ "$recorders" != *" ${login,,} "* ]]; then', to: 'if [ "$recorders" != " " ] && [[ "$recorders" != *" ${login,,} "* ]]; then' },
   { id: 'recorders-case-sensitive', from: 'recorders="${recorders}${recorder,,} "', to: 'recorders="${recorders}${recorder} "' },
-  { id: 'recorders-from-head', from: '?ref=${default_branch}"', to: '"' },
-  { id: 'recorders-read-error-ignored', from: '            cat "$workdir/recorders.err" >&2\n            exit 1\n', to: '            true\n' },
-  // edited records and records posted through an App
-  { id: 'record-edited-counts', from: 'select(.updated_at == .created_at and ', to: 'select(' },
-  { id: 'record-app-posted-counts', from: ' and .performed_via_github_app == null)', to: ')' },
-  { id: 'record-any-head', from: '[ "$head" = "$head_sha" ] || continue', to: 'true' },
+  { id: 'recorders-from-file', from: '          recorders=" "\n          login_re=', to: '          RECORDERS=$(gh api "repos/${REPO}/contents/.github/release-recorders.json" --jq .content | base64 -d | jq -c .recorders)\n          recorders=" "\n          login_re=' },
+  { id: 'recorders-malformed-partial', from: '              valid=""\n              break\n', to: '              continue\n' },
+  { id: 'recorders-no-login-check', from: 'if ! [[ "$recorder" =~ $login_re ]]; then', to: 'if false; then' },
+  { id: 'recorders-json-any-entry', from: ' and all(.[]; type == "string")', to: '' },
+  // a record comment edited or posted through an App fails its kind
+  { id: 'taint-ignored-release', from: 'if [ -n "$release_tainted" ]; then', to: 'if false; then' },
+  { id: 'taint-ignored-security', from: 'if [ -n "$security_tainted" ]; then', to: 'if false; then' },
+  { id: 'taint-no-edit-check', from: '.updated_at != .created_at or ', to: '' },
+  { id: 'taint-no-app-check', from: ' or .performed_via_github_app != null', to: '' },
+  { id: 'taint-any-head', from: '            [ "$head" = "$head_sha" ] || continue\n            case "$kind" in\n              release-review) release_tainted=yes ;;', to: '            case "$kind" in\n              release-review) release_tainted=yes ;;' },
+  { id: 'taint-counted-posters-only', from: '            | select(.updated_at != .created_at or', to: '            | select(.author_association != "NONE")\n            | select(.updated_at != .created_at or' },
+  // the pull_request run carries the verdict; the other runs end green
+  { id: 'pr-failure-green', from: '          if [ "$EVENT_NAME" = "pull_request" ]; then\n            exit 1\n          fi\n', to: '' },
+  { id: 'every-failure-red', from: 'if [ "$EVENT_NAME" = "pull_request" ]; then\n            exit 1', to: 'if true; then\n            exit 1' },
+  { id: 'record-any-head', from: '            [ "$head" = "$head_sha" ] || continue\n            if [[ "$recorders"', to: '            if [[ "$recorders"' },
   { id: 'record-any-association', from: ' and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR"))', to: ')' },
   { id: 'record-bot-counts', from: 'select(.user.type == "User" and ', to: 'select((.user.type == "User" or .user.type == "Bot") and ' },
   { id: 'record-app-allowlisted', from: 'select(.user.type == "User" and ', to: 'select((.user.type == "User" or .user.login == "dfx-agent[bot]") and ' },

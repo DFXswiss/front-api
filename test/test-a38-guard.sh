@@ -243,12 +243,19 @@ if grep -Eq 'gh (workflow|run) ' "$gate_wf"; then
   fail "release_gate_main: the release gate must start no workflow run; the heavy suite stays a manual start"
 fi
 grep -Fq '## Test and review protocol (A38)' "$contrib" || fail "release_gate_main: CONTRIBUTING must have the section Test and review protocol (A38)"
-# The recorder list: a JSON object with the list recorders (logins); the gate
-# reads it from the default branch only, and an empty list lets no record count.
-recorders_file="$repo_root/.github/release-recorders.json"
-[ -f "$recorders_file" ] || fail "release_gate_main: .github/release-recorders.json is missing"
-jq -e '(keys == ["recorders"]) and (.recorders | type == "array" and all(.[]; type == "string"))' "$recorders_file" >/dev/null || fail "release_gate_main: .github/release-recorders.json must be exactly {\"recorders\": [<logins>]}"
-grep -Fq 'records count only from logins on `.github/release-recorders.json` of the default branch' "$contrib" || fail "release_gate_main: CONTRIBUTING must state the recorder list of the default branch"
+# The recorders come only from the admin-only Actions variable
+# A38_RELEASE_RECORDERS: no recorder file in the repository (develop can be
+# changed by pull requests of agents), and the gate reads no file for them.
+if [ -e "$repo_root/.github/release-recorders.json" ]; then
+  fail "release_gate_main: .github/release-recorders.json must not exist; the recorders are the Actions variable A38_RELEASE_RECORDERS"
+fi
+if grep -Eq 'release-recorders|contents/' "$gate_wf"; then
+  fail "release_gate_main: the release gate must read no repository file for its recorders"
+fi
+grep -Fxq '          RECORDERS: ${{ vars.A38_RELEASE_RECORDERS }}' "$gate_wf" || fail "release_gate_main: the recorders must come from vars.A38_RELEASE_RECORDERS"
+grep -Fq 'records count only from logins in the Actions repository variable `A38_RELEASE_RECORDERS`' "$contrib" || fail "release_gate_main: CONTRIBUTING must state the recorder variable"
+grep -Fq 'Admin settings, both required:' "$contrib" || fail "release_gate_main: CONTRIBUTING must name the required admin settings"
+grep -Fq 'the gate does not hold against' "$contrib" || fail "release_gate_main: CONTRIBUTING must state where the gate does not hold"
 grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the release review record"
 grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the Cloudflare security review record"
 grep -Fq 'gh workflow run release-gate-main.yml -f pr=<number>' "$contrib" || fail "release_gate_main: CONTRIBUTING must name the manual run of the release gate"

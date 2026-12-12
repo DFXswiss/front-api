@@ -463,7 +463,7 @@ const RELEASE_GATE_IF = [
   "(github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')",
   "|| (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')",
   "|| (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))",
-  `|| (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '${RELEASE_RECORD_MARKER}') || contains(github.event.changes.body.from, '${RELEASE_RECORD_MARKER}')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))`,
+  `|| (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '${RELEASE_RECORD_MARKER}') || contains(github.event.changes.body.from, 'A38-RELEASE-RECORD:v1')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))`,
 ].join(' ');
 // One pull request per matrix entry, for every trigger; job level, one queue
 // per pull request number, never cancelling a run in progress.
@@ -475,8 +475,10 @@ const RELEASE_GATE_STEP_ENV = {
   GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}',
   REPO: '${{ github.repository }}',
   PR: '${{ matrix.pr }}',
+  EVENT_NAME: '${{ github.event_name }}',
   CHECK_NAME: RELEASE_GATE_CHECK,
-  RECORDERS_FILE: '.github/release-recorders.json',
+  // the recorders: only the admin-only Actions repository variable, no file
+  RECORDERS: '${{ vars.A38_RELEASE_RECORDERS }}',
   E2E_REPO: 'DFXswiss/app',
   E2E_WORKFLOW: 'full-stack-e2e.yml',
 };
@@ -1819,6 +1821,9 @@ const MUTATIONS = [
   { id: 'rg-dispatch-any-ref', file: RELEASE_GATE_FILE, from: " && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))", to: ')', rule: 'c' },
   { id: 'cond-rg-dispatch-any-ref', file: RELEASE_GATE_FILE, from: " && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))", to: ')', cond: true },
   { id: 'cond-rg-dispatch-any-branch', file: RELEASE_GATE_FILE, from: "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", to: "contains(github.ref, github.event.repository.default_branch)", cond: true },
+  { id: 'cond-rg-edited-out-full-marker', file: RELEASE_GATE_FILE, from: "contains(github.event.changes.body.from, 'A38-RELEASE-RECORD:v1')", to: "contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 ')", cond: true },
+  { id: 'rg-edited-out-ignored', file: RELEASE_GATE_FILE, from: " || contains(github.event.changes.body.from, 'A38-RELEASE-RECORD:v1')", to: '', rule: 'c' },
+  { id: 'rg-recorders-from-file', file: RELEASE_GATE_FILE, from: '          RECORDERS: ${{ vars.A38_RELEASE_RECORDERS }}\n', to: '          RECORDERS: ${{ github.event.repository.default_branch }}\n', rule: 'b' },
   { id: 'cond-rg-sweep-empty', file: RELEASE_GATE_FILE, from: " && needs.release-prs.outputs.prs != '[]'", to: '', cond: true },
   { id: 'cond-rg-sweep-failed', file: RELEASE_GATE_FILE, from: "(needs.release-prs.result == 'success' || needs.release-prs.result == 'skipped')", to: "(needs.release-prs.result != 'cancelled')", cond: true },
   { id: 'cond-rg-not-cancelled', file: RELEASE_GATE_FILE, from: '!cancelled() && ', to: '', cond: true },
@@ -2119,6 +2124,9 @@ const CONDITION_CASES = [
       ['a Review 1 comment is skipped', commentEvent(reviewBody()), false],
       ['a plain comment is skipped', commentEvent('ship it'), false],
       ['a record edited away runs (its old text had the marker)', edited('withdrawn', rec)],
+      // the old text needs only the marker name, not the full comment syntax
+      ['a marker edited out runs (its old text named A38-RELEASE-RECORD:v1 in another form)', edited('withdrawn', 'A38-RELEASE-RECORD:v1{"kind":"release-review"}')],
+      ['a broken marker edited out runs', edited('withdrawn', '<!--A38-RELEASE-RECORD:v1 {} -->')],
       ['an edit of a plain comment is skipped', edited('ship it now', 'ship it'), false],
       ['a push is skipped', pushEvent('main'), false],
     ].map(([name, context, expected = true]) => [RELEASE_GATE_FILE, 'release-gate', name, withNeeds(context), expected])];
