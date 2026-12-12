@@ -459,8 +459,9 @@ fi
 # text. Add the hash of a new private repository here.
 # The one exception is the section of CONTRIBUTING.md on internal content,
 # found by the hash of its heading line: the owner allows exactly that section
-# to name one private repository. Its lines, up to the next heading, are not
-# checked; a second section with that heading is a finding.
+# to name one private repository. In its lines, up to the next heading, only
+# that repository (also by hash) is not a finding; every other check stays. A
+# second section with that heading is a finding.
 private_names=$(cd "$repo_root" && node -e '
   const fs = require("fs");
   const path = require("path");
@@ -497,8 +498,10 @@ private_names=$(cd "$repo_root" && node -e '
   walk(".github");
   walk("docs");
   walk("test");
-  // the heading line of the one allowed section, compared by hash
+  // the heading line of the one allowed section, and the one private
+  // repository that section may name, compared by hash
   const allowedHeading = "d82e7609cc929b92309c913760f39a41474fa3dfe9d1ea0ff5329b0e008977aa";
+  const allowedRepo = "524c92fed80e9a34276dd4508e3777910a82336e03978929a2207362f3fc9ffb";
   const out = [];
   for (const f of files) {
     if (!fs.existsSync(f)) continue;
@@ -512,14 +515,15 @@ private_names=$(cd "$repo_root" && node -e '
         if (allowedSeen > 1) out.push(`${f}:${i + 1}`);
         else inAllowed = true;
       }
-      if (inAllowed) return;
+      // inside the allowed section only the allowed repository is skipped
+      const isPrivate = (h) => hashes.has(h) && !(inAllowed && h === allowedRepo);
       // every word, and every pair of words joined by one slash (owner/name,
       // also inside a URL such as github.com/<owner>/<name>.git)
       const words = [...line.matchAll(/[A-Za-z0-9_.-]+/g)].map((m) => ({ text: m[0].replace(/\.git$/, "").replace(/[.]+$/, ""), start: m.index, end: m.index + m[0].length }));
       words.forEach((w, k) => {
-        if (hashes.has(sha(w.text))) out.push(`${f}:${i + 1}`);
+        if (isPrivate(sha(w.text))) out.push(`${f}:${i + 1}`);
         const next = words[k + 1];
-        if (next && line[w.end] === "/" && next.start === w.end + 1 && hashes.has(sha(`${w.text}/${next.text}`))) out.push(`${f}:${i + 1}`);
+        if (next && line[w.end] === "/" && next.start === w.end + 1 && isPrivate(sha(`${w.text}/${next.text}`))) out.push(`${f}:${i + 1}`);
       });
       // a bare private repository name in a review or repository reference:
       // the word before such a noun, compared by hash
