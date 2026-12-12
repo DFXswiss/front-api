@@ -457,6 +457,10 @@ fi
 # organisation that has only private repositories, and of bare repository
 # names used in review references; so this check names none of them in clear
 # text. Add the hash of a new private repository here.
+# The one exception is the section of CONTRIBUTING.md on internal content,
+# found by the hash of its heading line: the owner allows exactly that section
+# to name one private repository. Its lines, up to the next heading, are not
+# checked; a second section with that heading is a finding.
 private_names=$(cd "$repo_root" && node -e '
   const fs = require("fs");
   const path = require("path");
@@ -493,11 +497,22 @@ private_names=$(cd "$repo_root" && node -e '
   walk(".github");
   walk("docs");
   walk("test");
+  // the heading line of the one allowed section, compared by hash
+  const allowedHeading = "d82e7609cc929b92309c913760f39a41474fa3dfe9d1ea0ff5329b0e008977aa";
   const out = [];
   for (const f of files) {
     if (!fs.existsSync(f)) continue;
     const lines = fs.readFileSync(f, "utf8").split("\n");
+    let inAllowed = false;
+    let allowedSeen = 0;
     lines.forEach((line, i) => {
+      if (/^#/.test(line)) inAllowed = false;
+      if (f === "CONTRIBUTING.md" && sha(line) === allowedHeading) {
+        allowedSeen += 1;
+        if (allowedSeen > 1) out.push(`${f}:${i + 1}`);
+        else inAllowed = true;
+      }
+      if (inAllowed) return;
       // every word, and every pair of words joined by one slash (owner/name,
       // also inside a URL such as github.com/<owner>/<name>.git)
       const words = [...line.matchAll(/[A-Za-z0-9_.-]+/g)].map((m) => ({ text: m[0].replace(/\.git$/, "").replace(/[.]+$/, ""), start: m.index, end: m.index + m[0].length }));
