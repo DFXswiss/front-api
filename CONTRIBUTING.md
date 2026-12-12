@@ -559,15 +559,20 @@ A record counts only when all of these hold:
   it, as the gate `ci after review 1` does).
 
 For each kind the newest counted record that names the head decides; only
-`pass` passes. A comment of a listed recorder (`A38_RELEASE_RECORDERS`) whose
-record names a kind for this head and that was edited (`updated_at` differs
-from `created_at`) or posted through an App (`performed_via_github_app` is
-set) keeps that kind from passing: "edited record - post a new record
-comment". A correction is a new comment, and the edited or App-posted one is
-deleted. An edited or App-posted record of anyone else neither counts nor
-blocks: the repository is public, and a stranger must not be able to block a
-release by posting and editing a record. The record states the poster's
-result of that review; the gate does not judge the review's content.
+`pass` passes. The gate reads the comments in their order (time, then id).
+Any comment of a listed recorder (`A38_RELEASE_RECORDERS`) on the release
+pull request that was edited (`updated_at` differs from `created_at`) or
+posted through an App (`performed_via_github_app` is set) blocks both kinds,
+whatever it shows now: the API cannot show the old body, so an edit may have
+removed or broken a newer `fail` record, and an older `pass` must not count
+again. The failure reads "edited record - post a new record comment". A
+block of a kind is cleared by a newer clean record of that kind (unedited,
+not posted through an App, counted as above, naming this head), so the
+correction is a new record comment of each kind. Comments of anyone else
+neither count nor block: the repository is public, and a stranger must not
+be able to block a release by posting and editing a comment. The record
+states the poster's result of that review; the gate does not judge the
+review's content.
 
 **The release gate.** `Release gate (main)` (`release-gate-main.yml`) judges
 stage 3 on the head and writes the check run `Release gate (main)` on that
@@ -635,9 +640,15 @@ Limits of the gate:
 
 - Records: the same write access that can forge a check run can post a
   record; the recorder variable limits counted records to named persons.
-- Edited records: only a listed recorder's edited or App-posted record keeps a
-  kind from passing, until that recorder or a person with write access
-  deletes the comment; a stranger's records never block.
+- Edited comments: any edited or App-posted comment of a listed recorder
+  blocks both kinds until a newer clean record of each kind follows; a
+  stranger's comments never block.
+- Deleted records, a residual gap: a deleted comment leaves no trace in the
+  API. Whoever holds a token that may delete issue comments of this
+  repository (`issues: write`, also a workflow on a pushed branch) can delete
+  a newer `fail` record, and then an older `pass` of that kind counts again.
+  The gate cannot detect that; only the restriction of write access and of
+  workflow changes (CI start rule) limits it.
 - Staleness: a `success` stays on its head until the gate runs again: on a
   record comment, a manual run or the next sweep (at most 15 minutes).
 - Evidence of the heavy suite: the gate reads, from the log of the app's job

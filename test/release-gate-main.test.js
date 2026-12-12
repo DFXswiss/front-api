@@ -40,7 +40,9 @@ const securityReview = (o) => record('cloudflare-security-review', o);
 let nextId = 100;
 const comment = (body, { association = 'MEMBER', login = 'alice', type = 'User', created = null, edited = false, app = null } = {}) => {
   nextId += 1;
-  const createdAt = created ?? `2026-12-12T10:${String(nextId % 60).padStart(2, '0')}:00Z`;
+  // strictly increasing with the id (one second per comment from 10:00), so
+  // the list order of a case is its time order unless a case sets `created`
+  const createdAt = created ?? new Date(Date.UTC(2026, 11, 12, 10, 0, 0) + nextId * 1000).toISOString().replace('.000Z', 'Z');
   return {
     id: nextId,
     body,
@@ -121,11 +123,28 @@ const CASES = [
   { name: 'one entry that is no login makes the whole list malformed', recordersRaw: 'alice, bob smith', comments: ALL(), runs: [run()], expect: FAILURE, stdout: /malformed/ },
   { name: 'a bot login in the list makes it malformed', recordersRaw: 'alice,dfx-agent[bot]', comments: ALL(), runs: [run()], expect: FAILURE, stdout: /malformed/ },
   { name: 'a recorder file on any branch does not count', recordersRaw: '', recorderFile: ['alice'], comments: ALL(), runs: [run()], expect: FAILURE },
-  // records edited or posted through an App keep their kind from passing
-  { name: 'an edited record fails its kind', comments: [comment(releaseReview(), { edited: true }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record - post a new record comment/ },
-  { name: 'a later new record does not clear an edited one (it must be deleted)', comments: [comment(releaseReview({ result: 'fail' }), { edited: true }), comment(securityReview()), comment(releaseReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
-  { name: 'an edited security review fails its kind only', comments: [comment(releaseReview()), comment(securityReview(), { edited: true })], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: Cloudflare security review of a+: edited record - post a new record comment/ },
-  { name: 'a record posted through an App fails its kind', comments: [comment(releaseReview(), { app: { slug: 'some-app' } }), ...ALL()], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  // any edited or App-posted comment of a listed recorder blocks both kinds
+  // (the API cannot show the old body); a newer clean record of a kind from a
+  // listed recorder clears that kind
+  { name: 'an edited record blocks its kind until a newer clean record', comments: [comment(releaseReview(), { edited: true }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: edited record - post a new record comment; $/ },
+  { name: 'a later clean record clears the block of an edited one', comments: [comment(releaseReview({ result: 'fail' }), { edited: true }), comment(securityReview()), comment(releaseReview())], runs: [run()], expect: SUCCESS },
+  { name: 'an edited comment blocks both kinds', comments: [comment(releaseReview()), comment(securityReview(), { edited: true })], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record - post a new record comment; Cloudflare security review of a+: edited record - post a new record comment/ },
+  { name: "a recorder's newer fail edited so its marker is gone does not let an older pass count", comments: [...ALL(), comment('Release record withdrawn', { edited: true })], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record.*Cloudflare security review of a+: edited record/ },
+  { name: "a recorder's newer fail edited so its marker is broken does not let an older pass count", comments: [...ALL(), comment(releaseReview({ result: 'fail' }).replace('"result"', 'result'), { edited: true })], runs: [run()], expect: FAILURE },
+  { name: 'an edited comment without a visible record blocks both kinds', comments: [...ALL(), comment('looks good', { edited: true })], runs: [run()], expect: FAILURE },
+  { name: 'an edited record of an older head blocks both kinds (the old body is unknown)', comments: [...ALL(), comment(releaseReview({ head: OTHER }), { edited: true })], runs: [run()], expect: FAILURE },
+  { name: 'a record posted through an App blocks both kinds', comments: [...ALL(), comment(releaseReview(), { app: { slug: 'some-app' } })], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record.*Cloudflare security review of a+: edited record/ },
+  { name: 'clean records of both kinds after the block clear it', comments: [comment('looks good', { edited: true }), ...ALL()], runs: [run()], expect: SUCCESS },
+  { name: 'clean records clear a block of an App-posted comment', comments: [comment(releaseReview(), { app: { slug: 'some-app' } }), ...ALL()], runs: [run()], expect: SUCCESS },
+  { name: 'a newer clean release review clears only its kind', comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview())], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: Cloudflare security review of a+: edited record - post a new record comment; $/ },
+  { name: 'a newer clean security review clears only its kind', comments: [...ALL(), comment('x', { edited: true }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: edited record - post a new record comment; $/ },
+  { name: 'a newer clean fail record clears the block and fails its kind', comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview({ result: 'fail' })), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: fail; $/ },
+  { name: 'a clean record of an older head does not clear the block', comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview({ head: OTHER })), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  { name: "a clean record of an unlisted writer does not clear the block", comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview(), { login: 'carol' }), comment(securityReview())], perms: { alice: PERM.write, carol: PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  { name: 'a clean record of a listed recorder without write access does not clear the block', recorders: ['alice', 'carol'], comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview(), { login: 'carol' }), comment(securityReview())], perms: { alice: PERM.write, carol: PERM.read }, runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  { name: 'a clean record of a listed Organization account does not clear the block', recorders: ['alice', 'some-org'], comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview(), { login: 'some-org', type: 'Organization' }), comment(securityReview())], perms: { alice: PERM.write, 'some-org': PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  { name: 'a clean record with association NONE does not clear the block', comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview(), { association: 'NONE' }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
+  { name: 'the block follows the comment order by time, not the list order', comments: [comment('x', { edited: true, created: '2026-12-12T12:00:00Z' }), ...ALL()], runs: [run()], expect: FAILURE },
   // only a listed recorder's edited or App-posted record blocks: a stranger on
   // the public repository cannot block a release by posting and editing one
   { name: "a stranger's edited record does not block", comments: [comment(releaseReview(), { association: 'NONE', login: 'mallory', edited: true }), ...ALL()], runs: [run()], expect: SUCCESS },
@@ -375,29 +394,33 @@ const MUTATIONS = [
   { id: 'recorders-malformed-partial', from: '              valid=""\n              break\n', to: '              continue\n' },
   { id: 'recorders-no-login-check', from: 'if ! [[ "$recorder" =~ $login_re ]]; then', to: 'if false; then' },
   { id: 'recorders-json-any-entry', from: ' and all(.[]; type == "string")', to: '' },
-  // a record comment edited or posted through an App fails its kind
+  // any edited or App-posted comment of a listed recorder blocks both kinds;
+  // a newer clean counted record of a kind clears that kind
   { id: 'taint-ignored-release', from: 'if [ -n "$release_tainted" ]; then', to: 'if false; then' },
   { id: 'taint-ignored-security', from: 'if [ -n "$security_tainted" ]; then', to: 'if false; then' },
-  { id: 'taint-no-edit-check', from: '.updated_at != .created_at or ', to: '' },
-  { id: 'taint-no-app-check', from: ' or .performed_via_github_app != null', to: '' },
-  { id: 'taint-any-head', from: '            [ "$head" = "$head_sha" ] || continue\n            [[ "$recorders" == *" ${login,,} "* ]] || continue\n', to: '            [[ "$recorders" == *" ${login,,} "* ]] || continue\n' },
-  { id: 'taint-any-commenter', from: '            [[ "$recorders" == *" ${login,,} "* ]] || continue\n', to: '' },
-  { id: 'taint-recorders-case-sensitive', from: '[[ "$recorders" == *" ${login,,} "* ]] || continue', to: '[[ "$recorders" == *" ${login} "* ]] || continue' },
+  { id: 'taint-no-edit-check', from: '$c.updated_at != $c.created_at or ', to: '' },
+  { id: 'taint-no-app-check', from: ' or $c.performed_via_github_app != null', to: '' },
+  { id: 'taint-release-only', from: '              release_tainted=yes\n              security_tainted=yes\n', to: '              release_tainted=yes\n' },
+  { id: 'taint-security-only', from: '              release_tainted=yes\n              security_tainted=yes\n', to: '              security_tainted=yes\n' },
+  { id: 'taint-record-still-counts', from: '              echo "::notice::A comment of the recorder ${login} was edited or posted through an App; both kinds are blocked until a newer clean record of each follows."\n              continue\n', to: '' },
+  { id: 'taint-not-cleared-release', from: 'release-review) release_review=$result; release_tainted="" ;;', to: 'release-review) release_review=$result ;;' },
+  { id: 'taint-not-cleared-security', from: 'cloudflare-security-review) security_review=$result; security_tainted="" ;;', to: 'cloudflare-security-review) security_review=$result ;;' },
+  { id: 'taint-cleared-by-any-kind', from: 'release-review) release_review=$result; release_tainted="" ;;', to: 'release-review) release_review=$result; release_tainted=""; security_tainted="" ;;' },
+  { id: 'taint-any-commenter', from: '              continue\n            fi\n            if [ "$state" = "tainted" ]; then', to: '            fi\n            if [ "$state" = "tainted" ]; then' },
   // the pull_request run carries the verdict; the other runs end green
   { id: 'pr-failure-green', from: '          if [ "$EVENT_NAME" = "pull_request" ]; then\n            exit 1\n          fi\n', to: '' },
   { id: 'every-failure-red', from: 'if [ "$EVENT_NAME" = "pull_request" ]; then\n            exit 1', to: 'if true; then\n            exit 1' },
-  { id: 'record-any-head', from: '            [ "$head" = "$head_sha" ] || continue\n            if [[ "$recorders"', to: '            if [[ "$recorders"' },
-  { id: 'record-any-association', from: ' and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR"))', to: ')' },
-  { id: 'record-bot-counts', from: 'select(.user.type == "User" and ', to: 'select((.user.type == "User" or .user.type == "Bot") and ' },
-  { id: 'record-app-allowlisted', from: 'select(.user.type == "User" and ', to: 'select((.user.type == "User" or .user.login == "dfx-agent[bot]") and ' },
-  { id: 'record-not-bot-only', from: 'select(.user.type == "User" and ', to: 'select(.user.type != "Bot" and ' },
+  { id: 'record-any-head', from: '            [ "$head" = "$head_sha" ] || continue\n            [ "$user_type" = "User" ] || continue\n', to: '            [ "$user_type" = "User" ] || continue\n' },
+  { id: 'record-any-association', from: '              OWNER | MEMBER | COLLABORATOR | CONTRIBUTOR) ;;\n              *) continue ;;\n', to: '              *) ;;\n' },
+  { id: 'record-any-account-type', from: '            [ "$user_type" = "User" ] || continue\n', to: '' },
+  { id: 'record-not-bot-only', from: '[ "$user_type" = "User" ] || continue', to: '[ "$user_type" != "Bot" ] || continue' },
   { id: 'record-no-permission-read', from: '[ "$permission" -eq 0 ]', to: 'false' },
   { id: 'record-read-permission-counts', from: 'select(. == "admin" or . == "maintain" or . == "write")', to: 'select(. != "none")' },
-  { id: 'record-first-wins', from: 'release-review) release_review=$result ;;', to: 'release-review) release_review=${release_review:-$result} ;;' },
+  { id: 'record-first-wins', from: 'release-review) release_review=$result; release_tainted="" ;;', to: 'release-review) release_review=${release_review:-$result}; release_tainted="" ;;' },
   { id: 'record-list-order', from: 'sort_by(.created_at, .id) | .[]', to: '.[]' },
-  { id: 'record-several-markers', from: 'select(length == 1)', to: 'select(length >= 1)' },
-  { id: 'record-extra-keys', from: ' and (keys == ["head", "kind", "result"])', to: '' },
-  { id: 'record-any-kind', from: 'cloudflare-security-review) security_review=$result ;;', to: '*) security_review=$result ;;' },
+  { id: 'record-several-markers', from: 'if ($m | length) == 1 then', to: 'if ($m | length) >= 1 then' },
+  { id: 'record-extra-keys', from: ' and ($r | keys) == ["head", "kind", "result"]', to: '' },
+  { id: 'record-any-kind', from: 'cloudflare-security-review) security_review=$result; security_tainted="" ;;', to: '*) security_review=$result; security_tainted="" ;;' },
   { id: 'record-pass-like', from: 'if [ "$release_review" != "pass" ]; then', to: 'if [[ "$release_review" != pass* ]]; then' },
   { id: 'e2e-any-front-api', from: 'front-api ${head_sha}\\$', to: 'front-api [0-9a-f]{40}\\$' },
   { id: 'e2e-any-conclusion', from: 'elif [ "$e2e_conclusion" != "success" ]; then', to: 'elif false; then' },

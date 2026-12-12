@@ -210,55 +210,60 @@ jobs:
           elif [ "$recorders" = " " ]; then
             echo "::notice::The variable A38_RELEASE_RECORDERS is unset or empty; no release record counts."
           fi
-          # 2. The records: the newest counted record of each kind for this
-          #    head decides. A record counts when its comment holds exactly one
-          #    marker with exactly the keys kind, head and result and its
-          #    poster is a human GitHub user (type User; no bot or App counts)
-          #    on the recorder list with write, maintain or admin permission.
-          #    Only the result "pass" passes; any other value of the newest
-          #    record fails the condition. A comment of a listed recorder that
-          #    names a kind for this head and was edited or posted through an
-          #    App keeps that kind from passing (a correction is a new comment;
-          #    the edited one must go). Comments of anyone else never block:
-          #    the repository is public, and a stranger could otherwise block
-          #    a release by posting and editing a record.
+          # 2. The records, in the order of the comments (created_at, id). Only
+          #    comments of listed recorders matter; anyone else's comments
+          #    neither count nor block (the repository is public).
+          #    - A listed recorder's comment that was edited (updated_at differs
+          #      from created_at) or posted through an App blocks both kinds,
+          #      whatever it shows now: the API cannot show the old body, so an
+          #      edit may have removed or broken a newer fail record.
+          #    - A clean record (unedited, not App-posted; exactly one marker
+          #      with exactly the keys kind, head and result; naming this
+          #      head; its poster a human GitHub user, type User, with an
+          #      accepted association and write, maintain or admin
+          #      permission) counts for its kind and clears that kind's block,
+          #      so a correction is a new record comment. The newest counted
+          #      record of each kind decides; only "pass" passes.
           gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []' >"$workdir/comments.json"
           jq -r '
-            .[]
-            | select(.updated_at != .created_at or .performed_via_github_app != null)
-            | . as $c
-            | [(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->") | .[0] | try fromjson catch null | select(type == "object")]
-            | .[] | [($c.user.login // ""), (.kind | tostring), (.head | tostring)] | @tsv
-          ' "$workdir/comments.json" >"$workdir/tainted.tsv"
-          release_tainted=""
-          security_tainted=""
-          while IFS=$'\t' read -r login kind head; do
-            [ "$head" = "$head_sha" ] || continue
-            [[ "$recorders" == *" ${login,,} "* ]] || continue
-            case "$kind" in
-              release-review) release_tainted=yes ;;
-              cloudflare-security-review) security_tainted=yes ;;
-            esac
-          done <"$workdir/tainted.tsv"
-          jq -r '
             sort_by(.created_at, .id) | .[]
-            | select(.user.type == "User" and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .author_association == "CONTRIBUTOR"))
             | . as $c
-            | [(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->")]
-            | select(length == 1)
-            | (.[0][0] | try fromjson catch null)
-            | select(type == "object" and (keys == ["head", "kind", "result"]))
-            | [$c.user.login, .kind, .head, .result] | @tsv
+            | ([(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->")]) as $m
+            | (if ($m | length) == 1 then ($m[0][0] | try fromjson catch null) else null end) as $r
+            | (if ($r | type) == "object" and ($r | keys) == ["head", "kind", "result"] then $r else null end) as $rec
+            | [($c.user.login // "-"),
+               ($c.user.type // "-"),
+               ($c.author_association // "-"),
+               (if $c.updated_at != $c.created_at or $c.performed_via_github_app != null then "tainted" else "clean" end),
+               ($rec.kind // "-" | tostring),
+               ($rec.head // "-" | tostring),
+               ($rec.result // "-" | tostring)]
+            | @tsv
           ' "$workdir/comments.json" >"$workdir/records.tsv"
           release_review=""
           security_review=""
+          release_tainted=""
+          security_tainted=""
           writers=" "
-          while IFS=$'\t' read -r login kind head result; do
-            [ "$head" = "$head_sha" ] || continue
+          while IFS=$'\t' read -r login user_type association state kind head result; do
             if [[ "$recorders" != *" ${login,,} "* ]]; then
-              echo "::notice::The ${kind} record of ${login} does not count: ${login} is not in the variable A38_RELEASE_RECORDERS."
+              if [ "$head" = "$head_sha" ]; then
+                echo "::notice::The ${kind} record of ${login} does not count: ${login} is not in the variable A38_RELEASE_RECORDERS."
+              fi
               continue
             fi
+            if [ "$state" = "tainted" ]; then
+              release_tainted=yes
+              security_tainted=yes
+              echo "::notice::A comment of the recorder ${login} was edited or posted through an App; both kinds are blocked until a newer clean record of each follows."
+              continue
+            fi
+            [ "$head" = "$head_sha" ] || continue
+            [ "$user_type" = "User" ] || continue
+            case "$association" in
+              OWNER | MEMBER | COLLABORATOR | CONTRIBUTOR) ;;
+              *) continue ;;
+            esac
             if [[ "$writers" != *" ${login} "* ]]; then
               permission=$(gh api "repos/${REPO}/collaborators/${login}/permission" --jq '[.permission] | map(select(. == "admin" or . == "maintain" or . == "write")) | length' </dev/null)
               if [ "$permission" -eq 0 ]; then
@@ -268,11 +273,11 @@ jobs:
               writers="${writers}${login} "
             fi
             case "$kind" in
-              release-review) release_review=$result ;;
-              cloudflare-security-review) security_review=$result ;;
+              release-review) release_review=$result; release_tainted="" ;;
+              cloudflare-security-review) security_review=$result; security_tainted="" ;;
             esac
           done <"$workdir/records.tsv"
-          tainted_reason="edited record - post a new record comment (and delete the edited or App-posted one)"
+          tainted_reason="edited record - post a new record comment"
           if [ -n "$release_tainted" ]; then
             missing+=("release review of ${head_sha}: ${tainted_reason}")
           elif [ "$release_review" != "pass" ]; then
