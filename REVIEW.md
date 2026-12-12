@@ -23,28 +23,44 @@ catalog check (`test/test-offered-routes.sh`), and the 100ms response
 deadline on known routes. A coverage miss, catalog miss, or a known-route
 helper round-trip over 100ms is a red job, not a review note.
 
-- `skipped` does not count as green unless this repository documents that skip
-  as expected. Today: `test` is not skipped on drafts.
+- `skipped` and a missing `test` check do not count as green. By the CI start
+  rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test`
+  run itself until a Review 1 comment names its current head (a draft also needs the
+  label `ci`). Check runs belong to the commit, so its head may already show a
+  `test` check of another run of the same commit; that does not count. Green means a real `success` run of `test` on the head as its
+  newest `test` check, dispatched by the gate `ci after review 1` or started
+  by a person for that head. A `test` that failed in its first step because
+  its branch moved after the gate's check is red, not a defect of the change:
+  that head needs its own Review 1 comment. A pull request held Ready whose newest `test` check is skipped must not be merged.
+  It first gets a Review 1 comment for its head (or a person's dispatch of
+  `test` for that head) and a real `success` run.
+  A release pull request runs `test` on its head once a person approved its
+  held runs; it is not merged before that run is `success`.
 - `cancelled` is not a test failure and also not evidence.
 - Image jobs (`front-api DEV` / `front-api STG` / `front-api PRD`) run on push
-  to a branch (DEV on `develop`, STG on `staging`, PRD on `main`), not on
-  feature pull requests. They are not a gate for PRs into `develop`.
-- For a release PR into `staging`: `test` is green, and `:beta` was already
-  published from its `develop` head. For a release PR into `main`: `test` is
-  green, and `:stg` was already published from its `staging` head.
+  to a branch, not on feature pull requests. They are not a gate for PRs into
+  `develop`.
+- For a release PR into `staging`: `test` is green, and the development image
+  tag was already published from `develop`. For a release PR into `main`:
+  `test` is green, and the `stg` image tag was already published from
+  `staging`.
 - Job `Release source branch` must be `success` on PRs into `staging` and
   `main`.
 
 ## 3. Target branch and release path
 
-Feature pull requests target `develop`. The release path is `develop` →
-`staging` → `main`. A pull request into `staging` is valid only when the head
-is this repository's `develop`, a pull request into `main` only when the head
-is this repository's `staging`, and both only as the automatic release PR. A
-manually opened PR into `staging` or `main` is fail — that part is a reviewer
-check, not CI. Job `Release source branch` enforces only that the head is the
-expected branch of this repository (same repository, not a fork). It cannot
-tell an automatic release PR from a manual one.
+Feature pull requests target `develop`. A pull request into `staging` is
+valid only when the head is this repository's `develop`, one into `main` only
+when the head is this repository's `staging`, and each only as the automatic
+release PR. A manually opened PR into `staging` or `main` is fail — that part
+is a reviewer check, not CI. Job `Release source branch` enforces only that
+the head is the previous branch of the release path in this repository (not a
+fork), for `main` that `staging` carries no non-merge commit outside
+`main` and `develop`, and that head and base have exactly one merge base
+(for `main` also: no `main` commit outside `staging` but its release merges;
+`scripts/release-ancestry.sh`). It cannot tell an automatic release PR from a
+manual one. GitHub starts no run of it while it reports the pull request as
+conflicting; the failing `Auto Release PR` run is the signal then.
 
 ## 4. Mergeable, no conflicts
 
@@ -58,11 +74,13 @@ repository hygiene rule in CONTRIBUTING.md.
 ## 6. Tests cover the change
 
 New or changed branches in `server.js` (503 vs 200, cache hit/miss, allowlist,
-timeout, 100ms deadline on known routes, unknown forwarding, poller gate) have a pin in `test/test-server.sh`. Release-source
-gate changes have a pin in `test/test-release-source.sh`. Automatic release-PR
-direction and body-form changes have a pin in `test/test-auto-release-pr.sh`.
+timeout, 100ms deadline on known routes, unknown forwarding, poller gate) have a pin in `test/test-server.sh`. Workflow-gate
+changes have a pin in `test/test-release-source-branch.sh`. Automatic
+release-PR changes have a pin in `test/test-auto-release-pr.sh`.
 A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.
-DEV and STG image workflow changes have a pin in `test/test-stg-from-staging.sh`.
+Changes to the image workflows, which jobs read publishing secrets, their
+environments or their branch checks have a pin in
+`test/test-release-environments.sh`.
 A change to which requests are answered here versus forwarded updates the
 expected rule in `test/routing-matrix.test.js`.
 Green CI without a pin for a behaviour change is fail. Every production `*.js` file
@@ -89,12 +107,12 @@ reads a file directly.
 ## 8. Image and workflow changes
 
 Dockerfile, workflows, and tags `:beta` / `:stg` / `:latest` / SHA stay on the
-existing pattern: one image build per branch (`develop` → `:beta`,
-`staging` → `:stg`, `main` → `:latest`). The DEV and STG workflows only build
-and push their tag; a deploy, host connection or notification step in them is
-fail, because the DEV and STG hosts fetch their tag themselves. Only the PRD
-workflow notifies via `DISPATCH_TOKEN` / `DISPATCH_REPO` when set. No silent
-change of `runs-on`, secret names, or dispatch payload.
+existing pattern (`develop` → `:beta`, `staging` → `:stg` with `staging`
+fed from `develop` only through the release PR, `main` → `:latest`, notify via
+`DISPATCH_TOKEN` / `DISPATCH_REPO` when set). No silent change of `runs-on`,
+secret names, or dispatch payload. Every job that reads a publishing secret
+keeps its `environment:` (`production` / `staging` / `development`) and its
+`Check publish branch` first step (README.md, Release environments).
 
 ## 9. Scope
 

@@ -64,23 +64,32 @@ route is forbidden because that cannot guarantee 100ms. A slower known
 response is a hard bug: the process answers `503` `response deadline
 exceeded`, emits an `ERROR` log, and CI fails.
 
-## Branches and releases
-
-Pull requests always target `develop`.
-
-- `develop` is the integration branch and deploys DEV only. Every feature pull request is merged here, and every push to it publishes the image tag `beta` (see Images).
-- `staging` holds the release candidate for production and deploys STG only. It receives `develop` only through a release pull request, and every push to it publishes the image tag `stg`.
-- `main` is production. It receives `staging` only through a release pull request, and every push to it publishes the production image.
-
-Every deployment runs by itself after the merge, with no manual step or approval before the rollout: each branch builds one image and pushes its tag, and the DEV and STG hosts fetch their tag themselves (no workflow deploys to them).
-
-The release path is `develop` → `staging` → `main`. Only the `Auto Release PR` workflow opens the release pull requests, as drafts (a push to `develop` opens `develop` → `staging`, a push to `staging` opens `staging` → `main`); no person and no AI agent opens one. An AI agent may merge a pull request into `develop` and the release pull request into `staging` once every merge condition of [CONTRIBUTING.md](CONTRIBUTING.md) (Git & PRs) is met on its current head: the required reviews passed with no blocking finding, the local CI report where A38 requires one, all required checks green, mergeable, signed commits, no unanswered review comment; for the release pull request into `staging` also its author is `github-actions[bot]` (the `Auto Release PR` workflow) and its head is this repository's `develop`, otherwise the agent does not merge it. Nothing takes that release pull request out of draft by itself: whoever merges it marks it ready once every other condition is met, which runs the check `Release source branch`. Only the owner merges the release pull request into `main`. The check `Release source branch` rejects a pull request into `staging` whose head is not this repository's `develop`, and one into `main` whose head is not this repository's `staging`; whether such a pull request is the automatic release PR is a reviewer check ([REVIEW.md](REVIEW.md), item 3).
-
 ## Images
 
-One image build per branch. Push to `develop` builds and publishes `dfxswiss/front-api:beta` (DEV) and the git SHA; push to `staging` builds and publishes `dfxswiss/front-api:stg` (STG) and the git SHA. The DEV and STG workflows only build and push: they deploy nothing and notify nothing, and the DEV and STG hosts fetch their tag themselves. Push to `main` publishes `dfxswiss/front-api:latest` and the git SHA, then notifies the configured infrastructure repo (`DISPATCH_TOKEN` + `DISPATCH_REPO`); if those secrets are unset, the image is still published.
+Push to `develop` publishes `dfxswiss/front-api:beta` and the git SHA. Push to `staging` publishes `dfxswiss/front-api:stg` and the git SHA. Push to `main` publishes `dfxswiss/front-api:latest` and the git SHA. The release path is `develop` → `staging` → `main`: `staging` and `main` take changes only through the automatic release pull requests (`auto-release-pr.yaml`), checked by `Release source branch`. After a successful push the workflow notifies the configured infrastructure repo (`DISPATCH_TOKEN` + `DISPATCH_REPO`). If those secrets are unset, the image is still published.
 
 This repository does not describe a particular deployment environment.
+
+## Release environments
+
+Once an admin has applied the settings below, the image workflows read their publishing secrets only from GitHub environments, one per branch (until then the secrets are repository secrets that any job can read):
+
+- `production`: deployment branch `main` (`front-api-prd.yaml`, tag `latest`)
+- `staging`: deployment branch `staging` (`front-api-stg.yaml`, tag `stg`)
+- `development`: deployment branch `develop` (`front-api-dev.yaml`, tag `beta`)
+
+Each publishing job names its environment and first runs `Check publish branch`, which fails on any other ref. That step is a second line only: `workflow_dispatch` runs the workflow file of the dispatched ref, so a branch could remove it. The protection comes from the GitHub settings below, which a repository admin applies in Settings → Environments and Settings → Secrets and variables → Actions:
+
+1. Create the environments `production`, `staging` and `development`.
+2. In each environment set Deployment branches and tags to "Selected branches and tags" with exactly one branch rule: `main` for `production`, `staging` for `staging`, `develop` for `development`. Add no tag rule.
+3. Add `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `DISPATCH_TOKEN` and `DISPATCH_REPO` as environment secrets to each of the three environments, with separate credentials per environment:
+   - Docker Hub: for each of `production`, `staging` and `development` either a Docker Hub account of its own whose rights cover only the repository that environment publishes to, or an organization access token scoped to that repository. A personal access token is no option: it has one permission level for every repository its account can reach. Docker Hub scopes neither kind to tags: in one repository `dfxswiss/front-api`, credentials that can push `beta` or `stg` can also push `latest`. Separate credentials therefore keep `:latest` safe only once `stg` and `beta` are published to repositories of their own (for example `dfxswiss/front-api-stg` and `dfxswiss/front-api-dev`, with the workflows and the stacks changed to match). Until then the residual stays: whoever can run a job in the `staging` or `development` environment holds credentials that can overwrite `:latest`.
+   - `DISPATCH_TOKEN`: one token per environment, each of a user of its own, and the infrastructure repository (`DISPATCH_REPO`) accepts `image-published` for a tag only from the user of that tag's environment. Otherwise the residual stays: a `staging` or `development` job can send `image-published` with the tag `latest`.
+4. Delete `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `DISPATCH_TOKEN` and `DISPATCH_REPO` from the repository secrets, and make sure no organization secret of the same names is available to this repository. A job without an environment, for example one in a pushed branch that removed `environment:`, then gets none of them.
+5. Branch protection: keep `develop`, `staging` and `main` behind pull-request rulesets and protect them against direct pushes and force pushes. `develop` takes changes only through pull requests with at least one required approval, so a push to it (which publishes `beta`) needs reviewed code. `staging` and `main` take changes only through the release pull requests, with `Release source branch` as a required check; no workflow pushes to them. A write collaborator can still run a workflow of their own branch with `contents: write` and `actions: write` (a `push` trigger for that branch, or a changed copy of a dispatchable workflow dispatched with `--ref` of their branch).
+6. Optional for `production`: add required reviewers and turn on "Prevent self-review".
+
+Until steps 1 to 4 are done, a write collaborator can still start the PRD workflow from any branch with the repository secrets. Steps 1 to 5 together close the finding for `:latest` only once `stg` and `beta` are published to repositories of their own, each with Docker Hub credentials that reach only its repository, and each environment has its own `DISPATCH_TOKEN` whose tags the infrastructure repository checks (step 3); until then the `staging` and `development` credentials can still overwrite `:latest` or announce it, and the limit of step 5 stays in any case.
 
 ## Contributing
 

@@ -1,13 +1,14 @@
 name: Auto Release PR
 
-# A push to develop opens the release PR develop -> staging.
-# A push to staging opens the release PR staging -> main.
-# Only this workflow opens release PRs; no person and no AI agent opens one.
-# It never merges: an AI agent or a person merges develop -> staging when
-# every merge condition is met, only the owner merges staging -> main.
-# Release PRs open as drafts; nothing takes develop -> staging out of draft by
-# itself: whoever merges it marks it ready once every other condition is met.
-
+# The release automation of this repository: it keeps one release pull request
+# open per pair of PAIRS while the head branch has commits its base lacks.
+# Nobody else opens them; release-source-branch.yml fails every pull request
+# into staging or main whose head is not the previous branch of the path.
+# Before it looks at a pair, it runs the ancestry check of that gate
+# (scripts/release-ancestry.sh): exactly one merge base, and into main no main
+# commit outside staging but the release merges of staging. When it fails, the
+# release pull request of that pair is neither opened nor left to wait silently:
+# the run fails with the offending commits and the repair, after the other pair.
 on:
   push:
     branches: [develop, staging]
@@ -17,126 +18,106 @@ permissions:
   contents: read
   pull-requests: write
 
+# Control workflow, serialized by design (CONTRIBUTING.md, CI start rule): a
+# cancelled run could stop between `gh pr list` and `gh pr create`, so a run in
+# progress is never cancelled. The group holds one running and one waiting
+# run; a newer run replaces a still waiting one, and the newest run opens the
+# missing release pull requests. It builds and tests nothing.
 concurrency:
-  group: auto-release-pr-${{ github.ref_name }}
+  group: auto-release-pr
   cancel-in-progress: false
 
 jobs:
   create-release-pr:
     name: Create Release PR
     runs-on: ubuntu-latest
+    # The auto-release-pr group may queue one run behind another: 4 + 4 minutes.
+    timeout-minutes: 4
+    env:
+      # head:base, in the order of the release path
+      PAIRS: 'develop:staging staging:main'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Select release direction
-        id: direction
-        env:
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          case "${REF_NAME}" in
-            develop)
-              echo "head=develop" >> "$GITHUB_OUTPUT"
-              echo "base=staging" >> "$GITHUB_OUTPUT"
-              ;;
-            staging)
-              echo "head=staging" >> "$GITHUB_OUTPUT"
-              echo "base=main" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::error::Release PRs start only from develop or staging (got '${REF_NAME}')."
-              exit 1
-              ;;
-          esac
-
-      - name: Fetch release branches
-        env:
-          HEAD_BRANCH: ${{ steps.direction.outputs.head }}
-          BASE_BRANCH: ${{ steps.direction.outputs.base }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin "${HEAD_BRANCH}" "${BASE_BRANCH}"
-
-      - name: Check for existing PR
-        id: check-pr
+      - name: Open the missing release pull requests
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_BRANCH: ${{ steps.direction.outputs.head }}
-          BASE_BRANCH: ${{ steps.direction.outputs.base }}
         run: |
           set -euo pipefail
-          PR_COUNT=$(gh pr list --base "${BASE_BRANCH}" --head "${HEAD_BRANCH}" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)] | length')
-          echo "pr_exists=$([[ $PR_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> "$GITHUB_OUTPUT"
-
-      - name: Check for differences
-        id: check-diff
-        if: steps.check-pr.outputs.pr_exists == 'false'
-        env:
-          HEAD_BRANCH: ${{ steps.direction.outputs.head }}
-          BASE_BRANCH: ${{ steps.direction.outputs.base }}
-        run: |
-          set -euo pipefail
-          # Compare the trees, not the commit lists: after a squash merge the
-          # commits differ although the content is already released.
-          if git diff --quiet "origin/${BASE_BRANCH}" "origin/${HEAD_BRANCH}"; then
-            echo "has_changes=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          failed=""
+          for pair in $PAIRS; do
+            head="${pair%%:*}"
+            base="${pair##*:}"
+            # a branch that does not exist yet has no release pull request; the other pair goes on
+            if ! git rev-parse --verify --quiet "origin/$head" >/dev/null || ! git rev-parse --verify --quiet "origin/$base" >/dev/null; then
+              echo "$head -> $base: a branch of the pair is missing"
+              continue
+            fi
+            # also with a release pull request already open: a push to its head updates it
+            if ! bash scripts/release-ancestry.sh "$base" "origin/$base" "origin/$head"; then
+              echo "::error::$head -> $base: the ancestry check failed; the release pull request is not opened; an open one stays blocked (conflicting on GitHub, or failing Release source branch) until the history is repaired (see above)."
+              failed="$failed $head->$base"
+              continue
+            fi
+            # a pull request from a fork's branch of the same name is no release pull request
+            open=$(gh pr list --base "$base" --head "$head" --state open --json isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository == false)] | length')
+            if [ "$open" -gt 0 ]; then
+              echo "$head -> $base: the release pull request is open"
+              continue
+            fi
+            ahead=$(git rev-list --count "origin/$base..origin/$head")
+            if [ "$ahead" -eq 0 ]; then
+              echo "$head -> $base: nothing to release"
+              continue
+            fi
+            case "$base" in
+              main)
+                en_effect="Merging publishes the production image tag and is a human decision."
+                de_effect="Der Merge veröffentlicht das Produktions-Image und ist eine menschliche Entscheidung."
+                check="Do not merge until staging has been checked on STG."
+                ;;
+              *)
+                en_effect="Merging publishes the STG image tag and deploys STG."
+                de_effect="Der Merge veröffentlicht das STG-Image und deployt STG."
+                check="Do not merge until develop has been checked on DEV."
+                ;;
+            esac
+            printf '%s\n' \
+              "EN:" \
+              "Automatic release PR from $head onto $base. $en_effect" \
+              "" \
+              "DE:" \
+              "Automatischer Release-PR von $head nach $base. $de_effect" \
+              "" \
+              "<details>" \
+              "<summary>Details</summary>" \
+              "" \
+              "This PR was automatically created after changes were pushed to $head." \
+              "It is the only path from $head onto $base for this repository." \
+              "$check" \
+              "" \
+              "**Commits:** ${ahead} new commit(s)" \
+              "" \
+              "### Checklist" \
+              "- [ ] Review all changes" \
+              "- [ ] Verify CI passes" \
+              "- [ ] Merge with a merge commit when ready" \
+              "" \
+              "</details>" \
+              > /tmp/pr-body.md
+            gh pr create \
+              --draft \
+              --base "$base" \
+              --head "$head" \
+              --title "Release: $head -> $base" \
+              --body-file /tmp/pr-body.md
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Ancestry check failed for:$failed"
+            exit 1
           fi
-          DIFF_COUNT=$(git rev-list --count "origin/${BASE_BRANCH}..origin/${HEAD_BRANCH}")
-          echo "commit_count=$DIFF_COUNT" >> "$GITHUB_OUTPUT"
-
-      - name: Create Release PR
-        if: steps.check-pr.outputs.pr_exists == 'false' && steps.check-diff.outputs.has_changes == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COMMIT_COUNT: ${{ steps.check-diff.outputs.commit_count }}
-          HEAD_BRANCH: ${{ steps.direction.outputs.head }}
-          BASE_BRANCH: ${{ steps.direction.outputs.base }}
-        run: |
-          set -euo pipefail
-          if [ "${BASE_BRANCH}" = "main" ]; then
-            SUMMARY_EN="Automatic release PR from staging onto main. Merging publishes the production image tag; only the owner merges it."
-            SUMMARY_DE="Automatischer Release-PR von staging nach main. Der Merge veröffentlicht das Produktions-Image; nur der Owner merged ihn."
-            CHECK_LINE="Do not merge until the \`staging\` head was checked on STG, which deploys from staging."
-            MERGE_LINE="Only the owner merges this PR; no AI agent merges into main."
-          else
-            SUMMARY_EN="Automatic release PR from develop onto staging. Merging deploys this state to STG as the release candidate for main."
-            SUMMARY_DE="Automatischer Release-PR von develop nach staging. Der Merge deployt diesen Stand als Release-Kandidaten für main auf STG."
-            CHECK_LINE="Do not merge until the \`develop\` head was checked on DEV, which deploys from develop."
-            MERGE_LINE="An AI agent or a person merges this PR once every merge condition of CONTRIBUTING.md (Git & PRs) is met on its head; whoever merges it marks it ready once every other condition is met, which runs the check Release source branch."
-          fi
-          printf '%s\n' \
-            "EN:" \
-            "${SUMMARY_EN}" \
-            "" \
-            "DE:" \
-            "${SUMMARY_DE}" \
-            "" \
-            "<details>" \
-            "<summary>Details</summary>" \
-            "" \
-            "This PR was automatically created after changes were pushed to ${HEAD_BRANCH}." \
-            "The release path of this repository is develop -> staging -> main; only this workflow opens its release PRs." \
-            "${MERGE_LINE}" \
-            "${CHECK_LINE}" \
-            "" \
-            "**Commits:** ${COMMIT_COUNT} new commit(s)" \
-            "" \
-            "### Checklist" \
-            "- [ ] Review all changes" \
-            "- [ ] Verify CI passes" \
-            "- [ ] Merge when every merge condition for ${BASE_BRANCH} is met" \
-            "" \
-            "</details>" \
-            > /tmp/pr-body.md
-
-          gh pr create \
-            --draft \
-            --base "${BASE_BRANCH}" \
-            --head "${HEAD_BRANCH}" \
-            --title "Release: ${HEAD_BRANCH} -> ${BASE_BRANCH}" \
-            --body-file /tmp/pr-body.md

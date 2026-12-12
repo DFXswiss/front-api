@@ -5,13 +5,14 @@
   "main": "server.js",
   "scripts": {
     "start": "node scripts/start-local.js",
-    "test": "bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-release-source.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-stg-from-staging.sh",
+    "test": "bash test/test-server.sh && bash test/test-offered-routes.sh && bash test/test-release-source-branch.sh && bash test/test-release-ancestry.sh && bash test/test-auto-release-pr.sh && bash test/test-a38-guard.sh && bash test/test-release-environments.sh",
     "coverage:report": "c8 --check-coverage report"
   },
   "dependencies": {
     "pg": "^8.16.3"
   },
   "devDependencies": {
-    "c8": "^10.1.3"
+    "c8": "^10.1.3",
+    "yaml": "^2.9.1"
   }
 }
