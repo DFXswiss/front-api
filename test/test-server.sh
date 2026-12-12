@@ -17,6 +17,8 @@
 #   known miss is 503 not served                     known_local
 #   nested path not fillable here is forwarded       nested_unfillable_forward
 #   method x Authorization x query x path x swagger table  routing_matrix
+#   unsafe path → 400; route on the forwarded path   path_canonical
+#   X-Forwarded-For from the socket, client copy off  forwarded_for
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production .js file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
@@ -61,6 +63,56 @@ grep -Fq ", 'wallet'," "$server_js" || fail "wallet_forward: via pin missing"
 grep -q 'function proxyWallet' "$server_js" || fail "wallet_forward: proxy missing"
 grep -Fq "path === '/v1/wallet'" "$server_js" || fail "wallet_forward: path missing"
 grep -Fq "path.startsWith('/v1/wallet/')" "$server_js" || fail "wallet_forward: prefix missing"
+grep -Fq "split('?')[0].toLowerCase();" "$server_js" || fail "path_canonical: wallet decision must be case-insensitive"
+grep -q 'function canonicalRequestTarget' "$server_js" || fail "path_canonical: canonical target helper missing"
+grep -q 'function isSafePath' "$server_js" || fail "path_canonical: safe path check missing"
+grep -Fq 'const ENCODED_SEPARATOR = /%(2f|2e|5c)/i;' "$server_js" || fail "path_canonical: %2f/%2e/%5c in any case must be rejected"
+grep -Fq "if (!path.startsWith('/')) return false;" "$server_js" || fail "path_canonical: absolute request targets must be rejected"
+grep -Fq "if (path.includes('//')) return false;" "$server_js" || fail "path_canonical: // must be rejected"
+grep -Fq "if (path.includes('\\\\')) return false;" "$server_js" || fail "path_canonical: backslash must be rejected"
+grep -Fq "if (path.includes('#')) return false;" "$server_js" || fail "path_canonical: # must be rejected"
+grep -Fq "if (path.includes(';')) return false;" "$server_js" || fail "path_canonical: ; must be rejected"
+grep -Fq "const PATH_CHARS = /^[A-Za-z0-9\\-._~!\$&'()*+,=:@%/]*\$/;" "$server_js" || fail "path_canonical: only RFC 3986 path characters without ; may pass"
+grep -Fq 'if (!PATH_CHARS.test(path)) return false;' "$server_js" || fail "path_canonical: isSafePath must reject characters outside the path set"
+grep -Fq "if (ENCODED_SEPARATOR.test(path)) return false;" "$server_js" || fail "path_canonical: isSafePath must reject encoded separators"
+grep -Fq "segment !== '.' && segment !== '..'" "$server_js" || fail "path_canonical: dot segments must be rejected"
+grep -Fq 'const MALFORMED_ESCAPE = /%(?![0-9A-Fa-f]{2})/;' "$server_js" || fail "path_canonical: a % without two hex digits must be rejected"
+grep -Fq 'if (MALFORMED_ESCAPE.test(path)) return false;' "$server_js" || fail "path_canonical: isSafePath must reject malformed escapes"
+grep -Fq 'if (!isSafePath(path) || !isSafePath(decoded) || hasUnreservedEscape(decoded)) return null;' "$server_js" || fail "path_canonical: decoded path must be checked again and decoded exactly once"
+grep -Fq "message: 'invalid path'" "$server_js" || fail "path_canonical: 400 JSON body missing"
+grep -q 'function applyCanonicalTarget' "$server_js" || fail "path_canonical: single canonical target step missing"
+grep -Fq 'const canonicalTarget = canonicalRequestTarget(req.url);' "$server_js" || fail "path_canonical: check must run before routing"
+grep -Fq 'req.url = canonicalTarget;' "$server_js" || fail "path_canonical: routing and forwarding must use the same target"
+[ "$(grep -cF 'canonicalRequestTarget(req.url)' "$server_js")" = 1 ] || fail "path_canonical: request targets are checked in exactly one place"
+if ! awk '/^const server = http.createServer/,/^}\);$/' "$server_js" | head -n 3 | grep -Fq 'applyCanonicalTarget(req)'; then
+  fail "path_canonical: the path check must be the first step of the request handler"
+fi
+if ! awk '/server.on\('\''upgrade'\''/,/^}\);$/' "$server_js" | head -n 4 | grep -Fq 'applyCanonicalTarget(req)'; then
+  fail "path_canonical: the path check must be the first step of the upgrade handler"
+fi
+if grep -Fq "(url ?? '/').split('?')[0].toLowerCase()" "$server_js" || grep -Fq "req.url ?? '/'" "$server_js"; then
+  fail "path_canonical: routing after applyCanonicalTarget must not re-add a missing-url fallback"
+fi
+grep -q 'path_canonical' "$test_js" || fail "path_canonical: pin missing"
+grep -Fq "'/v1/%%377allet/config'" "$test_js" || fail "path_canonical: decode-built wallet escape test missing"
+grep -Fq "'/v1/%%361sset'" "$test_js" || fail "path_canonical: decode-built listed escape test missing"
+grep -Fq "'/v1/wallet#x'" "$test_js" || fail "path_canonical: fragment wallet test missing"
+grep -Fq "'/v1/asset#'" "$test_js" || fail "path_canonical: fragment listed test missing"
+grep -Fq "'/v1/wallet;x'" "$test_js" || fail "path_canonical: path parameter wallet test missing"
+grep -Fq "upgrade X-Forwarded-For from socket" "$test_js" || fail "forwarded_for: upgrade header test missing"
+grep -Fq "const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded'];" "$server_js" || fail "forwarded_for: client forwarding headers must be dropped"
+grep -Fq "headers['x-forwarded-for'] = remoteAddress;" "$server_js" || fail "forwarded_for: X-Forwarded-For must come from the socket"
+if grep -qi "delete headers\['cf-connecting-ip'\]" "$server_js"; then
+  fail "forwarded_for: CF-Connecting-IP must pass unchanged"
+fi
+[ "$(grep -cF 'headers: forwardHeaders(req, target.host),' "$server_js")" = 2 ] || fail "forwarded_for: backend and wallet forwarding must both use forwardHeaders"
+if ! awk '/server.on\('\''upgrade'\''/,/^}\);$/' "$server_js" | grep -Fq 'const headers = forwardHeaders(req, target.host);'; then
+  fail "forwarded_for: the upgrade tunnel must build its headers with forwardHeaders"
+fi
+if grep -Fq '...req.headers, host: target.host' "$server_js"; then
+  fail "forwarded_for: no forwarded request may copy the client headers past forwardHeaders"
+fi
+grep -q 'forwarded_for' "$test_js" || fail "forwarded_for: pin missing"
 grep -Fq 'never named' "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must forbid naming unknown routes"
 grep -Fq 'maxMs === undefined ? 100 : maxMs' "$test_js" || fail "known_local: helper 100ms cap is known routes only"
 grep -q 'ttl_expire' "$test_js" || fail "ttl_expire: pin missing"
@@ -142,7 +194,7 @@ fi
 if grep -Fq 'return isCacheable(req)' "$server_js"; then
   fail "known_local: listed check must not reuse isCacheable"
 fi
-grep -Fq "(req.url ?? '/')" "$server_js" || fail "known_local: request path fallback must use ??"
+grep -Fq "const raw = url ?? '/';" "$server_js" || fail "path_canonical: the one missing-url fallback (in splitRequestTarget) must use ??"
 grep -Fq "if (!isKnownLocalRequest(req))" "$server_js" || fail "known_local: budget must not wrap forwarded requests"
 grep -Fq "forbidden** to" "$repo_root/CONTRIBUTING.md" || fail "known_local: CONTRIBUTING must forbid waiting on the backend for known routes"
 grep -Fq "no** 100ms" "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must say forwarded requests have no 100ms rule"
