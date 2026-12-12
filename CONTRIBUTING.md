@@ -684,9 +684,10 @@ repository cannot meet a point today, the deviations after the list name it.
 - Branch flow: feature branch → `develop` → `staging` → `main`. `develop`
   deploys Develop (DEV) only, `staging` deploys Staging (STG) only, and `main`
   is the branch of Production.
-- Deployments to Develop and Staging are fully automatic: no manual step and
+- Deployments to Develop and Staging are automatic today: no manual step and
   no approval between a merge and the rollout to the environment of that
-  branch. Production is rolled out only after two SSH approvals from two
+  branch. Planned: a two-key gate for all environments, Develop and Staging
+  included (decided by the owner on 2026-12-12). Production is rolled out only after two SSH approvals from two
   different approver devices; a merge into `main` is not the production
   rollout (Production rollout, below).
 - The release pull requests `develop` → `staging` and `staging` → `main` are
@@ -835,8 +836,9 @@ Every pull request targets `develop`. The release path is `develop` -> `staging`
 Each push to one of these branches publishes the image of its environment
 only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
 with the git SHA) and notifies the deployment environment, with no manual
-step in between. For Develop and Staging that is the whole release; for
-Production it is not (see Production rollout below). Host names of the environments follow
+step in between. For Develop and Staging that is the whole release today
+(planned: a two-key gate for all environments); for Production it is not
+(see Production rollout below). Host names of the environments follow
 `<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
 names no host.
 
@@ -867,9 +869,13 @@ Deviations of today's state from this flow, outside this repository's files:
 ### Production rollout
 
 Production is rolled out only after two SSH approvals from two different
-approver devices. Develop and Staging keep deploying automatically from
-`develop` and `staging`, without any approval. A merge into `main` by a
-person is not the production rollout.
+approver devices. A merge into `main` by a person is not the production
+rollout.
+
+Today Develop and Staging deploy automatically from `develop` and `staging`,
+without an approval. Planned: Develop and Staging also need two key
+approvals; a two-key gate for all environments is designed and built in a
+task of its own (decided by the owner on 2026-12-12).
 
 - `front-api PRD` (`.github/workflows/front-api-prd.yaml`) only publishes the
   image `:latest` with the git SHA. Publishing `:latest` is no production
