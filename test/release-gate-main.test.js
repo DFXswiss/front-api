@@ -198,6 +198,12 @@ const CASES = [
   { name: 'an E2E run whose log omits the empty overrides counts', comments: ALL(), runs: [run({ envLines: false })], expect: SUCCESS },
   { name: 'a newer E2E run on another stack does not withdraw a release-stack success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'failure', target: 'develop' })], expect: SUCCESS, summary: /runs\/10\./ },
   { name: 'a newer release-stack run with an override found first is skipped for an older clean one', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, inputs: { APP: 'feature-x' } })], expect: SUCCESS, summary: /runs\/10\./ },
+  // GitHub's job condition compares without case; on pull_request the step
+  // fails every pull request that is not exactly the release pull request
+  { name: 'a pull_request run of a head Staging (case variant) fails without a check run', event: 'pull_request', pr: prJson({ ref: 'Staging' }), comments: ALL(), runs: [run()], expect: null, exit: 1, stdout: /Only the release pull request DFXswiss\/front-api:staging -> main runs this gate on pull_request .*case-sensitive/ },
+  { name: 'a pull_request run of a base Main (case variant) fails, never green', event: 'pull_request', pr: prJson({ base: 'Main' }), comments: ALL(), runs: [run()], expect: null, exit: 1 },
+  { name: 'a pull_request run of a head repository in another case fails without a check run', event: 'pull_request', pr: prJson({ repo: 'dfxswiss/front-api' }), comments: ALL(), runs: [run()], expect: null, exit: 1 },
+  { name: 'a comment run on a base Main writes nothing and ends green', event: 'issue_comment', pr: prJson({ base: 'Main' }), comments: ALL(), runs: [run()], expect: null, stdout: /targets Main, not main/ },
   // a pull_request run judges exactly the head of its event
   { name: 'a pull_request run whose event head is older than the pull request head judges nothing and fails', event: 'pull_request', prHead: OTHER, comments: ALL(), runs: [run()], expect: null, exit: 1 },
   { name: 'a pull_request run of the current head judges it', event: 'pull_request', prHead: HEAD, comments: ALL(), runs: [run()], expect: SUCCESS },
@@ -430,6 +436,11 @@ const MUTATIONS = [
   { id: 'e2e-api-override-unchecked', from: '(APP|WALLET_API|BACKEND)', to: '(APP|WALLET_API)' },
   { id: 'e2e-wallet-override-unchecked', from: '(APP|WALLET_API|BACKEND)', to: '(APP|BACKEND)' },
   { id: 'e2e-front-api-input-any', from: '[ -z "$front_api_input" ] || [ "$front_api_input" = "$head_sha" ] || return 1', to: 'true' },
+  // on pull_request only the exact release pull request, case-sensitively
+  { id: 'pr-release-check-removed', from: 'if [ "$base_ref" != "main" ] || [ "$head_ref" != "staging" ] || [ "$head_repo" != "$REPO" ]; then', to: 'if false; then' },
+  { id: 'pr-release-check-case-insensitive', from: 'if [ "$base_ref" != "main" ] || [ "$head_ref" != "staging" ] || [ "$head_repo" != "$REPO" ]; then', to: 'if [ "${base_ref,,}" != "main" ] || [ "${head_ref,,}" != "staging" ] || [ "${head_repo,,}" != "${REPO,,}" ]; then' },
+  { id: 'pr-release-check-any-head', from: ' || [ "$head_ref" != "staging" ] || [ "$head_repo" != "$REPO" ]; then', to: ' || [ "$head_repo" != "$REPO" ]; then' },
+  { id: 'pr-release-check-any-repo', from: ' || [ "$head_ref" != "staging" ] || [ "$head_repo" != "$REPO" ]; then', to: ' || [ "$head_ref" != "staging" ]; then' },
   // a pull_request run judges exactly the head of its event
   { id: 'pr-head-unchecked', from: 'if [ "$EVENT_NAME" = "pull_request" ] && [ "$head_sha" != "$PR_HEAD" ]; then', to: 'if false; then' },
   { id: 'pr-head-checked-on-every-event', from: 'if [ "$EVENT_NAME" = "pull_request" ] && [ "$head_sha" != "$PR_HEAD" ]; then', to: 'if [ "$head_sha" != "$PR_HEAD" ]; then' },

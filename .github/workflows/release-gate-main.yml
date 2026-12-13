@@ -38,7 +38,10 @@ name: Release gate (main)
 # branch's copy of this file); and a sweep every 15 minutes over the open
 # release pull requests into main, since a run of the heavy suite in another
 # repository starts nothing here: a later failed run withdraws a success
-# within 15 minutes. On a pull request whose base is not main it writes
+# within 15 minutes. GitHub compares the job condition without case, so a
+# pull_request of a branch Staging into main (or staging into Main) runs the
+# job; its step then fails it, case-sensitively, and never ends green. On a
+# comment or manual run for a pull request whose base is not main it writes
 # nothing.
 on:
   pull_request:
@@ -143,6 +146,16 @@ jobs:
           head_ref=$(jq -r '.head.ref' "$workdir/pr.json")
           head_repo=$(jq -r '.head.repo.full_name // ""' "$workdir/pr.json")
           base_ref=$(jq -r '.base.ref' "$workdir/pr.json")
+          # GitHub compares strings in the job condition without case, so a
+          # branch Staging into main, or staging into Main, passes it. On a
+          # pull_request event only the exact release pull request of this
+          # repository may run this job; anything else fails here, never green.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ "$base_ref" != "main" ] || [ "$head_ref" != "staging" ] || [ "$head_repo" != "$REPO" ]; then
+              echo "::error::Only the release pull request ${REPO}:staging -> main runs this gate on pull_request (got '${head_repo}:${head_ref}' -> '${base_ref}'; names are case-sensitive)."
+              exit 1
+            fi
+          fi
           if [ "$base_ref" != "main" ]; then
             echo "::notice::Pull request #${PR} targets ${base_ref}, not main; the release gate judges only the release pull request into main."
             exit 0

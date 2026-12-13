@@ -2111,6 +2111,10 @@ const CONDITION_CASES = [
     return [...sweepCases, ...gateCases, ...[
       ['release pull request staging -> main runs', prEvent('synchronize', { base: 'main', head: 'staging' })],
       ['feature -> main is skipped (no check run: the required check stays missing)', prEvent('opened', { base: 'main', head: 'feature-x' }), false],
+      // GitHub's == ignores case: these run, and the gate step fails them
+      // case-sensitively (test/release-gate-main.test.js), never green
+      ['head Staging -> main runs (and fails in the gate step)', prEvent('opened', { base: 'main', head: 'Staging' })],
+      ['staging -> base Main runs (and fails in the gate step)', prEvent('opened', { base: 'Main', head: 'staging' })],
       ['release pull request develop -> staging is skipped', prEvent('opened', { base: 'staging', head: 'develop' }), false],
       ['a fork staging -> main is skipped', prEvent('opened', { base: 'main', head: 'staging', repo: 'someone/front-api' }), false],
       ['an ordinary pull request into develop is skipped', prEvent('opened'), false],
