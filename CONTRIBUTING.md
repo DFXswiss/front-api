@@ -622,6 +622,31 @@ manual and sweep runs end green and leave the verdict in the check run. Once
 stage 3 holds, a person re-runs that failed `pull_request` run (Actions → the
 run → Re-run jobs) or a new head starts a new one.
 
+The release pull request has no such run by itself: the release automation
+opens it with `GITHUB_TOKEN`, and GitHub starts no workflow for an event
+caused by `GITHUB_TOKEN`, so neither its opening nor a head that the bot
+pushes with that token (a push to `staging` by `GITHUB_TOKEN`) creates a
+`pull_request` run of this gate, and there is nothing to re-run. The order on
+the release pull request into `main` is therefore:
+
+1. A person creates an event on the current head: close the release pull
+   request and reopen it (`reopened`). Editing its title or body starts
+   nothing here, because this gate starts on `pull_request` only for
+   `opened`, `synchronize` and `reopened` (`test/ci-start-rule.test.js` pins
+   that set). The run of that event judges the head and fails as long as
+   stage 3 does not hold.
+2. The evidence and the records come in: the heavy suite runs, the release
+   review and the Cloudflare security review are posted with their records.
+   The comment runs and the sweep update the check run in the meantime.
+3. A person re-runs that `pull_request` run (Actions → the run → Re-run
+   jobs). Its result is the verdict the required workflow of `main` reads.
+
+The same holds after every head the bot pushes: a person closes and reopens
+the release pull request to get a `pull_request` run of that head. This contradicts the paragraph in
+"CI runs" above that calls the `pull_request` runs of the release pull
+requests created and held for approval; for events of `GITHUB_TOKEN` GitHub
+creates no run at all, and that paragraph needs the same correction.
+
 Forging, stated plainly: any account that can push a branch to this
 repository can add a workflow to that branch that writes a `success` check
 run or status named `Release gate (main)` on the release head, and GitHub
