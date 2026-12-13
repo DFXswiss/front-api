@@ -512,7 +512,8 @@ exactly its head:
    `Resolve heads` logged `Branch staging: app <sha>, API <sha>,
    wallet-api <sha>, front-api <head>` (the gate reads the step's input
    lines and that line from the log, and any other run is no evidence);
-   the newest completed such run, started by hand (event `workflow_dispatch`,
+   the newest such run (of any status, ordered by the start of its newest
+   attempt, so a re-run counts as new), started by hand (event `workflow_dispatch`,
    never a `pull_request` run) in the app repository itself from its
    `develop`, `staging` or `main`, decides. A run's `head_branch` also
    carries a tag name (a run started with `--ref refs/tags/staging` shows
@@ -520,8 +521,15 @@ exactly its head:
    so a run counts only when the compare of its commit with
    `refs/heads/<head_branch>` of the app repository says `identical` or
    `ahead` (the commit is on that branch). Any other status, or a failed
-   compare, makes the run no evidence. The deciding run must have succeeded (a later
-   failed or cancelled release-stack run withdraws an earlier success);
+   compare, makes the run no evidence. The deciding run must be completed and
+   have succeeded: a later failed or cancelled release-stack run withdraws an
+   earlier success, and so does a later one that is still queued or in
+   progress, also a re-run of the deciding run. A run's stack is the one its
+   newest attempt resolved; while that attempt has resolved none, a run not
+   completed counts as pending, and a completed run counts when an earlier
+   attempt resolved the release stack (a re-run cancelled before
+   `Resolve heads` still withdraws). A completed run that never resolved its
+   heads tested nothing and is no evidence;
 3. the release review: one review run of the diff between `main` and the
    head, posted on the release pull request without the A38 review marker
    (so it is no Review 1 or Review 2 comment, and item 5 of the CI start rule
@@ -771,9 +779,10 @@ Limits of the gate:
   `Resolve heads`, the step's input lines (`BRANCH`, `APP`, `WALLET_API`,
   `FRONT_API`, `BACKEND`; GitHub may leave empty ones out) and the line
   `Branch staging: app <sha>, API <sha>, wallet-api <sha>, front-api <sha>`
-  of the completed runs created after the head commit (at most 30, newest
-  first). If that format changes, or the log is gone, no run counts and the
-  gate fails closed. The resolved app, API and wallet-api commits are the
+  of the runs created after the head commit (at most 100, of any status,
+  newest start first). If that format changes, or the log is gone, no run
+  counts and the gate fails closed. A re-run of a run created before the head
+  commit is not in that list, so it neither counts nor withdraws. The resolved app, API and wallet-api commits are the
   heads of their `staging` when that run started; the gate does not compare
   them with later heads.
 - A runner that dies while it judges (the job's time limit, an outage)

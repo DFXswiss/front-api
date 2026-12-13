@@ -74,15 +74,26 @@ const PERM = {
 // compare: the status of the compare of the run's commit with
 // refs/heads/<branch> (identical or ahead: the commit is on that branch;
 // null: the compare API fails); sha: the run's head_sha (default from the id)
-const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false, event = 'workflow_dispatch', compare = 'identical', sha = String(id).padStart(40, '0') } = {}) => ({
+// status: the run's status (a run not completed has conclusion null); attempt:
+// its newest attempt; started: the minute of run_started_at (the start of the
+// newest attempt; default: none, so created_at, which follows the id, orders);
+// earlier: the Resolve heads jobs of earlier attempts, each { resolve, target,
+// frontApi } (attempts 1, 2, ...; listed before the newest attempt's jobs)
+const run = ({ id = 9001, conclusion = 'success', status = 'completed', attempt = 1, started = null, earlier = [], branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false, event = 'workflow_dispatch', compare = 'identical', sha = String(id).padStart(40, '0') } = {}) => ({
   compare,
   // created_at follows the id: a higher id is a newer run
-  run: { id, event, conclusion, created_at: `2026-12-12T11:${String(id % 60).padStart(2, '0')}:00Z`, head_branch: branch, head_sha: sha, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
+  run: { id, event, status, conclusion, run_attempt: attempt, ...(started === null ? {} : { run_started_at: `2026-12-12T12:${String(started).padStart(2, '0')}:00Z` }), created_at: `2026-12-12T11:${String(id % 60).padStart(2, '0')}:00Z`, head_branch: branch, head_sha: sha, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
   jobs: [
-    { id: id * 10, name: 'Resolve heads', conclusion: resolve },
-    { id: id * 10 + 1, name: 'Full-stack E2E', conclusion: 'success' },
+    ...earlier.map((e, i) => ({ id: id * 10 + 2 + i, name: 'Resolve heads', conclusion: e.resolve ?? 'success', run_attempt: i + 1 })),
+    { id: id * 10, name: 'Resolve heads', conclusion: resolve, run_attempt: attempt },
+    { id: id * 10 + 1, name: 'Full-stack E2E', conclusion: status === 'completed' ? 'success' : null, run_attempt: attempt },
   ],
-  log: [
+  logs: Object.fromEntries(earlier.map((e, i) => [id * 10 + 2 + i, stackLog({ target: e.target ?? 'staging', frontApi: e.frontApi ?? HEAD })])),
+  log: stackLog({ target, frontApi, inputs, envLines, noBranchEnv }),
+});
+
+function stackLog({ target, frontApi, inputs = {}, envLines = true, noBranchEnv = false }) {
+  return [
     `2026-12-12T11:00:00.0000000Z ##[group]Run set -euo pipefail`,
     '2026-12-12T11:00:00.0000000Z \u001b[36;1m  app="$(resolve app https://github.com/DFXswiss/app.git "$APP" yes)"\u001b[0m',
     '2026-12-12T11:00:00.0000000Z echo "Branch ${BRANCH}: app ${app}, API ${api}, wallet-api ${wallet_api}, front-api ${front_api}"',
@@ -95,8 +106,8 @@ const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DF
     '2026-12-12T11:00:00.0000000Z   GH_TOKEN: ***',
     '2026-12-12T11:00:00.0000000Z ##[endgroup]',
     `2026-12-12T11:00:05.0000000Z Branch ${target}: app ${APP_SHA}, API ${APP_SHA}, wallet-api ${APP_SHA}, front-api ${frontApi}\r`,
-  ].join('\n'),
-});
+  ].join('\n');
+}
 
 const ALL = () => [comment(releaseReview()), comment(securityReview())];
 const SUCCESS = { conclusion: 'success' };
@@ -272,11 +283,23 @@ const CASES = [
   { name: 'no E2E run fails', comments: ALL(), runs: [], expect: FAILURE, summary: /Full-stack E2E of DFXswiss\/app on the release stack \(branch staging, front-api at a+, no other override\): no completed run/ },
   { name: 'an E2E run of another front-api commit fails', comments: ALL(), runs: [run({ frontApi: OTHER })], expect: FAILURE },
   { name: 'a failed E2E run fails', comments: ALL(), runs: [run({ conclusion: 'failure' })], expect: FAILURE, summary: /the newest run https:\/\/github\.com\/DFXswiss\/app\/actions\/runs\/9001 ended failure/ },
-  // the newest completed run for the head decides (listed oldest first here;
+  // the newest run for the head decides (listed oldest first here;
   // the gate sorts by time): a later failure withdraws a success
   { name: 'a newer failed E2E run withdraws an older success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'failure' })], expect: FAILURE, summary: /runs\/20 ended failure/ },
   { name: 'a newer successful E2E run replaces an older failure', comments: ALL(), runs: [run({ id: 10, conclusion: 'failure' }), run({ id: 20 })], expect: SUCCESS, summary: /runs\/20\./ },
   { name: 'a newer cancelled E2E run withdraws an older success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'cancelled' })], expect: FAILURE },
+  // runs of every status count: a newer run of the release stack that is not
+  // completed withdraws an older success until it ends
+  { name: 'a newer release-stack run in progress withdraws an older success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, status: 'in_progress', conclusion: null })], expect: FAILURE, summary: /runs\/20 is not completed yet/ },
+  { name: 'a newer queued run that resolved no heads yet withdraws an older success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, status: 'queued', conclusion: null, resolve: null })], expect: FAILURE, summary: /runs\/20 is not completed yet/ },
+  { name: 'a newer run in progress on another stack does not withdraw a success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, status: 'in_progress', conclusion: null, target: 'develop' })], expect: SUCCESS, summary: /runs\/10\./ },
+  { name: 'a re-run in progress of the newest success withdraws it', comments: ALL(), runs: [run({ id: 5 }), run({ id: 10, status: 'in_progress', conclusion: null, attempt: 2, resolve: null, earlier: [{}] })], expect: FAILURE, summary: /runs\/10 is not completed yet/ },
+  { name: 'a re-run of an older run that starts later is the newest run', comments: ALL(), runs: [run({ id: 10, conclusion: 'failure', attempt: 2, started: 1, earlier: [{}] }), run({ id: 20 })], expect: FAILURE, summary: /runs\/10 ended failure/ },
+  { name: 'a re-run cancelled before Resolve heads still withdraws an older success', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'cancelled', attempt: 3, resolve: 'cancelled', earlier: [{ resolve: 'failure' }, {}] })], expect: FAILURE, summary: /runs\/20 ended cancelled/ },
+  { name: "a run's newest attempt decides its stack, not an earlier one", comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'failure', attempt: 2, target: 'develop', earlier: [{}] })], expect: SUCCESS, summary: /runs\/10\./ },
+  { name: 'a newer completed run that never resolved its heads tested nothing', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'failure', resolve: 'failure' })], expect: SUCCESS, summary: /runs\/10\./ },
+  { name: 'a newer completed run with an unresolved re-run and no earlier release stack is no evidence', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'cancelled', attempt: 2, resolve: 'cancelled', earlier: [{ target: 'develop' }] })], expect: SUCCESS, summary: /runs\/10\./ },
+  { name: 'a run in progress alone is no pass', comments: ALL(), runs: [run({ status: 'in_progress', conclusion: null })], expect: FAILURE, summary: /is not completed yet/ },
   { name: 'a newer failed E2E run of another front-api commit does not matter', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, conclusion: 'failure', frontApi: OTHER })], expect: SUCCESS },
   { name: 'an E2E run from a feature branch of the app fails', comments: ALL(), runs: [run({ branch: 'feature-x' })], expect: FAILURE },
   { name: 'an E2E run of a fork fails', comments: ALL(), runs: [run({ repo: 'someone/app' })], expect: FAILURE },
@@ -364,12 +387,12 @@ case "$method:$path" in
     [ -f "$FAKE_DIR/recorder-file.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
     out "$FAKE_DIR/recorder-file.json" ;;
   GET:repos/DFXswiss/front-api/commits/$FAKE_HEAD) echo '{"commit":{"committer":{"date":"2026-12-12T09:00:00Z"}}}' >"$FAKE_DIR/commit.json"; out "$FAKE_DIR/commit.json" ;;
-  GET:"repos/DFXswiss/app/actions/workflows/full-stack-e2e.yml/runs?event=workflow_dispatch&status=completed&created=%3E%3D2026-12-12T09:00:00Z&per_page=30")
+  GET:"repos/DFXswiss/app/actions/workflows/full-stack-e2e.yml/runs?event=workflow_dispatch&created=%3E%3D2026-12-12T09:00:00Z&per_page=100")
     [ "\${FAKE_MODE:-}" != runs-down ] || { echo 'gh: Server Error (HTTP 500)' >&2; exit 1; }
     out "$FAKE_DIR/runs.json" ;;
-  GET:repos/DFXswiss/app/actions/runs/*/jobs?per_page=100)
+  GET:repos/DFXswiss/app/actions/runs/*"/jobs?filter=all&per_page=100")
     id=\${path#repos/DFXswiss/app/actions/runs/}
-    id=\${id%/jobs?per_page=100}
+    id=\${id%%/jobs*}
     out "$FAKE_DIR/jobs-$id.json" ;;
   # the compare of a run's commit with refs/heads/<branch>: compare-<sha>-<branch>.json, else HTTP 404
   GET:repos/DFXswiss/app/compare/*...refs/heads/*)
@@ -417,12 +440,13 @@ function runCases(workflowText) {
     }
     // the newest check run of the gate's name on the head, if a case has one
     fs.writeFileSync(path.join(fake, 'latest.json'), JSON.stringify({ check_runs: c.latest ? [{ id: 1, status: c.latest.status ?? 'completed', conclusion: c.latest.conclusion ?? null, output: { summary: c.latest.summary } }] : [] }));
-    // like GitHub's filter status=completed, the list holds runs of every
-    // conclusion, in the order a case gives
+    // the list holds runs of every status and conclusion, in the order a case
+    // gives
     fs.writeFileSync(path.join(fake, 'runs.json'), JSON.stringify({ workflow_runs: c.runs.map((r) => r.run) }));
     for (const r of c.runs) {
       fs.writeFileSync(path.join(fake, `jobs-${r.run.id}.json`), JSON.stringify({ jobs: r.jobs }));
       fs.writeFileSync(path.join(fake, `log-${r.run.id * 10}.txt`), r.log);
+      for (const [jobId, text] of Object.entries(r.logs)) fs.writeFileSync(path.join(fake, `log-${jobId}.txt`), text);
       if (r.compare !== null) fs.writeFileSync(path.join(fake, `compare-${r.run.head_sha}-${r.run.head_branch}.json`), JSON.stringify({ status: r.compare }));
     }
     const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
@@ -551,8 +575,18 @@ const MUTATIONS = [
   { id: 'record-any-result-accepted', from: '                 and ($r.result == "pass" or $r.result == "fail")\n', to: '' },
   { id: 'e2e-any-front-api', from: 'front-api ${head_sha}\\$', to: 'front-api [0-9a-f]{40}\\$' },
   { id: 'e2e-any-conclusion', from: 'elif [ "$e2e_conclusion" != "success" ]; then', to: 'elif false; then' },
-  { id: 'e2e-oldest-decides', from: '.workflow_runs | sort_by(.created_at) | reverse | .[]', to: '.workflow_runs | .[]' },
-  { id: 'e2e-any-success-counts', from: '.workflow_runs | sort_by(.created_at) | reverse | .[]', to: '.workflow_runs | sort_by(.conclusion != "success") | .[]' },
+  { id: 'e2e-oldest-decides', from: '.workflow_runs | sort_by(.run_started_at // .created_at) | reverse | .[]', to: '.workflow_runs | .[]' },
+  { id: 'e2e-any-success-counts', from: '.workflow_runs | sort_by(.run_started_at // .created_at) | reverse | .[]', to: '.workflow_runs | sort_by(.conclusion != "success") | .[]' },
+  { id: 'e2e-rerun-start-ignored', from: 'sort_by(.run_started_at // .created_at)', to: 'sort_by(.created_at)' },
+  // a run not completed withdraws until it ends
+  { id: 'e2e-completed-runs-only', from: 'select(.event == "workflow_dispatch" and ', to: 'select(.status == "completed" and .event == "workflow_dispatch" and ' },
+  { id: 'e2e-pending-not-judged', from: 'elif [ "$e2e_status" != "completed" ]; then', to: 'elif false; then' },
+  { id: 'e2e-unresolved-pending-skipped', from: 'unknown) if [ "$run_status" = "completed" ]; then continue; fi ;;', to: 'unknown) continue ;;' },
+  { id: 'e2e-unresolved-completed-counts', from: 'unknown) if [ "$run_status" = "completed" ]; then continue; fi ;;', to: 'unknown) ;;' },
+  { id: 'e2e-other-stack-counts', from: '              other) continue ;;\n', to: '' },
+  { id: 'e2e-any-attempt-decides', from: ' and .run_attempt == $a)', to: ')' },
+  { id: 'e2e-earlier-attempts-ignored', from: 'select(.name == "Resolve heads" and .conclusion == "success")] | .[].id', to: 'select(false)] | .[].id' },
+  { id: 'e2e-earlier-resolve-any-conclusion', from: 'select(.name == "Resolve heads" and .conclusion == "success")] | .[].id', to: 'select(.name == "Resolve heads")] | .[].id' },
   { id: 'e2e-any-branch', from: ' and (.head_branch == "develop" or .head_branch == "staging" or .head_branch == "main")', to: '' },
   { id: 'e2e-any-repo', from: ' and .head_repository.full_name == $repo and ', to: ' and ' },
   { id: 'e2e-branch-unproven', from: '              identical | ahead) ;;\n              *) continue ;;\n', to: '              *) ;;\n' },
@@ -560,7 +594,7 @@ const MUTATIONS = [
   { id: 'e2e-branch-compare-error-counts', from: '</dev/null 2>/dev/null) || on_branch=""', to: '</dev/null 2>/dev/null) || on_branch="identical"' },
   { id: 'e2e-branch-sha-unchecked', from: '            [[ "$run_sha" =~ ^[0-9a-f]{40}$ ]] || continue\n', to: '' },
   { id: 'e2e-any-event', from: 'select(.event == "workflow_dispatch" and ', to: 'select(' },
-  { id: 'e2e-resolve-any-conclusion', from: 'select(.name == "Resolve heads" and .conclusion == "success")', to: 'select(.name == "Resolve heads")' },
+  { id: 'e2e-resolve-any-conclusion', from: 'select(.name == "Resolve heads" and .conclusion == "success" and .run_attempt == $a)', to: 'select(.name == "Resolve heads" and .run_attempt == $a)' },
   // the verdict is posted only when it differs from the newest check run
   { id: 'repost-unchanged', from: 'if [ -n "$latest" ] && [ "$latest" = "$(jq -cn', to: 'if false && [ "$latest" = "$(jq -cn' },
   { id: 'dedupe-ignores-summary', pairs: [['[(.conclusion // ""), (.output.summary // "")] | @json', '[(.conclusion // ""), ""] | @json'], ["'[$c, $s]'", "'[$c, \"\"]'"]] },
