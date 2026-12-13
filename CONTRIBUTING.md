@@ -603,11 +603,16 @@ release pull requests into `main`, and the gate judges each again. A run in
 the app repository starts nothing here, so the sweep, or a person's manual
 run, picks up a new run of the heavy suite: a later failed run withdraws a
 success within 15 minutes.
-It first writes the check run in progress on the head, then completes it with
-`success` only when the head is this repository's `staging` and items 2, 3
-and 4 hold; every other end, an error included, completes it with
-`failure`. A head the gate never judged has no such check run, which blocks
-the merge while the check is required. It starts no heavy suite, checks out
+It posts a completed check run with `success` only when the head is this
+repository's `staging` and items 2, 3 and 4 hold; every other end, an error
+included, posts `failure`. It posts only when the verdict differs from the
+newest check run of that name on the head (status, conclusion and the exact
+posted summary), so the sweep adds no check run to an unchanged head (GitHub
+caps the checks of one commit). A head the gate never judged has no such
+check run, which blocks the merge while the check is required. On a
+`pull_request` event the job never ends green without judging: a closed
+pull request, one not into `main` or one that is not exactly this
+repository's `staging` (compared case-sensitively) fails the job. It starts no heavy suite, checks out
 nothing and runs no code of the pull request. Its job is named
 `release gate evaluation`, never like the check run. Every trigger, the
 sweep included, judges one pull request per matrix entry in the job-level
@@ -630,11 +635,12 @@ pushes with that token (a push to `staging` by `GITHUB_TOKEN`) creates a
 the release pull request into `main` is therefore:
 
 1. A person creates an event on the current head: close the release pull
-   request and reopen it (`reopened`). Editing its title or body starts
-   nothing here, because this gate starts on `pull_request` only for
-   `opened`, `synchronize` and `reopened` (`test/ci-start-rule.test.js` pins
-   that set). The run of that event judges the head and fails as long as
-   stage 3 does not hold.
+   request and reopen it (`reopened`), or a new commit that a person brings
+   to `staging` (`synchronize`). Editing its title or body does not do it:
+   this gate starts on `pull_request` only for `opened`, `synchronize` and
+   `reopened` (`test/ci-start-rule.test.js` pins that set), and a workflow
+   that a ruleset requires runs only on those three types as well. The run
+   of that event judges the head and fails as long as stage 3 does not hold.
 2. The evidence and the records come in: the heavy suite runs, the release
    review and the Cloudflare security review are posted with their records.
    The comment runs and the sweep update the check run in the meantime.
@@ -642,7 +648,8 @@ the release pull request into `main` is therefore:
    jobs). Its result is the verdict the required workflow of `main` reads.
 
 The same holds after every head the bot pushes: a person closes and reopens
-the release pull request to get a `pull_request` run of that head. This contradicts the paragraph in
+the release pull request to get a `pull_request` run of that head (only
+close and reopen, or a new commit, starts it). This contradicts the paragraph in
 "CI runs" above that calls the `pull_request` runs of the release pull
 requests created and held for approval; for events of `GITHUB_TOKEN` GitHub
 creates no run at all, and that paragraph needs the same correction.
@@ -706,8 +713,11 @@ Limits of the gate:
   gate fails closed. The resolved app, API and wallet-api commits are the
   heads of their `staging` when that run started; the gate does not compare
   them with later heads.
-- A check run left in progress (a runner that died) blocks the merge until
-  the gate runs again.
+- A runner that dies while it judges (the job's time limit, an outage)
+  posts nothing, so the previous verdict of that head stays until the next
+  judgement (a record comment, a manual run, or the sweep within 15 minutes).
+  An error the script sees posts `failure`. The required workflow's own
+  `pull_request` run still fails when its runner dies.
 
 Where two rules meet (each kept):
 

@@ -9,11 +9,12 @@ name: Release gate (main)
 # the checks API; that check run, not a job of this workflow, is the required
 # check of main.
 #
-# Fail closed: the gate job first writes the check run "in progress" on the
-# head (a required check in progress blocks the merge) and completes it with
-# success only when every condition holds; any other end, an error included,
-# completes it with failure. A head that never got a run has no such check
-# run, which blocks the merge too. A newer head needs a new evaluation: the
+# Fail closed: the gate job posts a completed check run with success only
+# when every condition holds; any other end, an error included, posts
+# failure. It posts only when the verdict differs from the newest check run
+# of that name on the head, so an unchanged head gets no new check run. A
+# head that never got a run has no such check run, which blocks the merge
+# too. On a pull_request event the job never ends green without judging. A newer head needs a new evaluation: the
 # check run belongs to the commit it names.
 #
 # It starts no heavy suite: the heavy suite stays a manual start of a person.
@@ -161,6 +162,11 @@ jobs:
             exit 0
           fi
           if [ "$state" != "open" ]; then
+            # A pull_request run never ends green without judging.
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              echo "::error::Pull request #${PR} is ${state}; this pull_request run judges nothing and fails."
+              exit 1
+            fi
             echo "::notice::Pull request #${PR} is ${state}; nothing judged."
             exit 0
           fi
@@ -175,12 +181,22 @@ jobs:
             echo "::error::Pull request #${PR} moved from ${PR_HEAD:-an unknown head} to ${head_sha}; this pull_request run judges nothing. The run of the new head decides."
             exit 1
           fi
-          # From here the head carries the check run in progress, which blocks
-          # the merge until this run completes it.
-          check_id=$(gh api -X POST "repos/${REPO}/check-runs" -f name="$CHECK_NAME" -f head_sha="$head_sha" -f status=in_progress --jq '.id')
+          # The verdict is a completed check run on the head. It is posted only
+          # when it differs from the newest check run of that name on the head
+          # (its conclusion and the exact posted summary; a check run that is
+          # not completed has no conclusion), so the sweep does not add a
+          # check run every 15 minutes to an unchanged head. A failed read of
+          # the newest check run posts.
+          name_q=$(jq -rn --arg n "$CHECK_NAME" '$n | @uri')
           judged=""
           finish() {
-            gh api -X PATCH "repos/${REPO}/check-runs/${check_id}" -f status=completed -f conclusion="$1" -f "output[title]=$2" -f "output[summary]=$3" >/dev/null
+            local latest
+            latest=$(gh api "repos/${REPO}/commits/${head_sha}/check-runs?check_name=${name_q}&filter=latest" --jq '[.check_runs[]] | sort_by(.id) | last // {} | [(.conclusion // ""), (.output.summary // "")] | @json' </dev/null) || latest=""
+            if [ -n "$latest" ] && [ "$latest" = "$(jq -cn --arg c "$1" --arg s "$3" '[$c, $s]')" ]; then
+              echo "::notice::The newest check run ${CHECK_NAME} of ${head_sha} shows this verdict already; not posted again."
+              return 0
+            fi
+            gh api -X POST "repos/${REPO}/check-runs" -f name="$CHECK_NAME" -f head_sha="$head_sha" -f status=completed -f conclusion="$1" -f "output[title]=$2" -f "output[summary]=$3" >/dev/null
           }
           on_exit() {
             local code=$?

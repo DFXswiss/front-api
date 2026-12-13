@@ -281,6 +281,18 @@ const CASES = [
   { name: 'a pull request into develop gets no check run', pr: prJson({ base: 'develop', ref: 'feature-x' }), comments: ALL(), runs: [run()], expect: null, stdout: /targets develop, not main/ },
   { name: 'a release pull request into staging gets no check run', pr: prJson({ base: 'staging', ref: 'develop' }), comments: ALL(), runs: [run()], expect: null },
   { name: 'a closed pull request gets no check run', pr: prJson({ state: 'closed' }), comments: ALL(), runs: [run()], expect: null },
+  // a pull_request run never ends green without judging
+  { name: 'a pull_request run of a closed pull request fails without a check run', event: 'pull_request', pr: prJson({ state: 'closed' }), comments: ALL(), runs: [run()], expect: null, exit: 1, stdout: /is closed; this pull_request run judges nothing and fails/ },
+  // the verdict is posted only when it differs from the newest check run
+  // (conclusion and the exact posted summary), so the sweep adds no check run
+  // to an unchanged head
+  { name: 'an unchanged failure is not posted again', comments: [comment(securityReview())], latest: { conclusion: 'failure', summary: `Head ${HEAD} misses: release review of ${HEAD}: no record; ` }, runs: [run()], expect: FAILURE, unchanged: true, stdout: /shows this verdict already; not posted again/ },
+  { name: 'an unchanged success is not posted again', comments: ALL(), latest: { conclusion: 'success', summary: `Head ${HEAD}: release review pass, Cloudflare security review pass, Full-stack E2E https://github.com/DFXswiss/app/actions/runs/9001.` }, runs: [run()], expect: SUCCESS, unchanged: true },
+  { name: 'an unchanged failure of a pull_request run still fails its job', event: 'pull_request', comments: [comment(securityReview())], latest: { conclusion: 'failure', summary: `Head ${HEAD} misses: release review of ${HEAD}: no record; ` }, runs: [run()], expect: FAILURE, unchanged: true, exit: 1 },
+  { name: 'the same conclusion with another summary is posted', comments: [comment(securityReview())], latest: { conclusion: 'failure', summary: `Head ${HEAD} misses: Cloudflare security review of ${HEAD}: no record; ` }, runs: [run()], expect: FAILURE, summary: /release review of a+: no record/ },
+  { name: 'the same summary with another conclusion is posted', comments: ALL(), latest: { conclusion: 'failure', summary: `Head ${HEAD}: release review pass, Cloudflare security review pass, Full-stack E2E https://github.com/DFXswiss/app/actions/runs/9001.` }, runs: [run()], expect: SUCCESS },
+  { name: 'a check run without a conclusion (in progress) is followed by the verdict', comments: ALL(), latest: { status: 'in_progress', conclusion: null, summary: '' }, runs: [run()], expect: SUCCESS },
+  { name: 'a failed read of the newest check run posts the verdict', comments: ALL(), fake: 'latest-down', runs: [run()], expect: SUCCESS },
   { name: 'a pull request number that is no number fails without a check run', prNumber: '5;x', comments: ALL(), runs: [run()], expect: null, exit: 1 },
   { name: 'a head that is no SHA fails without a check run', pr: prJson({ sha: 'nope' }), comments: ALL(), runs: [run()], expect: null, exit: 1 },
 ];
@@ -303,12 +315,14 @@ while [ $# -gt 0 ]; do
 done
 out() { if [ -n "$jq_expr" ]; then jq -r "$jq_expr" "$1"; else cat "$1"; fi; }
 case "$method:$path" in
+  # every posted check run, one JSON object of its fields per line
   POST:repos/DFXswiss/front-api/check-runs)
-    printf '%s\\n' "POST \${fields[*]}" >>"$FAKE_DIR/checks.log"
-    echo '{"id":4242}' >"$FAKE_DIR/created.json"
-    out "$FAKE_DIR/created.json" ;;
-  PATCH:repos/DFXswiss/front-api/check-runs/4242)
-    for f in "\${fields[@]}"; do printf '%s\\n' "$f"; done | jq -R 'capture("^(?<k>[^=]+)=(?<v>.*)$")' | jq -sc 'map({(.k): .v}) | add' >>"$FAKE_DIR/patches.log" ;;
+    for f in "\${fields[@]}"; do printf '%s\\n' "$f"; done | jq -R 'capture("^(?<k>[^=]+)=(?<v>.*)$")' | jq -sc 'map({(.k): .v}) | add' >>"$FAKE_DIR/posts.log"
+    echo '{"id":4242}' ;;
+  # the newest check run of the gate's name on the head (latest.json)
+  GET:"repos/DFXswiss/front-api/commits/$FAKE_HEAD/check-runs?check_name=Release%20gate%20%28main%29&filter=latest")
+    [ "\${FAKE_MODE:-}" != latest-down ] || { echo 'gh: Server Error (HTTP 500)' >&2; exit 1; }
+    out "$FAKE_DIR/latest.json" ;;
   GET:repos/DFXswiss/front-api/pulls/5) out "$FAKE_DIR/pr.json" ;;
   GET:repos/DFXswiss/front-api/issues/5/comments) [ -n "$paginate" ] || exit 3; cat "$FAKE_DIR/comments.json" ;;
   GET:repos/DFXswiss/front-api/collaborators/*/permission)
@@ -369,6 +383,8 @@ function runCases(workflowText) {
       const content = Buffer.from(JSON.stringify({ recorders: c.recorderFile })).toString('base64').replace(/(.{60})/g, '$1\n');
       fs.writeFileSync(path.join(fake, 'recorder-file.json'), JSON.stringify({ encoding: 'base64', content }));
     }
+    // the newest check run of the gate's name on the head, if a case has one
+    fs.writeFileSync(path.join(fake, 'latest.json'), JSON.stringify({ check_runs: c.latest ? [{ id: 1, status: c.latest.status ?? 'completed', conclusion: c.latest.conclusion ?? null, output: { summary: c.latest.summary } }] : [] }));
     // like GitHub's filter status=completed, the list holds runs of every
     // conclusion, in the order a case gives
     fs.writeFileSync(path.join(fake, 'runs.json'), JSON.stringify({ workflow_runs: c.runs.map((r) => r.run) }));
@@ -396,26 +412,25 @@ function runCases(workflowText) {
       },
     });
     const read = (f) => (fs.existsSync(path.join(fake, f)) ? fs.readFileSync(path.join(fake, f), 'utf8').trim() : '');
-    const created = read('checks.log');
-    const patches = read('patches.log').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const posts = read('posts.log').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     const exit = c.exit ?? 0;
     const why = `(exit ${result.status}; ${result.stderr.trim().split('\n').slice(-2).join(' | ')})`;
     if (result.status !== exit) failures.push(`${c.name}: exit ${result.status}, expected ${exit} ${why}`);
     if (c.stdout && !c.stdout.test(result.stdout)) failures.push(`${c.name}: output lacks ${c.stdout}`);
     // the recorders come only from the variable: the gate reads no repository file
     if (read('contents.log')) failures.push(`${c.name}: the gate read a repository file (${read('contents.log')})`);
-    if (c.expect === null) {
-      if (created || patches.length > 0) failures.push(`${c.name}: wrote a check run, expected none`);
+    if (c.expect === null || c.unchanged) {
+      // no verdict, or the verdict the newest check run shows already
+      if (posts.length > 0) failures.push(`${c.name}: posted ${posts.length} check run(s), expected none (${JSON.stringify(posts[0])})`);
+    } else if (posts.length !== 1) {
+      failures.push(`${c.name}: posted ${posts.length} check runs, expected exactly 1 ${why}`);
     } else {
-      // first the check run in progress on exactly the head, then exactly one completion
-      if (created !== `POST name=Release gate (main) head_sha=${HEAD} status=in_progress`) failures.push(`${c.name}: the check run in progress was ${JSON.stringify(created)} ${why}`);
-      if (patches.length !== 1) {
-        failures.push(`${c.name}: ${patches.length} completions of the check run, expected 1 ${why}`);
-      } else {
-        const [p] = patches;
-        if (p.status !== 'completed' || p.conclusion !== c.expect.conclusion) failures.push(`${c.name}: completed ${p.status}/${p.conclusion}, expected completed/${c.expect.conclusion} (${p['output[summary]']}) ${why}`);
-        if (c.summary && !c.summary.test(p['output[summary]'] ?? '')) failures.push(`${c.name}: summary lacks ${c.summary} (${p['output[summary]']})`);
+      // exactly one completed check run of the gate's name on exactly the head
+      const [p] = posts;
+      if (p.name !== 'Release gate (main)' || p.head_sha !== HEAD || p.status !== 'completed' || p.conclusion !== c.expect.conclusion) {
+        failures.push(`${c.name}: posted ${p.name}/${p.head_sha}/${p.status}/${p.conclusion}, expected Release gate (main)/${HEAD}/completed/${c.expect.conclusion} (${p['output[summary]']}) ${why}`);
       }
+      if (c.summary && !c.summary.test(p['output[summary]'] ?? '')) failures.push(`${c.name}: summary lacks ${c.summary} (${p['output[summary]']})`);
     }
     fs.rmSync(fake, { recursive: true, force: true });
   }
@@ -501,7 +516,13 @@ const MUTATIONS = [
   { id: 'e2e-any-repo', from: ' and .head_repository.full_name == $repo and ', to: ' and ' },
   { id: 'e2e-any-event', from: 'select(.event == "workflow_dispatch" and ', to: 'select(' },
   { id: 'e2e-resolve-any-conclusion', from: 'select(.name == "Resolve heads" and .conclusion == "success")', to: 'select(.name == "Resolve heads")' },
-  { id: 'no-in-progress-first', from: '-f status=in_progress', to: '-f status=completed -f conclusion=success' },
+  // the verdict is posted only when it differs from the newest check run
+  { id: 'repost-unchanged', from: 'if [ -n "$latest" ] && [ "$latest" = "$(jq -cn', to: 'if false && [ "$latest" = "$(jq -cn' },
+  { id: 'dedupe-ignores-summary', pairs: [['[(.conclusion // ""), (.output.summary // "")] | @json', '[(.conclusion // ""), ""] | @json'], ["'[$c, $s]'", "'[$c, \"\"]'"]] },
+  { id: 'dedupe-ignores-conclusion', pairs: [['[(.conclusion // ""), (.output.summary // "")] | @json', '["", (.output.summary // "")] | @json'], ["'[$c, $s]'", "'[\"\", $s]'"]] },
+  { id: 'posted-in-progress', from: '-f status=completed -f conclusion="$1"', to: '-f status=in_progress' },
+  // a pull_request run never ends green without judging
+  { id: 'closed-pr-green', from: '              echo "::error::Pull request #${PR} is ${state}; this pull_request run judges nothing and fails."\n              exit 1\n', to: '              exit 0\n' },
   { id: 'error-leaves-pass', from: 'finish failure "The evaluation stopped"', to: 'finish success "The evaluation stopped"' },
   { id: 'no-exit-trap', from: 'trap on_exit EXIT', to: 'true' },
   { id: 'base-any', from: 'if [ "$base_ref" != "main" ]; then', to: 'if false; then' },
@@ -512,11 +533,14 @@ function runMutations(text) {
   const failures = [];
   const rows = [];
   for (const m of MUTATIONS) {
-    if (!text.includes(m.from)) {
-      failures.push(`mutation ${m.id} not applied: '${m.from}' is not in the workflow`);
+    // one replacement, or several (pairs) for a change in two places
+    const pairs = m.pairs ?? [[m.from, m.to]];
+    const missing = pairs.find(([from]) => !text.includes(from));
+    if (missing) {
+      failures.push(`mutation ${m.id} not applied: '${missing[0]}' is not in the workflow`);
       continue;
     }
-    const caught = runCases(text.replace(m.from, m.to));
+    const caught = runCases(pairs.reduce((t, [from, to]) => t.replace(from, to), text));
     rows.push(`${m.id}: ${caught[0] ?? 'NOT CAUGHT'}`);
     if (caught.length === 0) failures.push(`mutation ${m.id} makes no case fail`);
   }
