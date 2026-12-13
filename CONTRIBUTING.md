@@ -561,21 +561,26 @@ A record counts only when all of these hold:
   exactly HTTP 404 means "no collaborator" (the record does not count); any
   other failure of that read stops the evaluation and fails the gate.
 
-For each kind the newest counted record that names the head decides; only
-`pass` passes. The gate reads the comments in their order (time, then id).
-Any comment of a listed recorder (`A38_RELEASE_RECORDERS`) on the release
-pull request that was edited (`updated_at` differs from `created_at`) or
-posted through an App (`performed_via_github_app` is set) blocks both kinds,
+The gate reads the comments in their order (time, then id). A clean record
+is an unedited comment, not posted through an App, that counts as above and
+names this head. Per kind, each listed recorder's newest clean record counts,
+so a recorder corrects their own record with a new one. A kind passes only
+when no recorder's newest clean record is anything but `pass` (a `fail` is
+never dropped, also not by a later taint, and another recorder's `pass` never
+overrides it) and at least one recorder's newest clean `pass` is newer than
+the newest taint.
+
+A taint is any comment of a listed recorder (`A38_RELEASE_RECORDERS`) on the
+release pull request that was edited (`updated_at` differs from
+`created_at`) or posted through an App (`performed_via_github_app` is set),
 whatever it shows now: the API cannot show the old body, so an edit may have
 removed or broken a newer `fail` record, and an older `pass` must not count
-again. The failure reads "edited record - post a new record comment". An
-unedited comment of a listed recorder that names the marker
-`A38-RELEASE-RECORD:v1` but holds no record that parses (no or several
-markers, broken JSON, other keys) blocks both kinds the same way: "malformed
-record - post a new record comment". A
-block of a kind is cleared by a newer clean record of that kind (unedited,
-not posted through an App, counted as above, naming this head), so the
-correction is a new record comment of each kind. Comments of anyone else
+again ("edited record - post a new record comment"). An unedited comment of
+a listed recorder that names the marker `A38-RELEASE-RECORD:v1` but holds no
+record that parses (no or several markers, broken JSON, other keys) is a
+taint as well ("malformed record - post a new record comment"). A taint only
+holds back passes, for both kinds; the correction is a new clean record
+comment of each kind. Comments of anyone else
 neither count nor block: the repository is public, and a stranger must not
 be able to block a release by posting and editing a comment. The record
 states the poster's result of that review; the gate does not judge the
@@ -647,9 +652,9 @@ Limits of the gate:
 
 - Records: the same write access that can forge a check run can post a
   record; the recorder variable limits counted records to named persons.
-- Edited comments: any edited or App-posted comment of a listed recorder
-  blocks both kinds until a newer clean record of each kind follows; a
-  stranger's comments never block.
+- Edited comments: any edited, App-posted or malformed comment of a listed
+  recorder holds back the passes of both kinds until a newer clean `pass` of
+  each kind follows; a stranger's comments never block.
 - Edits within the same second, a residual gap: an edit made within the same
   second as the comment's creation leaves `updated_at` equal to `created_at`
   and is invisible to the gate.

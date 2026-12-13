@@ -225,9 +225,14 @@ jobs:
           #      with exactly the keys kind, head and result; naming this
           #      head; its poster a human GitHub user, type User, with an
           #      accepted association and write, maintain or admin
-          #      permission) counts for its kind and clears that kind's block,
-          #      so a correction is a new record comment. The newest counted
-          #      record of each kind decides; only "pass" passes.
+          #      permission) counts for its kind.
+          #    Per kind, each listed recorder's NEWEST clean record counts (a
+          #    recorder corrects their own record with a new one). The kind
+          #    passes only when no recorder's newest clean record is other than
+          #    "pass" (a fail is never dropped, also not by a later taint, and
+          #    another recorder's pass never overrides it), and at least one
+          #    recorder's newest clean "pass" is newer than the newest taint
+          #    (a taint only holds back passes).
           gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []' >"$workdir/comments.json"
           jq -r '
             sort_by(.created_at, .id) | .[]
@@ -244,12 +249,15 @@ jobs:
                ($rec.result // "-" | tostring)]
             | @tsv
           ' "$workdir/comments.json" >"$workdir/records.tsv"
-          release_review=""
-          security_review=""
-          release_tainted=""
-          security_tainted=""
+          # per kind: recorder (lower case) -> result and position of the
+          # recorder's newest clean record; the position of the newest taint
+          declare -A release_result=() release_seq=() security_result=() security_seq=()
+          taint_seq=0
+          taint_reason=""
+          seq=0
           writers=" "
           while IFS=$'\t' read -r login user_type association state kind head result; do
+            seq=$((seq + 1))
             if [[ "$recorders" != *" ${login,,} "* ]]; then
               if [ "$head" = "$head_sha" ]; then
                 echo "::notice::The ${kind} record of ${login} does not count: ${login} is not in the variable A38_RELEASE_RECORDERS."
@@ -258,13 +266,12 @@ jobs:
             fi
             if [ "$state" != "clean" ]; then
               if [ "$state" = "malformed" ]; then
-                block="malformed record - post a new record comment"
+                taint_reason="malformed record - post a new record comment"
               else
-                block="edited record - post a new record comment"
+                taint_reason="edited record - post a new record comment"
               fi
-              release_tainted=$block
-              security_tainted=$block
-              echo "::notice::A comment of the recorder ${login} is ${state} (edited, posted through an App, or a marker that does not parse); both kinds are blocked until a newer clean record of each follows."
+              taint_seq=$seq
+              echo "::notice::A comment of the recorder ${login} is ${state} (edited, posted through an App, or a marker that does not parse); passes of both kinds count only when newer than it."
               continue
             fi
             [ "$head" = "$head_sha" ] || continue
@@ -292,19 +299,44 @@ jobs:
               writers="${writers}${login} "
             fi
             case "$kind" in
-              release-review) release_review=$result; release_tainted="" ;;
-              cloudflare-security-review) security_review=$result; security_tainted="" ;;
+              release-review) release_result[${login,,}]=$result; release_seq[${login,,}]=$seq ;;
+              cloudflare-security-review) security_result[${login,,}]=$result; security_seq[${login,,}]=$seq ;;
             esac
           done <"$workdir/records.tsv"
-          if [ -n "$release_tainted" ]; then
-            missing+=("release review of ${head_sha}: ${release_tainted}")
-          elif [ "$release_review" != "pass" ]; then
-            missing+=("release review of ${head_sha}: ${release_review:-no record}")
+          # The verdict of one kind from its two maps: "pass", or the reason.
+          judge_kind() {
+            local -n res=$1 sq=$2
+            local login fail="" pass_after="" has_pass=""
+            for login in $(printf '%s\n' "${!res[@]}" | sort); do
+              if [ "${res[$login]}" != "pass" ]; then
+                fail="${fail:+${fail}, }${res[$login]} (${login})"
+              fi
+            done
+            if [ -n "$fail" ]; then
+              echo "$fail"
+              return
+            fi
+            for login in "${!res[@]}"; do
+              has_pass=yes
+              if [ "${sq[$login]}" -gt "$taint_seq" ]; then
+                pass_after=yes
+              fi
+            done
+            if [ -n "$pass_after" ]; then
+              echo pass
+            elif [ -n "$has_pass" ] || [ "$taint_seq" -gt 0 ]; then
+              echo "$taint_reason"
+            else
+              echo "no record"
+            fi
+          }
+          release_verdict=$(judge_kind release_result release_seq)
+          security_verdict=$(judge_kind security_result security_seq)
+          if [ "$release_verdict" != "pass" ]; then
+            missing+=("release review of ${head_sha}: ${release_verdict}")
           fi
-          if [ -n "$security_tainted" ]; then
-            missing+=("Cloudflare security review of ${head_sha}: ${security_tainted}")
-          elif [ "$security_review" != "pass" ]; then
-            missing+=("Cloudflare security review of ${head_sha}: ${security_review:-no record}")
+          if [ "$security_verdict" != "pass" ]; then
+            missing+=("Cloudflare security review of ${head_sha}: ${security_verdict}")
           fi
           # 3. The heavy suite: the newest completed run of Full-stack E2E of
           #    ${E2E_REPO}, started by hand (event workflow_dispatch, never a
