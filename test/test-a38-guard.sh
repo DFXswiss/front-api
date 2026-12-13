@@ -254,7 +254,15 @@ if grep -Eq 'release-recorders|contents/' "$gate_wf"; then
 fi
 grep -Fxq '          RECORDERS: ${{ vars.A38_RELEASE_RECORDERS }}' "$gate_wf" || fail "release_gate_main: the recorders must come from vars.A38_RELEASE_RECORDERS"
 grep -Fq 'records count only from logins in the Actions repository variable `A38_RELEASE_RECORDERS`' "$contrib" || fail "release_gate_main: CONTRIBUTING must state the recorder variable"
-grep -Fq 'Admin settings, both required:' "$contrib" || fail "release_gate_main: CONTRIBUTING must name the required admin settings"
+grep -Fq 'Admin settings, all required:' "$contrib" || fail "release_gate_main: CONTRIBUTING must name the required admin settings"
+# A pull request into main from another head skips the gate job, and a
+# skipped required workflow counts as passed: Release source branch, a job
+# without job-level condition that fails every other head, is the second
+# required workflow, named in CONTRIBUTING and README.
+grep -Fq '`.github/workflows/release-source-branch.yml`: its one job has no' "$contrib" || fail "release_gate_main: CONTRIBUTING must name Release source branch as the second required workflow"
+grep -Fq 'pins `.github/workflows/release-gate-main.yml` and `.github/workflows/release-source-branch.yml`' "$repo_root/README.md" || fail "release_gate_main: README step 7 must pin both required workflows"
+rs_if=$(cd "$repo_root" && node -e 'const Y=require("yaml");const w=Y.parse(require("fs").readFileSync(".github/workflows/release-source-branch.yml","utf8"));process.stdout.write(String(Object.values(w.jobs).length === 1 && !("if" in w.jobs["release-source"])))')
+[ "$rs_if" = "true" ] || fail "release_gate_main: release-source-branch.yml must have exactly one job without a job-level if (it fails every pull request into main from another head)"
 grep -Fq 'the gate does not hold against' "$contrib" || fail "release_gate_main: CONTRIBUTING must state where the gate does not hold"
 grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the release review record"
 grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the Cloudflare security review record"

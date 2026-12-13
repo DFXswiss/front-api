@@ -1751,6 +1751,9 @@ const MUTATIONS = [
   { id: 'guard-pull-request', file: 'a38-guard.yml', from: 'on:\n', to: 'on:\n  pull_request_target:\n    types: [opened]\n', rule: 'c' },
   // release source branch and other workflows
   { id: 'release-source-ordinary-pr', file: 'release-source-branch.yml', from: '    branches:\n      - staging\n      - main\n', to: '', rule: 'c' },
+  // it is the second required workflow under "Require workflows to pass"
+  // (the gate's job is skipped for another head): no job-level condition
+  { id: 'release-source-job-if', file: 'release-source-branch.yml', from: '    name: Release source branch\n', to: "    name: Release source branch\n    if: github.event.pull_request.head.ref == 'staging' || github.event.pull_request.head.ref == 'develop'\n", rule: 'c' },
   { id: 'release-source-into-develop', file: 'release-source-branch.yml', from: '      - main\n', to: '      - main\n      - develop\n', rule: 'c' },
   { id: 'new-pr-workflow', file: 'codeql.yml', add: 'name: codeql\non:\n  pull_request:\njobs:\n  analyze:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n', rule: 'a' },
   { id: 'new-pr-workflow-c', file: 'notice.yml', add: "name: notice\non:\n  pull_request:\njobs:\n  notice:\n    if: github.event.pull_request.draft\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", rule: 'c' },

@@ -610,9 +610,15 @@ newest check run of that name on the head (status, conclusion and the exact
 posted summary), so the sweep adds no check run to an unchanged head (GitHub
 caps the checks of one commit). A head the gate never judged has no such
 check run, which blocks the merge while the check is required. On a
-`pull_request` event the job never ends green without judging: a closed
-pull request, one not into `main` or one that is not exactly this
-repository's `staging` (compared case-sensitively) fails the job. It starts no heavy suite, checks out
+`pull_request` event the job never ends green without judging once it runs:
+a closed pull request, or a case variant of the release pull request that
+passes the job condition (`Staging` into `main`, `staging` into `Main`,
+compared case-sensitively in the step), fails the job. A pull request into
+`main` from any other head does not run the job at all: its job condition
+skips it, and GitHub counts a skipped required workflow as passed. Such a
+pull request is failed by the second required workflow, `Release source
+branch` (admin settings below), and it gets no check run `Release gate
+(main)`, so the required check stays missing. It starts no heavy suite, checks out
 nothing and runs no code of the pull request. Its job is named
 `release gate evaluation`, never like the check run. Every trigger, the
 sweep included, judges one pull request per matrix entry in the job-level
@@ -663,18 +669,33 @@ source GitHub Actions does not tell the two apart. Rule j of
 the reviewed files, never a branch's own workflow file. The check run alone
 therefore does not hold against a writer.
 
-Admin settings, both required:
+Admin settings, all required:
 
 1. In the ruleset of `main`, rule "Require status checks to pass", the check
    `Release gate (main)` with the expected source GitHub Actions (README.md,
    Release environments, step 7).
 2. A ruleset "Require workflows to pass" for pull requests into `main` of
-   this repository that pins `.github/workflows/release-gate-main.yml` on the
-   default branch (better: at a reviewed commit SHA of it, so a later change
-   of `develop` does not change the gate). GitHub runs that pinned file for
-   the release pull request and blocks the merge until its run passed; a
-   branch's own workflow cannot stand in for that result. This is the setting
-   that makes the gate hold against a forged check run.
+   this repository that pins two workflows on the default branch (better: at
+   a reviewed commit SHA, so a later change of `develop` does not change
+   them):
+   - `.github/workflows/release-gate-main.yml`: GitHub runs that pinned file
+     for the release pull request and blocks the merge until its run passed;
+     a branch's own workflow cannot stand in for that result. This is the
+     setting that makes the gate hold against a forged check run.
+   - `.github/workflows/release-source-branch.yml`: its one job has no
+     job-level condition and runs on every pull request into `main`, and its
+     first step fails, case-sensitively and before any checkout, every head
+     other than this repository's `staging`. The gate's job is skipped for
+     such a pull request, and a skipped required workflow counts as passed;
+     this second workflow is what fails it.
+
+Re-runs and order: every run of the gate, the release pull request's own
+`pull_request` run, its re-run and the run of the pinned required workflow
+included, judges in the same job-level group `release-gate-main-pr-<number>`,
+which never runs two judgements of one pull request at once. So no
+`pull_request` run can post a `success` over a newer `failure` of a comment
+or sweep run; each run judges the state at its own time and posts after the
+runs before it.
 
 Where the ruleset "Require workflows to pass" is not available (it is an
 organization ruleset, and not every GitHub plan offers it), the gate does not hold against
@@ -686,6 +707,12 @@ admin sets it, no record counts and the gate stays red.
 
 Limits of the gate:
 
+- After the verdict: once the required workflow's `pull_request` run has
+  passed, later records or runs of the heavy suite change only the check run
+  `Release gate (main)`, which is forgeable; the passed required run stays
+  passed. The person who merges checks that check run on the head at merge
+  time, or closes and reopens the release pull request for a fresh required
+  run.
 - Records: the same write access that can forge a check run can post a
   record; the recorder variable limits counted records to named persons.
 - Edited comments: any edited, App-posted or malformed comment of a listed
