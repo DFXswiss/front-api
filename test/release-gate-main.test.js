@@ -142,7 +142,13 @@ const CASES = [
   // per kind, each listed recorder's newest clean record counts; a fail is
   // never dropped (also not by a later taint) and another recorder's pass
   // never overrides it; a pass counts only when newer than the newest taint
-  { name: 'an older clean fail, an unrelated edited recorder comment and a newer pass of another recorder fail', recorders: ['alice', 'bob'], comments: [comment(releaseReview({ result: 'fail' })), comment('x', { edited: true }), comment(releaseReview(), { login: 'bob' }), comment(securityReview(), { login: 'bob' })], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: fail \(alice\); $/ },
+  { name: 'an older clean fail, an unrelated edited recorder comment and a newer pass of another recorder fail', recorders: ['alice', 'bob'], comments: [comment(releaseReview({ result: 'fail' })), comment('x', { edited: true }), comment(releaseReview(), { login: 'bob' }), comment(securityReview(), { login: 'bob' })], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: edited record - post a new record comment; Cloudflare security review of a+: edited record - post a new record comment; $/ },
+  // per kind, each recorder's newest entry: a clean record, or "blocked" (for
+  // both kinds) from that recorder's own edited, App-posted or malformed comment
+  { name: 'A fail, B pass, A edits own fail fails', recorders: ['alice', 'bob'], comments: [comment(releaseReview({ result: 'fail' }), { edited: true }), comment(releaseReview(), { login: 'bob' }), comment(securityReview())], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: edited record - post a new record comment; $/ },
+  { name: "a recorder lifts their own block with newer clean records of each kind", recorders: ['alice', 'bob'], comments: [comment(releaseReview({ result: 'fail' }), { edited: true }), comment(releaseReview(), { login: 'bob' }), comment(releaseReview()), comment(securityReview())], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: SUCCESS },
+  { name: "another recorder's pass does not lift a block", recorders: ['alice', 'bob'], comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview(), { login: 'bob' }), comment(securityReview(), { login: 'bob' })], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: edited record - post a new record comment; Cloudflare security review of a+: edited record - post a new record comment; $/ },
+  { name: "a block of one recorder and a fail of another are both named", recorders: ['alice', 'bob'], comments: [comment('x', { edited: true }), comment(releaseReview({ result: 'fail' }), { login: 'bob' }), comment(securityReview())], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: edited record - post a new record comment, fail \(bob\); $/ },
   { name: 'A fail then A pass passes', comments: [comment(releaseReview({ result: 'fail' })), comment(releaseReview()), comment(securityReview())], runs: [run()], expect: SUCCESS },
   { name: 'A fail then B pass fails', recorders: ['alice', 'bob'], comments: [comment(releaseReview({ result: 'fail' })), comment(releaseReview(), { login: 'bob' }), comment(securityReview())], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: fail \(alice\); $/ },
   { name: 'B pass then A fail fails', recorders: ['alice', 'bob'], comments: [comment(releaseReview(), { login: 'bob' }), comment(releaseReview({ result: 'fail' })), comment(securityReview())], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: fail \(alice\)/ },
@@ -151,7 +157,7 @@ const CASES = [
   { name: 'an edited fail record counts only as a taint, not as a fail', comments: [...ALL(), comment(releaseReview({ result: 'fail' }), { edited: true })], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: edited record - post a new record comment; Cloudflare security review of a+: edited record - post a new record comment; $/ },
   { name: 'passes of two recorders pass', recorders: ['alice', 'bob'], comments: [comment(releaseReview()), comment(releaseReview(), { login: 'bob' }), comment(securityReview())], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: SUCCESS },
   { name: 'one pass newer than the taint is enough when no recorder failed', recorders: ['alice', 'bob'], comments: [comment(releaseReview(), { login: 'bob' }), comment('x', { edited: true }), comment(releaseReview()), comment(securityReview())], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: SUCCESS },
-  { name: 'a pass older than the newest taint does not count', recorders: ['alice', 'bob'], comments: [comment(releaseReview()), comment(securityReview()), comment('x', { edited: true }, ), comment(securityReview(), { login: 'bob' })], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: edited record - post a new record comment; $/ },
+  { name: "a recorder's passes older than their own block do not count", recorders: ['alice', 'bob'], comments: [comment(releaseReview()), comment(securityReview()), comment('x', { edited: true }), comment(securityReview(), { login: 'bob' })], perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: edited record - post a new record comment; Cloudflare security review of a+: edited record - post a new record comment; $/ },
   { name: 'the same recorder in another case of the login is one recorder', recorders: ['alice'], comments: [comment(releaseReview({ result: 'fail' })), comment(releaseReview(), { login: 'Alice' }), comment(securityReview())], perms: { alice: PERM.write, Alice: PERM.write }, runs: [run()], expect: SUCCESS },
   { name: 'a clean record of an older head does not clear the block', comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview({ head: OTHER })), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
   { name: "a clean record of an unlisted writer does not clear the block", comments: [...ALL(), comment('x', { edited: true }), comment(releaseReview(), { login: 'carol' }), comment(securityReview())], perms: { alice: PERM.write, carol: PERM.write }, runs: [run()], expect: FAILURE, summary: /release review of a+: edited record/ },
@@ -435,20 +441,21 @@ const MUTATIONS = [
   { id: 'recorders-malformed-partial', from: '              valid=""\n              break\n', to: '              continue\n' },
   { id: 'recorders-no-login-check', from: 'if ! [[ "$recorder" =~ $login_re ]]; then', to: 'if false; then' },
   { id: 'recorders-json-any-entry', from: ' and all(.[]; type == "string")', to: '' },
-  // any edited or App-posted comment of a listed recorder blocks both kinds;
-  // a newer clean counted record of a kind clears that kind
-  { id: 'taint-ignored', from: 'if [ "${sq[$login]}" -gt "$taint_seq" ]; then', to: 'if true; then' },
-  { id: 'taint-not-recorded', from: '              taint_seq=$seq\n', to: '' },
-  { id: 'taint-no-record-no-block', from: ' || [ "$taint_seq" -gt 0 ]; then', to: '; then' },
-  // the record rule of every repository: per recorder the newest clean record;
-  // a fail is never dropped by the taint, another recorder's pass never overrides it
-  { id: 'fails-dropped-before-taint', from: 'if [ "${res[$login]}" != "pass" ]; then', to: 'if [ "${res[$login]}" != "pass" ] && [ "${sq[$login]}" -gt "$taint_seq" ]; then' },
-  { id: 'other-recorder-pass-overrides', from: 'release-review) release_result[${login,,}]=$result; release_seq[${login,,}]=$seq ;;', to: 'release-review) release_result[any]=$result; release_seq[any]=$seq ;;' },
-  { id: 'other-recorder-pass-overrides-security', from: 'cloudflare-security-review) security_result[${login,,}]=$result; security_seq[${login,,}]=$seq ;;', to: 'cloudflare-security-review) security_result[any]=$result; security_seq[any]=$seq ;;' },
-  { id: 'recorder-key-case-sensitive', from: 'release-review) release_result[${login,,}]=$result; release_seq[${login,,}]=$seq ;;', to: 'release-review) release_result[$login]=$result; release_seq[$login]=$seq ;;' },
+  // the record rule of every repository: per kind, each recorder's newest
+  // entry (a clean record, or "blocked" from the recorder's own edited,
+  // App-posted or malformed comment, for both kinds) counts
+  { id: 'skip-tainted-comments', from: '              release_result[${login,,}]="blocked:${taint_reason}"\n              security_result[${login,,}]="blocked:${taint_reason}"\n', to: '' },
+  { id: 'blocked-release-only', from: '              security_result[${login,,}]="blocked:${taint_reason}"\n', to: '' },
+  { id: 'blocked-security-only', from: '              release_result[${login,,}]="blocked:${taint_reason}"\n', to: '' },
+  { id: 'blocked-counts-as-pass', from: '                blocked:*) problems+=("${entry#blocked:}") ;;', to: '                blocked:*) pass=yes ;;' },
+  { id: 'fails-dropped', from: '                *) problems+=("${entry} (${login})") ;;', to: '                *) ;;' },
+  { id: 'no-pass-required', from: 'elif [ -n "$pass" ]; then', to: 'elif true; then' },
+  { id: 'other-recorder-pass-overrides', from: 'release-review) release_result[${login,,}]=$result ;;', to: 'release-review) release_result[any]=$result ;;' },
+  { id: 'other-recorder-pass-overrides-security', from: 'cloudflare-security-review) security_result[${login,,}]=$result ;;', to: 'cloudflare-security-review) security_result[any]=$result ;;' },
+  { id: 'recorder-key-case-sensitive', from: 'release-review) release_result[${login,,}]=$result ;;', to: 'release-review) release_result[$login]=$result ;;' },
   { id: 'taint-no-edit-check', from: '$c.updated_at != $c.created_at or ', to: '' },
   { id: 'taint-no-app-check', from: ' or $c.performed_via_github_app != null', to: '' },
-  { id: 'taint-record-still-counts', from: '              echo "::notice::A comment of the recorder ${login} is ${state} (edited, posted through an App, or a marker that does not parse); passes of both kinds count only when newer than it."\n              continue\n', to: '' },
+  { id: 'taint-record-still-counts', from: '              echo "::notice::A comment of the recorder ${login} is ${state} (edited, posted through an App, or a marker that does not parse); both kinds of ${login} are blocked until ${login} posts a newer clean record of each."\n              continue\n', to: '' },
   // a listed recorder's marker that does not parse blocks both kinds
   { id: 'malformed-not-blocking', from: ' elif $rec == null and (($c.body // "") | contains("A38-RELEASE-RECORD:v1")) then "malformed"', to: '' },
   { id: 'unmatched-marker-ignored', from: 'if $n == 1 then', to: 'if ($m | length) == 1 then' },
@@ -469,12 +476,12 @@ const MUTATIONS = [
   { id: 'record-not-bot-only', from: '[ "$user_type" = "User" ] || continue', to: '[ "$user_type" != "Bot" ] || continue' },
   { id: 'record-no-permission-read', from: '[ "$permission" -eq 0 ]', to: 'false' },
   { id: 'record-read-permission-counts', from: 'select(. == "admin" or . == "maintain" or . == "write")', to: 'select(. != "none")' },
-  { id: 'record-first-wins', from: 'release-review) release_result[${login,,}]=$result; release_seq[${login,,}]=$seq ;;', to: 'release-review) [ -n "${release_result[${login,,}]:-}" ] || { release_result[${login,,}]=$result; release_seq[${login,,}]=$seq; } ;;' },
+  { id: 'record-first-wins', from: 'release-review) release_result[${login,,}]=$result ;;', to: 'release-review) [ -n "${release_result[${login,,}]:-}" ] || release_result[${login,,}]=$result ;;' },
   { id: 'record-list-order', from: 'sort_by(.created_at, .id) | .[]', to: '.[]' },
   { id: 'record-several-markers', from: 'if $n == 1 then', to: 'if $n >= 1 then' },
   { id: 'record-extra-keys', from: ' and ($r | keys) == ["head", "kind", "result"]', to: '' },
-  { id: 'record-any-kind', from: 'cloudflare-security-review) security_result[${login,,}]=$result; security_seq[${login,,}]=$seq ;;', to: '*) security_result[${login,,}]=$result; security_seq[${login,,}]=$seq ;;' },
-  { id: 'record-pass-like', from: 'if [ "${res[$login]}" != "pass" ]; then', to: 'if [[ "${res[$login]}" != pass* ]]; then' },
+  { id: 'record-any-kind', from: 'cloudflare-security-review) security_result[${login,,}]=$result ;;', to: '*) security_result[${login,,}]=$result ;;' },
+  { id: 'record-pass-like', from: '                pass) pass=yes ;;', to: '                pass*) pass=yes ;;' },
   { id: 'e2e-any-front-api', from: 'front-api ${head_sha}\\$', to: 'front-api [0-9a-f]{40}\\$' },
   { id: 'e2e-any-conclusion', from: 'elif [ "$e2e_conclusion" != "success" ]; then', to: 'elif false; then' },
   { id: 'e2e-oldest-decides', from: '.workflow_runs | sort_by(.created_at) | reverse | .[]', to: '.workflow_runs | .[]' },

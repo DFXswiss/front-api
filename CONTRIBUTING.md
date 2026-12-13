@@ -563,12 +563,14 @@ A record counts only when all of these hold:
 
 The gate reads the comments in their order (time, then id). A clean record
 is an unedited comment, not posted through an App, that counts as above and
-names this head. Per kind, each listed recorder's newest clean record counts,
-so a recorder corrects their own record with a new one. A kind passes only
-when no recorder's newest clean record is anything but `pass` (a `fail` is
-never dropped, also not by a later taint, and another recorder's `pass` never
-overrides it) and at least one recorder's newest clean `pass` is newer than
-the newest taint.
+names this head. Per kind, each listed recorder's newest entry counts. An
+entry is either a clean record (`pass`, `fail`, ...) or a taint of that
+recorder (below), which counts as "blocked" for both kinds at its place. A
+kind passes only when no recorder's newest entry is a `fail`, another result
+or "blocked", and at least one recorder's newest entry is `pass`. Another
+recorder's `pass` never overrides a `fail` or a block; a recorder corrects
+their own record, and lifts their own block, with a newer clean record of
+each kind.
 
 A taint is any comment of a listed recorder (`A38_RELEASE_RECORDERS`) on the
 release pull request that was edited (`updated_at` differs from
@@ -580,9 +582,9 @@ a listed recorder that names the marker `A38-RELEASE-RECORD:v1` but holds no
 record that parses (no or several markers, broken JSON, other keys, or any
 occurrence of the marker name that is not part of the one exact record, such
 as `<!-- A38-RELEASE-RECORD:v1 { -->` next to a valid record) is a taint as
-well ("malformed record - post a new record comment"). A taint only
-holds back passes, for both kinds; the correction is a new clean record
-comment of each kind. Comments of anyone else
+well ("malformed record - post a new record comment"). A taint is that
+recorder's "blocked" entry for both kinds; the same recorder lifts it with a
+newer clean record of each kind. Comments of anyone else
 neither count nor block: the repository is public, and a stranger must not
 be able to block a release by posting and editing a comment. The record
 states the poster's result of that review; the gate does not judge the
@@ -655,15 +657,17 @@ Limits of the gate:
 - Records: the same write access that can forge a check run can post a
   record; the recorder variable limits counted records to named persons.
 - Edited comments: any edited, App-posted or malformed comment of a listed
-  recorder holds back the passes of both kinds until a newer clean `pass` of
-  each kind follows; a stranger's comments never block.
+  recorder blocks both kinds for that recorder until the same recorder posts
+  a newer clean record of each kind; a stranger's comments never block.
 - Edits within the same second, a residual gap: an edit made within the same
   second as the comment's creation leaves `updated_at` equal to `created_at`
   and is invisible to the gate.
 - Deleted records, a residual gap: a deleted comment leaves no trace in the
   API. Whoever holds a token that may delete issue comments of this
   repository (`issues: write`, also a workflow on a pushed branch) can delete
-  a newer `fail` record, and then an older `pass` of that kind counts again.
+  a `fail` record (or a tainted comment), and then any `pass` of that kind
+  can count: an older `pass` of the same recorder, or the `pass` of another
+  recorder that the deleted entry held back.
   The gate cannot detect that; only the restriction of write access and of
   workflow changes (CI start rule) limits it.
 - Staleness: a `success` stays on its head until the gate runs again: on a

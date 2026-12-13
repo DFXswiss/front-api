@@ -228,13 +228,14 @@ jobs:
           #      head; its poster a human GitHub user, type User, with an
           #      accepted association and write, maintain or admin
           #      permission) counts for its kind.
-          #    Per kind, each listed recorder's NEWEST clean record counts (a
-          #    recorder corrects their own record with a new one). The kind
-          #    passes only when no recorder's newest clean record is other than
-          #    "pass" (a fail is never dropped, also not by a later taint, and
-          #    another recorder's pass never overrides it), and at least one
-          #    recorder's newest clean "pass" is newer than the newest taint
-          #    (a taint only holds back passes).
+          #    Per kind, each listed recorder's NEWEST entry counts. An entry is
+          #    a clean record (its result) or a tainted or malformed comment of
+          #    that recorder, which is "blocked" for BOTH kinds at its place. A
+          #    recorder lifts their own block, or corrects their own record,
+          #    with a newer clean record. The kind passes only when no
+          #    recorder's newest entry is anything but "pass" (a fail or a
+          #    block of one recorder is never overridden by another
+          #    recorder's pass) and at least one is "pass".
           gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []' >"$workdir/comments.json"
           jq -r '
             sort_by(.created_at, .id) | .[]
@@ -252,15 +253,11 @@ jobs:
                ($rec.result // "-" | tostring)]
             | @tsv
           ' "$workdir/comments.json" >"$workdir/records.tsv"
-          # per kind: recorder (lower case) -> result and position of the
-          # recorder's newest clean record; the position of the newest taint
-          declare -A release_result=() release_seq=() security_result=() security_seq=()
-          taint_seq=0
-          taint_reason=""
-          seq=0
+          # per kind: recorder (lower case) -> the recorder's newest entry:
+          # a result (pass, fail, ...) or "blocked:<reason>"
+          declare -A release_result=() security_result=()
           writers=" "
           while IFS=$'\t' read -r login user_type association state kind head result; do
-            seq=$((seq + 1))
             if [[ "$recorders" != *" ${login,,} "* ]]; then
               if [ "$head" = "$head_sha" ]; then
                 echo "::notice::The ${kind} record of ${login} does not count: ${login} is not in the variable A38_RELEASE_RECORDERS."
@@ -273,8 +270,9 @@ jobs:
               else
                 taint_reason="edited record - post a new record comment"
               fi
-              taint_seq=$seq
-              echo "::notice::A comment of the recorder ${login} is ${state} (edited, posted through an App, or a marker that does not parse); passes of both kinds count only when newer than it."
+              release_result[${login,,}]="blocked:${taint_reason}"
+              security_result[${login,,}]="blocked:${taint_reason}"
+              echo "::notice::A comment of the recorder ${login} is ${state} (edited, posted through an App, or a marker that does not parse); both kinds of ${login} are blocked until ${login} posts a newer clean record of each."
               continue
             fi
             [ "$head" = "$head_sha" ] || continue
@@ -302,39 +300,33 @@ jobs:
               writers="${writers}${login} "
             fi
             case "$kind" in
-              release-review) release_result[${login,,}]=$result; release_seq[${login,,}]=$seq ;;
-              cloudflare-security-review) security_result[${login,,}]=$result; security_seq[${login,,}]=$seq ;;
+              release-review) release_result[${login,,}]=$result ;;
+              cloudflare-security-review) security_result[${login,,}]=$result ;;
             esac
           done <"$workdir/records.tsv"
-          # The verdict of one kind from its two maps: "pass", or the reason.
+          # The verdict of one kind from the recorders' newest entries:
+          # "pass", or the reasons (a block, or a result other than pass).
           judge_kind() {
-            local -n res=$1 sq=$2
-            local login fail="" pass_after="" has_pass=""
+            local -n res=$1
+            local login entry pass="" problems=()
             for login in $(printf '%s\n' "${!res[@]}" | sort); do
-              if [ "${res[$login]}" != "pass" ]; then
-                fail="${fail:+${fail}, }${res[$login]} (${login})"
-              fi
+              entry=${res[$login]}
+              case "$entry" in
+                pass) pass=yes ;;
+                blocked:*) problems+=("${entry#blocked:}") ;;
+                *) problems+=("${entry} (${login})") ;;
+              esac
             done
-            if [ -n "$fail" ]; then
-              echo "$fail"
-              return
-            fi
-            for login in "${!res[@]}"; do
-              has_pass=yes
-              if [ "${sq[$login]}" -gt "$taint_seq" ]; then
-                pass_after=yes
-              fi
-            done
-            if [ -n "$pass_after" ]; then
+            if [ "${#problems[@]}" -gt 0 ]; then
+              printf '%s\n' "${problems[@]}" | awk '!seen[$0]++' | paste -sd ',' | sed 's/,/, /g'
+            elif [ -n "$pass" ]; then
               echo pass
-            elif [ -n "$has_pass" ] || [ "$taint_seq" -gt 0 ]; then
-              echo "$taint_reason"
             else
               echo "no record"
             fi
           }
-          release_verdict=$(judge_kind release_result release_seq)
-          security_verdict=$(judge_kind security_result security_seq)
+          release_verdict=$(judge_kind release_result)
+          security_verdict=$(judge_kind security_result)
           if [ "$release_verdict" != "pass" ]; then
             missing+=("release review of ${head_sha}: ${release_verdict}")
           fi
