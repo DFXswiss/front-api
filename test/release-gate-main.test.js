@@ -71,9 +71,13 @@ const PERM = {
 // the overrides; envLines false leaves the empty overrides out, as GitHub may),
 // then the resolved line. Defaults: the release stack (branch staging, no
 // override, front-api resolved to the head).
-const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false, event = 'workflow_dispatch' } = {}) => ({
+// compare: the status of the compare of the run's commit with
+// refs/heads/<branch> (identical or ahead: the commit is on that branch;
+// null: the compare API fails); sha: the run's head_sha (default from the id)
+const run = ({ id = 9001, conclusion = 'success', branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false, event = 'workflow_dispatch', compare = 'identical', sha = String(id).padStart(40, '0') } = {}) => ({
+  compare,
   // created_at follows the id: a higher id is a newer run
-  run: { id, event, conclusion, created_at: `2026-12-12T11:${String(id % 60).padStart(2, '0')}:00Z`, head_branch: branch, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
+  run: { id, event, conclusion, created_at: `2026-12-12T11:${String(id % 60).padStart(2, '0')}:00Z`, head_branch: branch, head_sha: sha, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
   jobs: [
     { id: id * 10, name: 'Resolve heads', conclusion: resolve },
     { id: id * 10 + 1, name: 'Full-stack E2E', conclusion: 'success' },
@@ -255,7 +259,7 @@ const CASES = [
   { name: 'a short head does not count', comments: [comment(releaseReview({ head: 'a'.repeat(39) })), comment(securityReview())], runs: [run()], expect: FAILURE },
   { name: 'broken JSON does not count', comments: [comment(releaseReview().replace('"result"', 'result')), comment(securityReview())], runs: [run()], expect: FAILURE },
   // the heavy suite
-  { name: 'no E2E run fails', comments: ALL(), runs: [], expect: FAILURE, summary: /Full-stack E2E of DFXswiss\/app with front-api at a+: no completed run/ },
+  { name: 'no E2E run fails', comments: ALL(), runs: [], expect: FAILURE, summary: /Full-stack E2E of DFXswiss\/app on the release stack \(branch staging, front-api at a+, no other override\): no completed run/ },
   { name: 'an E2E run of another front-api commit fails', comments: ALL(), runs: [run({ frontApi: OTHER })], expect: FAILURE },
   { name: 'a failed E2E run fails', comments: ALL(), runs: [run({ conclusion: 'failure' })], expect: FAILURE, summary: /the newest run https:\/\/github\.com\/DFXswiss\/app\/actions\/runs\/9001 ended failure/ },
   // the newest completed run for the head decides (listed oldest first here;
@@ -271,6 +275,14 @@ const CASES = [
   { name: 'an E2E run of a pull_request event is no evidence', comments: ALL(), runs: [run({ event: 'pull_request' })], expect: FAILURE },
   { name: 'an E2E run of a push event is no evidence', comments: ALL(), runs: [run({ event: 'push' })], expect: FAILURE },
   { name: 'a newer pull_request run does not stand for or withdraw a dispatched one', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, event: 'pull_request', conclusion: 'failure' })], expect: SUCCESS, summary: /runs\/10\./ },
+  // the run's commit must be on the branch its head_branch names: a run
+  // started with --ref refs/tags/staging reports "staging" there too
+  { name: 'a run of a tag named staging (its commit not on the branch staging) is no evidence', comments: ALL(), runs: [run({ branch: 'staging', sha: 'f'.repeat(40), compare: 'diverged' })], expect: FAILURE, summary: /on the release stack .*: no completed run/ },
+  { name: 'a run whose commit is behind nothing but not on the branch (behind) is no evidence', comments: ALL(), runs: [run({ compare: 'behind' })], expect: FAILURE },
+  { name: 'a run whose branch compare fails is no evidence (not an error)', comments: ALL(), runs: [run({ compare: null })], expect: FAILURE, summary: /no completed run/ },
+  { name: 'a run whose commit is older on its branch (ahead) counts', comments: ALL(), runs: [run({ compare: 'ahead' })], expect: SUCCESS },
+  { name: 'a run without a commit SHA is no evidence', comments: ALL(), runs: [run({ sha: 'not-a-sha' })], expect: FAILURE },
+  { name: 'a newer forged tag run neither stands for nor withdraws a branch run', comments: ALL(), runs: [run({ id: 10 }), run({ id: 20, branch: 'staging', compare: 'diverged', conclusion: 'failure' })], expect: SUCCESS, summary: /runs\/10\./ },
   { name: 'an E2E run whose Resolve heads did not succeed fails', comments: ALL(), runs: [run({ resolve: 'failure' })], expect: FAILURE },
   { name: 'a failed read of the E2E runs fails closed', comments: ALL(), runs: [run()], fake: 'runs-down', expect: FAILURE, exit: 1 },
   { name: 'a failed read of the E2E log fails closed', comments: ALL(), runs: [run()], fake: 'log-down', expect: FAILURE, exit: 1 },
@@ -346,6 +358,13 @@ case "$method:$path" in
     id=\${path#repos/DFXswiss/app/actions/runs/}
     id=\${id%/jobs?per_page=100}
     out "$FAKE_DIR/jobs-$id.json" ;;
+  # the compare of a run's commit with refs/heads/<branch>: compare-<sha>-<branch>.json, else HTTP 404
+  GET:repos/DFXswiss/app/compare/*...refs/heads/*)
+    spec=\${path#repos/DFXswiss/app/compare/}
+    sha=\${spec%%...*}
+    branch=\${spec#*...refs/heads/}
+    [ -f "$FAKE_DIR/compare-$sha-$branch.json" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    out "$FAKE_DIR/compare-$sha-$branch.json" ;;
   GET:repos/DFXswiss/app/actions/jobs/*/logs)
     [ "\${FAKE_MODE:-}" != log-down ] || { echo 'gh: Server Error (HTTP 500)' >&2; exit 1; }
     id=\${path#repos/DFXswiss/app/actions/jobs/}
@@ -391,6 +410,7 @@ function runCases(workflowText) {
     for (const r of c.runs) {
       fs.writeFileSync(path.join(fake, `jobs-${r.run.id}.json`), JSON.stringify({ jobs: r.jobs }));
       fs.writeFileSync(path.join(fake, `log-${r.run.id * 10}.txt`), r.log);
+      if (r.compare !== null) fs.writeFileSync(path.join(fake, `compare-${r.run.head_sha}-${r.run.head_branch}.json`), JSON.stringify({ status: r.compare }));
     }
     const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
       encoding: 'utf8',
@@ -514,6 +534,10 @@ const MUTATIONS = [
   { id: 'e2e-any-success-counts', from: '.workflow_runs | sort_by(.created_at) | reverse | .[]', to: '.workflow_runs | sort_by(.conclusion != "success") | .[]' },
   { id: 'e2e-any-branch', from: ' and (.head_branch == "develop" or .head_branch == "staging" or .head_branch == "main")', to: '' },
   { id: 'e2e-any-repo', from: ' and .head_repository.full_name == $repo and ', to: ' and ' },
+  { id: 'e2e-branch-unproven', from: '              identical | ahead) ;;\n              *) continue ;;\n', to: '              *) ;;\n' },
+  { id: 'e2e-branch-behind-counts', from: '              identical | ahead) ;;', to: '              identical | ahead | behind) ;;' },
+  { id: 'e2e-branch-compare-error-counts', from: '</dev/null 2>/dev/null) || on_branch=""', to: '</dev/null 2>/dev/null) || on_branch="identical"' },
+  { id: 'e2e-branch-sha-unchecked', from: '            [[ "$run_sha" =~ ^[0-9a-f]{40}$ ]] || continue\n', to: '' },
   { id: 'e2e-any-event', from: 'select(.event == "workflow_dispatch" and ', to: 'select(' },
   { id: 'e2e-resolve-any-conclusion', from: 'select(.name == "Resolve heads" and .conclusion == "success")', to: 'select(.name == "Resolve heads")' },
   // the verdict is posted only when it differs from the newest check run

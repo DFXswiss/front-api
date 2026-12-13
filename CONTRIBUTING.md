@@ -514,7 +514,13 @@ exactly its head:
    lines and that line from the log, and any other run is no evidence);
    the newest completed such run, started by hand (event `workflow_dispatch`,
    never a `pull_request` run) in the app repository itself from its
-   `develop`, `staging` or `main`, decides, and it must have succeeded (a later
+   `develop`, `staging` or `main`, decides. A run's `head_branch` also
+   carries a tag name (a run started with `--ref refs/tags/staging` shows
+   `staging`), and such a tag can point at a commit with any workflow file;
+   so a run counts only when the compare of its commit with
+   `refs/heads/<head_branch>` of the app repository says `identical` or
+   `ahead` (the commit is on that branch). Any other status, or a failed
+   compare, makes the run no evidence. The deciding run must have succeeded (a later
    failed or cancelled release-stack run withdraws an earlier success);
 3. the release review: one review run of the diff between `main` and the
    head, posted on the release pull request without the A38 review marker
