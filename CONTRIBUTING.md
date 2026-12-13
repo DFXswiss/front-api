@@ -541,8 +541,12 @@ only), with records that name the new head.
 
 **Release records.** A record is one machine-readable marker in a comment on
 the release pull request, exactly in this form (one marker per comment,
-exactly the keys `kind`, `head` and `result`, `result` either `pass` or
-`fail`):
+exactly the keys `kind`, `head` and `result`; `kind` exactly
+`release-review` or `cloudflare-security-review`, `head` a 40-hex SHA,
+`result` exactly `pass` or `fail`; any other value makes the comment
+malformed). The gate validates these values before anything else reads
+them, and it never prints comment text into its log or the check-run
+summary: only the validated values, the GitHub login and fixed texts.
 
 ```text
 <!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<40-hex head SHA>","result":"pass"} -->

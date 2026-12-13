@@ -250,10 +250,15 @@ jobs:
           #      edit may have removed or broken a newer fail record.
           #    - A listed recorder's unedited comment that names the marker
           #      A38-RELEASE-RECORD:v1 but holds no record that parses (no or
-          #      several markers, broken JSON, other keys, or any occurrence of
-          #      the marker name that is not part of the one exact record)
-          #      blocks both kinds too: "malformed record - post a new record
-          #      comment".
+          #      several markers, broken JSON, other keys, a kind other than the
+          #      two, a head that is no 40-hex SHA, a result other than pass or
+          #      fail, or any occurrence of the marker name that is not part of
+          #      the one exact record) blocks both kinds too: "malformed record -
+          #      post a new record comment".
+          #    Values are validated strictly in jq, before bash sees them: no
+          #    comment text reaches bash, the log or the check-run summary but
+          #    the validated kind, head and result, the GitHub login, account
+          #    type and association (as @tsv, which escapes tab and newline).
           #    - A clean record (unedited, not App-posted; exactly one marker
           #      with exactly the keys kind, head and result; naming this
           #      head; its poster a human GitHub user, type User, with an
@@ -274,7 +279,11 @@ jobs:
             | ([(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->")]) as $m
             | ([(.body // "") | scan("A38-RELEASE-RECORD:v1")] | length) as $n
             | (if $n == 1 then ($m[0][0] | try fromjson catch null) else null end) as $r
-            | (if ($r | type) == "object" and ($r | keys) == ["head", "kind", "result"] then $r else null end) as $rec
+            | (if ($r | type) == "object" and ($r | keys) == ["head", "kind", "result"]
+                 and ($r.kind == "release-review" or $r.kind == "cloudflare-security-review")
+                 and ($r.head | type) == "string" and ($r.head | test("^[0-9a-f]{40}$"))
+                 and ($r.result == "pass" or $r.result == "fail")
+               then $r else null end) as $rec
             | [($c.user.login // "-"),
                ($c.user.type // "-"),
                ($c.author_association // "-"),
@@ -291,7 +300,7 @@ jobs:
           while IFS=$'\t' read -r login user_type association state kind head result; do
             if [[ "$recorders" != *" ${login,,} "* ]]; then
               if [ "$head" = "$head_sha" ]; then
-                echo "::notice::The ${kind} record of ${login} does not count: ${login} is not in the variable A38_RELEASE_RECORDERS."
+                echo "::notice::A release record of ${login} does not count: ${login} is not in the variable A38_RELEASE_RECORDERS."
               fi
               continue
             fi

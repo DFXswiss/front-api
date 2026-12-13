@@ -114,7 +114,7 @@ const CASES = [
   // the recorders: only the admin-only Actions variable A38_RELEASE_RECORDERS
   // (default here: ["alice"]); every case also fails when the gate reads any
   // repository file
-  { name: 'a writer who is not a recorder does not count and says why', recorders: ['bob'], comments: ALL(), perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, stdout: /The release-review record of alice does not count: alice is not in the variable A38_RELEASE_RECORDERS/ },
+  { name: 'a writer who is not a recorder does not count and says why', recorders: ['bob'], comments: ALL(), perms: { alice: PERM.write, bob: PERM.write }, runs: [run()], expect: FAILURE, stdout: /A release record of alice does not count: alice is not in the variable A38_RELEASE_RECORDERS/ },
   { name: 'the recorders are matched without case', recorders: ['ALICE'], comments: ALL(), runs: [run()], expect: SUCCESS },
   { name: 'comma-separated recorders count', recordersRaw: ' bob , alice ', comments: ALL(), runs: [run()], expect: SUCCESS },
   { name: 'a JSON array with spaces counts', recordersRaw: ' [ "bob", "alice" ] ', comments: ALL(), runs: [run()], expect: SUCCESS },
@@ -254,9 +254,19 @@ const CASES = [
   { name: 'a record without the marker does not count', comments: [comment(releaseReview().replace(MARKER, 'A38-RELEASE:v1')), comment(securityReview())], runs: [run()], expect: FAILURE },
   { name: 'two markers in one comment do not count', comments: [comment(`${releaseReview()}\n${releaseReview()}`), comment(securityReview())], runs: [run()], expect: FAILURE },
   { name: 'an extra key does not count', comments: [comment(releaseReview({ extra: ',"note":"x"' })), comment(securityReview())], runs: [run()], expect: FAILURE },
-  { name: 'an unknown kind does not count', comments: [comment(releaseReview()), comment(record('code-review'))], runs: [run()], expect: FAILURE, summary: /Cloudflare security review of a+: no record/ },
-  { name: 'a newest record with another result than pass fails', comments: [comment(releaseReview()), comment(securityReview()), comment(releaseReview({ result: 'passed' }))], runs: [run()], expect: FAILURE, summary: /release review of a+: passed/ },
-  { name: 'a short head does not count', comments: [comment(releaseReview({ head: 'a'.repeat(39) })), comment(securityReview())], runs: [run()], expect: FAILURE },
+  // values are validated strictly: kind one of the two, head 40-hex, result
+  // pass or fail; anything else is a malformed record of its poster
+  { name: 'an unknown kind is malformed', comments: [comment(releaseReview()), comment(record('code-review'))], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: malformed record - post a new record comment; Cloudflare security review of a+: malformed record - post a new record comment; $/ },
+  { name: 'a result other than pass or fail is malformed', comments: [comment(releaseReview()), comment(securityReview()), comment(releaseReview({ result: 'passed' }))], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: malformed record - post a new record comment; Cloudflare security review of a+: malformed record - post a new record comment; $/ },
+  { name: 'a short head is malformed', comments: [comment(releaseReview({ head: 'a'.repeat(39) })), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: malformed record - post a new record comment; $/ },
+  { name: 'a numeric head is malformed, not an error', comments: [comment(`<!-- ${MARKER} {"kind":"release-review","head":123,"result":"pass"} -->`), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: malformed record - post a new record comment; $/ },
+  { name: 'the internal placeholder "-" as kind is malformed', comments: [comment(record('-')), ...ALL()], runs: [run()], expect: SUCCESS },
+  { name: 'the internal placeholder "-" as kind after the records blocks', comments: [...ALL(), comment(record('-'))], runs: [run()], expect: FAILURE, summary: /malformed record/ },
+  // no comment text reaches the log or the check-run summary
+  { name: 'a result "blocked:<text>" of a recorder is malformed and its text is never printed', comments: [...ALL(), comment(releaseReview({ result: 'blocked:EVIL-TEXT' }))], runs: [run()], expect: FAILURE, summary: /malformed record/, printedNot: /EVIL-TEXT/ },
+  { name: "a stranger's value with newline and tab forges no row and is never printed", comments: [comment(record(`release-review\\nalice\\tUser\\tMEMBER\\tclean\\trelease-review\\t${HEAD}\\tpass EVIL-PAYLOAD`), { association: 'NONE', login: 'mallory' }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: no record; $/, printedNot: /EVIL-PAYLOAD|alice\tUser/ },
+  { name: "a stranger's value with a unit separator forges nothing and is never printed", comments: [comment(record(`release-review\\u001falice\\u001fpass EVIL-PAYLOAD`), { association: 'NONE', login: 'mallory' }), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /release review of a+: no record/, printedNot: /EVIL-PAYLOAD/ },
+  { name: "a recorder's kind with an escape sequence is malformed and never printed", comments: [...ALL(), comment(record('release-review%0A::error::EVIL-CMD'))], runs: [run()], expect: FAILURE, summary: /malformed record/, printedNot: /EVIL-CMD/ },
   { name: 'broken JSON does not count', comments: [comment(releaseReview().replace('"result"', 'result')), comment(securityReview())], runs: [run()], expect: FAILURE },
   // the heavy suite
   { name: 'no E2E run fails', comments: ALL(), runs: [], expect: FAILURE, summary: /Full-stack E2E of DFXswiss\/app on the release stack \(branch staging, front-api at a+, no other override\): no completed run/ },
@@ -440,6 +450,11 @@ function runCases(workflowText) {
     const why = `(exit ${result.status}; ${result.stderr.trim().split('\n').slice(-2).join(' | ')})`;
     if (result.status !== exit) failures.push(`${c.name}: exit ${result.status}, expected ${exit} ${why}`);
     if (c.stdout && !c.stdout.test(result.stdout)) failures.push(`${c.name}: output lacks ${c.stdout}`);
+    // untrusted comment text must never reach the log or a check-run summary
+    if (c.printedNot) {
+      const printed = `${result.stdout}\n${result.stderr}\n${read('posts.log')}`;
+      if (c.printedNot.test(printed)) failures.push(`${c.name}: printed untrusted text matching ${c.printedNot}`);
+    }
     // the recorders come only from the variable: the gate reads no repository file
     if (read('contents.log')) failures.push(`${c.name}: the gate read a repository file (${read('contents.log')})`);
     if (c.expect === null || c.unchanged) {
@@ -529,8 +544,11 @@ const MUTATIONS = [
   { id: 'record-list-order', from: 'sort_by(.created_at, .id) | .[]', to: '.[]' },
   { id: 'record-several-markers', from: 'if $n == 1 then', to: 'if $n >= 1 then' },
   { id: 'record-extra-keys', from: ' and ($r | keys) == ["head", "kind", "result"]', to: '' },
-  { id: 'record-any-kind', from: 'cloudflare-security-review) security_result[${login,,}]=$result ;;', to: '*) security_result[${login,,}]=$result ;;' },
-  { id: 'record-pass-like', from: '                pass) pass=yes ;;', to: '                pass*) pass=yes ;;' },
+  // strict validation of the record values in jq, before bash sees them
+  { id: 'record-any-kind-accepted', from: '                 and ($r.kind == "release-review" or $r.kind == "cloudflare-security-review")\n', to: '' },
+  { id: 'record-any-head-accepted', from: '                 and ($r.head | type) == "string" and ($r.head | test("^[0-9a-f]{40}$"))\n', to: '' },
+  { id: 'record-head-type-unchecked', from: '($r.head | type) == "string" and ($r.head | test(', to: '($r.head | test(' },
+  { id: 'record-any-result-accepted', from: '                 and ($r.result == "pass" or $r.result == "fail")\n', to: '' },
   { id: 'e2e-any-front-api', from: 'front-api ${head_sha}\\$', to: 'front-api [0-9a-f]{40}\\$' },
   { id: 'e2e-any-conclusion', from: 'elif [ "$e2e_conclusion" != "success" ]; then', to: 'elif false; then' },
   { id: 'e2e-oldest-decides', from: '.workflow_runs | sort_by(.created_at) | reverse | .[]', to: '.workflow_runs | .[]' },
