@@ -263,6 +263,22 @@ grep -Fq '`.github/workflows/release-source-branch.yml`: its one job has no' "$c
 grep -Fq 'pins `.github/workflows/release-gate-main.yml` and `.github/workflows/release-source-branch.yml`' "$repo_root/README.md" || fail "release_gate_main: README step 7 must pin both required workflows"
 rs_if=$(cd "$repo_root" && node -e 'const Y=require("yaml");const w=Y.parse(require("fs").readFileSync(".github/workflows/release-source-branch.yml","utf8"));process.stdout.write(String(Object.values(w.jobs).length === 1 && !("if" in w.jobs["release-source"])))')
 [ "$rs_if" = "true" ] || fail "release_gate_main: release-source-branch.yml must have exactly one job without a job-level if (it fails every pull request into main from another head)"
+# The mitigation of a crafted pull request into main on the release head's
+# commit (CONTRIBUTING.md): Release source branch starts on the same event
+# types as the gate and fails such a head in its first step, so a required
+# workflow on that commit is red. Run that first step as GitHub does.
+rs_check=$(cd "$repo_root" && node -e '
+  const Y = require("yaml");
+  const { spawnSync } = require("child_process");
+  const w = Y.parse(require("fs").readFileSync(".github/workflows/release-source-branch.yml", "utf8"));
+  const on = w.on ?? w[true];
+  const pr = on.pull_request ?? {};
+  const types = ["opened", "synchronize", "reopened"].every((t) => (pr.types ?? []).includes(t));
+  const step = w.jobs["release-source"].steps[0];
+  const runStep = (head) => spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], { env: { PATH: process.env.PATH, BASE_REF: "main", HEAD_REF: head, HEAD_REPO: "DFXswiss/front-api", THIS_REPO: "DFXswiss/front-api" } }).status;
+  process.stdout.write([(pr.branches ?? []).includes("main"), types, runStep("crafted-on-release-sha") === 1, runStep("Staging") === 1, runStep("staging") === 0].join(" "));
+')
+[ "$rs_check" = "true true true true true" ] || fail "release_gate_main: Release source branch must start on opened, synchronize and reopened into main and fail every head but staging in its first step (got ${rs_check})"
 grep -Fq 'the gate does not hold against' "$contrib" || fail "release_gate_main: CONTRIBUTING must state where the gate does not hold"
 grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the release review record"
 grep -Fq '<!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<40-hex head SHA>","result":"pass"} -->' "$contrib" || fail "release_gate_main: CONTRIBUTING must give the Cloudflare security review record"

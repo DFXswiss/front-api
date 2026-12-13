@@ -456,14 +456,16 @@ const RELEASE_GATE = `${RELEASE_GATE_FILE}:release-gate`;
 const RELEASE_PRS = `${RELEASE_GATE_FILE}:release-prs`;
 const RELEASE_GATE_CHECK = 'Release gate (main)';
 const RELEASE_GATE_CRON = '4,19,34,49 * * * *';
-const RELEASE_RECORD_MARKER = '<!-- A38-RELEASE-RECORD:v1 ';
+// The marker name alone: a comment that names it in any form (also a broken
+// record, which the gate treats as malformed) starts the gate.
+const RELEASE_RECORD_MARKER = 'A38-RELEASE-RECORD:v1';
 const RELEASE_PRS_IF = "github.event_name == 'schedule'";
 const RELEASE_GATE_IF = [
   "!cancelled() && (needs.release-prs.result == 'success' || needs.release-prs.result == 'skipped') && (",
   "(github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')",
   "|| (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')",
   "|| (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))",
-  `|| (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '${RELEASE_RECORD_MARKER}') || contains(github.event.changes.body.from, 'A38-RELEASE-RECORD:v1')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))`,
+  `|| (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '${RELEASE_RECORD_MARKER}') || contains(github.event.changes.body.from, '${RELEASE_RECORD_MARKER}')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))`,
 ].join(' ');
 // One pull request per matrix entry, for every trigger; job level, one queue
 // per pull request number, never cancelling a run in progress.
@@ -1809,7 +1811,8 @@ const MUTATIONS = [
   { id: 'rg-into-develop', file: RELEASE_GATE_FILE, from: '    branches: [main]\n', to: '    branches: [main, develop]\n', rule: 'c' },
   { id: 'rg-labeled', file: RELEASE_GATE_FILE, from: 'types: [opened, synchronize, reopened]', to: 'types: [opened, synchronize, reopened, labeled]', rule: 'c' },
   { id: 'rg-any-head', file: RELEASE_GATE_FILE, from: " && github.event.pull_request.head.ref == 'staging')", to: ')', rule: 'c' },
-  { id: 'rg-any-comment', file: RELEASE_GATE_FILE, from: "contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ')", to: "contains(github.event.comment.body, '<!--')", rule: 'c' },
+  { id: 'rg-any-comment', file: RELEASE_GATE_FILE, from: "contains(github.event.comment.body, 'A38-RELEASE-RECORD:v1')", to: "contains(github.event.comment.body, '<!--')", rule: 'c' },
+  { id: 'cond-rg-created-full-marker', file: RELEASE_GATE_FILE, from: "contains(github.event.comment.body, 'A38-RELEASE-RECORD:v1')", to: "contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ')", cond: true },
   { id: 'rg-any-author', file: RELEASE_GATE_FILE, from: ` && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
   { id: 'rg-app-author', file: RELEASE_GATE_FILE, from: ` && github.event.comment.user.type == 'User' && contains(`, to: ` && (github.event.comment.user.type == 'User' || github.event.comment.user.login == 'dfx-agent[bot]') && contains(`, rule: 'c' },
   { id: 'cond-rg-app-author', file: RELEASE_GATE_FILE, from: `github.event.comment.user.type == 'User' && contains(`, to: `github.event.comment.user.type != 'Organization' && contains(`, cond: true },
@@ -2122,6 +2125,8 @@ const CONDITION_CASES = [
       ['a fork staging -> main is skipped', prEvent('opened', { base: 'main', head: 'staging', repo: 'someone/front-api' }), false],
       ['an ordinary pull request into develop is skipped', prEvent('opened'), false],
       ['a release record of a member runs', commentEvent(rec)],
+      // a broken record (which the gate treats as malformed) starts it too
+      ['a created comment naming the marker without its syntax runs', commentEvent('<!--A38-RELEASE-RECORD:v1 { -->')],
       ['a release record of a private member (CONTRIBUTOR) runs; the job checks the permission', commentEvent(rec, 'CONTRIBUTOR')],
       // only a human GitHub user (type User) counts: no bot or App, not even the platform App
       ['a release record of the platform App is skipped', commentEvent(rec, 'NONE', true, 'dfx-agent[bot]', 'Bot'), false],

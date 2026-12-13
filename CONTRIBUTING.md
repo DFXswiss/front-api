@@ -82,7 +82,7 @@ workflow of this repository:
    A new commit voids it until a Review 1 comment names the new head.
    The two exceptions are in item 5.
    The comment runs of the review process are no CI of the change: `dfx pr guard` and `ci after review 1` run for A38 review and local-report comments (see "What still runs before Review 1").
-   `Release gate (main)` runs the same way for a release record comment (`<!-- A38-RELEASE-RECORD:v1 `), which belongs on the release pull request into `main` (Test and review protocol, below); it checks out nothing and writes nothing on a pull request into another base.
+   `Release gate (main)` runs the same way for a release record comment (any comment that names `A38-RELEASE-RECORD:v1`), which belongs on the release pull request into `main` (Test and review protocol, below); it checks out nothing and writes nothing on a pull request into another base.
 2. After that comment only the light checks start by themselves; a draft
    also needs the label `ci` (GitHub compares label names without case, so
    `CI` is the same label).
@@ -612,7 +612,7 @@ success within 15 minutes.
 It posts a completed check run with `success` only when the head is this
 repository's `staging` and items 2, 3 and 4 hold; every other end, an error
 included, posts `failure`. It posts only when the verdict differs from the
-newest check run of that name on the head (status, conclusion and the exact
+newest check run of that name on the head (its conclusion and the exact
 posted summary), so the sweep adds no check run to an unchanged head (GitHub
 caps the checks of one commit). A head the gate never judged has no such
 check run, which blocks the merge while the check is required. On a
@@ -624,7 +624,11 @@ compared case-sensitively in the step), fails the job. A pull request into
 skips it, and GitHub counts a skipped required workflow as passed. Such a
 pull request is failed by the second required workflow, `Release source
 branch` (admin settings below), and it gets no check run `Release gate
-(main)`, so the required check stays missing. It starts no heavy suite, checks out
+(main)`, so the required check stays missing. This also covers a crafted pull
+request into `main` whose head is the release head's commit under another
+branch name: its skipped gate run is green on that commit, but `Release
+source branch` runs on it too and fails on the same commit (case "Crafted
+pull request on the release head's commit" below). It starts no heavy suite, checks out
 nothing and runs no code of the pull request. Its job is named
 `release gate evaluation`, never like the check run. Every trigger, the
 sweep included, judges one pull request per matrix entry in the job-level
@@ -686,14 +690,36 @@ Admin settings, all required:
    them):
    - `.github/workflows/release-gate-main.yml`: GitHub runs that pinned file
      for the release pull request and blocks the merge until its run passed;
-     a branch's own workflow cannot stand in for that result. This is the
-     setting that makes the gate hold against a forged check run.
+     a branch's own workflow file cannot stand in for that result, because
+     GitHub runs the pinned file, not the branch's. Another run of the same
+     pinned file can, if GitHub matches required runs by commit (see "Crafted
+     pull request on the release head's commit" below). This is the setting
+     that makes the gate hold against a forged check run.
    - `.github/workflows/release-source-branch.yml`: its one job has no
      job-level condition and runs on every pull request into `main`, and its
      first step fails, case-sensitively and before any checkout, every head
      other than this repository's `staging`. The gate's job is skipped for
      such a pull request, and a skipped required workflow counts as passed;
      this second workflow is what fails it.
+
+Crafted pull request on the release head's commit (unverified GitHub
+behaviour): a person with write access opens a pull request into `main` from
+another branch that points at the same commit as the release head. The gate
+job skips it, and that skipped, green run of `release-gate-main.yml` is on
+the same commit as the release pull request's failed verdict run. If "Require
+workflows to pass" matches required runs by commit rather than by pull
+request (not verified), the green run could stand in for the failed one. The
+mitigation in place: `release-source-branch.yml`, the second pinned required
+workflow, has no job-level condition, runs on that crafted pull request too
+and fails on the same commit (its head is not `staging`). So whichever run is
+newest on that commit, at least one required workflow on it is red, and the
+merge stays blocked. Only a fail-closed run of the gate on every pull request
+into `main` (a run of a few seconds, an exception to "no CI before Review 1"
+and therefore an open owner decision) would close the case fully;
+`test/test-a38-guard.sh` checks the part this repository controls
+(`release-source-branch.yml` has one job without a job-level condition), and
+`test/ci-start-rule.test.js` fails a job-level condition there (mutation
+`release-source-job-if`).
 
 Re-runs and order: every run of the gate, the release pull request's own
 `pull_request` run, its re-run and the run of the pinned required workflow

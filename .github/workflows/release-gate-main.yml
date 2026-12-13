@@ -101,7 +101,7 @@ jobs:
       (github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')
       || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')
       || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || contains(github.event.changes.body.from, 'A38-RELEASE-RECORD:v1')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, 'A38-RELEASE-RECORD:v1') || contains(github.event.changes.body.from, 'A38-RELEASE-RECORD:v1')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))
     # One pull request per matrix entry: every trigger, the sweep included,
     # judges one pull request in the group of its number.
     strategy:
@@ -134,8 +134,10 @@ jobs:
           E2E_WORKFLOW: full-stack-e2e.yml
         run: |
           set -euo pipefail
+          # A pull request number in its one canonical form: digits without a
+          # leading zero ("070" would name another queue than "70").
           case "$PR" in
-            '' | *[!0-9]*)
+            '' | 0* | *[!0-9]*)
               echo "::error::'${PR}' is not a pull request number"
               exit 1
               ;;

@@ -306,6 +306,9 @@ const CASES = [
   { name: 'a check run without a conclusion (in progress) is followed by the verdict', comments: ALL(), latest: { status: 'in_progress', conclusion: null, summary: '' }, runs: [run()], expect: SUCCESS },
   { name: 'a failed read of the newest check run posts the verdict', comments: ALL(), fake: 'latest-down', runs: [run()], expect: SUCCESS },
   { name: 'a pull request number that is no number fails without a check run', prNumber: '5;x', comments: ALL(), runs: [run()], expect: null, exit: 1 },
+  // one canonical form: "070" would build another queue name than "70"
+  { name: 'a pull request number with a leading zero (070) fails without a check run', prNumber: '070', comments: ALL(), runs: [run()], expect: null, exit: 1, stdout: /'070' is not a pull request number/ },
+  { name: 'the pull request number 0 fails without a check run', prNumber: '0', comments: ALL(), runs: [run()], expect: null, exit: 1 },
   { name: 'a head that is no SHA fails without a check run', pr: prJson({ sha: 'nope' }), comments: ALL(), runs: [run()], expect: null, exit: 1 },
 ];
 
@@ -550,6 +553,7 @@ const MUTATIONS = [
   { id: 'error-leaves-pass', from: 'finish failure "The evaluation stopped"', to: 'finish success "The evaluation stopped"' },
   { id: 'no-exit-trap', from: 'trap on_exit EXIT', to: 'true' },
   { id: 'base-any', from: 'if [ "$base_ref" != "main" ]; then', to: 'if false; then' },
+  { id: 'pr-number-leading-zero', from: "            '' | 0* | *[!0-9]*)", to: "            '' | *[!0-9]*)" },
   { id: 'closed-judged', from: 'if [ "$state" != "open" ]; then', to: 'if false; then' },
 ];
 
