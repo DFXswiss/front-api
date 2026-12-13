@@ -577,8 +577,10 @@ whatever it shows now: the API cannot show the old body, so an edit may have
 removed or broken a newer `fail` record, and an older `pass` must not count
 again ("edited record - post a new record comment"). An unedited comment of
 a listed recorder that names the marker `A38-RELEASE-RECORD:v1` but holds no
-record that parses (no or several markers, broken JSON, other keys) is a
-taint as well ("malformed record - post a new record comment"). A taint only
+record that parses (no or several markers, broken JSON, other keys, or any
+occurrence of the marker name that is not part of the one exact record, such
+as `<!-- A38-RELEASE-RECORD:v1 { -->` next to a valid record) is a taint as
+well ("malformed record - post a new record comment"). A taint only
 holds back passes, for both kinds; the correction is a new clean record
 comment of each kind. Comments of anyone else
 neither count nor block: the repository is public, and a stranger must not

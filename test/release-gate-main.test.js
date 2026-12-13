@@ -227,6 +227,10 @@ const CASES = [
   { name: 'a comment with two markers blocks both kinds as malformed', comments: [...ALL(), comment(`${releaseReview()}\n${securityReview()}`)], runs: [run()], expect: FAILURE, summary: /malformed record/ },
   { name: 'a marker with other keys blocks both kinds as malformed', comments: [...ALL(), comment(releaseReview({ extra: ',"note":"x"' }))], runs: [run()], expect: FAILURE, summary: /malformed record/ },
   { name: 'a comment that names the marker without its syntax blocks as malformed', comments: [...ALL(), comment('see A38-RELEASE-RECORD:v1 for the format')], runs: [run()], expect: FAILURE, summary: /malformed record/ },
+  // every occurrence of the marker name must be the one exact record
+  { name: 'an unmatched marker next to a valid record makes the comment malformed', comments: [...ALL(), comment(`${releaseReview()}\n<!-- A38-RELEASE-RECORD:v1 { -->`)], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: malformed record - post a new record comment; Cloudflare security review of a+: malformed record - post a new record comment; $/ },
+  { name: 'a valid record whose only record names the marker again in prose is malformed', comments: [...ALL(), comment(`${releaseReview()}\nFormat: A38-RELEASE-RECORD:v1`)], runs: [run()], expect: FAILURE, summary: /malformed record/ },
+  { name: 'a valid record with an unmatched marker does not count as a pass', comments: [comment(`${releaseReview()}\n<!-- A38-RELEASE-RECORD:v1 { -->`), comment(securityReview())], runs: [run()], expect: FAILURE, summary: /^Head a+ misses: release review of a+: malformed record - post a new record comment; $/ },
   { name: 'newer clean records clear a malformed block', comments: [comment(releaseReview().replace('"result"', 'result')), ...ALL()], runs: [run()], expect: SUCCESS },
   { name: "a stranger's malformed record does not block", comments: [...ALL(), comment(releaseReview().replace('"result"', 'result'), { association: 'NONE', login: 'mallory' })], runs: [run()], expect: SUCCESS },
   { name: 'a clean comment without the marker does not block', comments: [...ALL(), comment('Release looks good.')], runs: [run()], expect: SUCCESS },
@@ -447,6 +451,7 @@ const MUTATIONS = [
   { id: 'taint-record-still-counts', from: '              echo "::notice::A comment of the recorder ${login} is ${state} (edited, posted through an App, or a marker that does not parse); passes of both kinds count only when newer than it."\n              continue\n', to: '' },
   // a listed recorder's marker that does not parse blocks both kinds
   { id: 'malformed-not-blocking', from: ' elif $rec == null and (($c.body // "") | contains("A38-RELEASE-RECORD:v1")) then "malformed"', to: '' },
+  { id: 'unmatched-marker-ignored', from: 'if $n == 1 then', to: 'if ($m | length) == 1 then' },
   { id: 'malformed-full-marker-only', from: 'contains("A38-RELEASE-RECORD:v1")', to: 'contains("<!-- A38-RELEASE-RECORD:v1 {")' },
   { id: 'malformed-reported-as-edited', from: 'taint_reason="malformed record - post a new record comment"', to: 'taint_reason="edited record - post a new record comment"' },
   // the permission read: exactly HTTP 404 means no collaborator
@@ -466,7 +471,7 @@ const MUTATIONS = [
   { id: 'record-read-permission-counts', from: 'select(. == "admin" or . == "maintain" or . == "write")', to: 'select(. != "none")' },
   { id: 'record-first-wins', from: 'release-review) release_result[${login,,}]=$result; release_seq[${login,,}]=$seq ;;', to: 'release-review) [ -n "${release_result[${login,,}]:-}" ] || { release_result[${login,,}]=$result; release_seq[${login,,}]=$seq; } ;;' },
   { id: 'record-list-order', from: 'sort_by(.created_at, .id) | .[]', to: '.[]' },
-  { id: 'record-several-markers', from: 'if ($m | length) == 1 then', to: 'if ($m | length) >= 1 then' },
+  { id: 'record-several-markers', from: 'if $n == 1 then', to: 'if $n >= 1 then' },
   { id: 'record-extra-keys', from: ' and ($r | keys) == ["head", "kind", "result"]', to: '' },
   { id: 'record-any-kind', from: 'cloudflare-security-review) security_result[${login,,}]=$result; security_seq[${login,,}]=$seq ;;', to: '*) security_result[${login,,}]=$result; security_seq[${login,,}]=$seq ;;' },
   { id: 'record-pass-like', from: 'if [ "${res[$login]}" != "pass" ]; then', to: 'if [[ "${res[$login]}" != pass* ]]; then' },

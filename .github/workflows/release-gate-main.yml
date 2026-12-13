@@ -219,8 +219,10 @@ jobs:
           #      edit may have removed or broken a newer fail record.
           #    - A listed recorder's unedited comment that names the marker
           #      A38-RELEASE-RECORD:v1 but holds no record that parses (no or
-          #      several markers, broken JSON, other keys) blocks both kinds
-          #      too: "malformed record - post a new record comment".
+          #      several markers, broken JSON, other keys, or any occurrence of
+          #      the marker name that is not part of the one exact record)
+          #      blocks both kinds too: "malformed record - post a new record
+          #      comment".
           #    - A clean record (unedited, not App-posted; exactly one marker
           #      with exactly the keys kind, head and result; naming this
           #      head; its poster a human GitHub user, type User, with an
@@ -238,7 +240,8 @@ jobs:
             sort_by(.created_at, .id) | .[]
             | . as $c
             | ([(.body // "") | scan("<!-- A38-RELEASE-RECORD:v1 (\\{[^<>]*\\}) -->")]) as $m
-            | (if ($m | length) == 1 then ($m[0][0] | try fromjson catch null) else null end) as $r
+            | ([(.body // "") | scan("A38-RELEASE-RECORD:v1")] | length) as $n
+            | (if $n == 1 then ($m[0][0] | try fromjson catch null) else null end) as $r
             | (if ($r | type) == "object" and ($r | keys) == ["head", "kind", "result"] then $r else null end) as $rec
             | [($c.user.login // "-"),
                ($c.user.type // "-"),
