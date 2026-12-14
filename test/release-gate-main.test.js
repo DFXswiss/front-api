@@ -773,7 +773,7 @@ const MUTATIONS = [
   { id: 'e2e-any-event', from: 'select(.event == "workflow_dispatch" and ', to: 'select(' },
   { id: 'e2e-resolve-any-conclusion', from: 'select(.name == "Resolve heads" and .conclusion == "success" and .run_attempt == $a)', to: 'select(.name == "Resolve heads" and .run_attempt == $a)' },
   // a check run is posted only when its state or text changed
-  { id: 'repost-unchanged', from: 'if [ -n "$latest" ] && [ "$latest" = "$(jq -cn', to: 'if false && [ "$latest" = "$(jq -cn' },
+  { id: 'repost-unchanged', from: 'if [ -n "$latest" ] && [ "$latest" = "$want" ]; then', to: 'if false; then' },
   { id: 'dedupe-ignores-text', pairs: [['elif .status == null then "" else "pending" end), (.output.summary // ""), (.details_url // "")] | @json', 'elif .status == null then "" else "pending" end), "", (.details_url // "")] | @json'], ["'[$c, $s]'", "'[$c, \"\"]'"], ["'[$c, $s, $u]'", "'[$c, \"\", $u]'"]] },
   { id: 'dedupe-ignores-state', pairs: [['[(if .status == "completed" then (.conclusion // "") elif .status == null then "" else "pending" end), (.output.summary // ""), (.details_url // "")]', '["", (.output.summary // ""), (.details_url // "")]'], ["'[$c, $s]'", "'[\"\", $s]'"], ["'[$c, $s, $u]'", "'[\"\", $s, $u]'"]] },
   // the link of an item that links a run of its own is compared; the gate's own run is not
