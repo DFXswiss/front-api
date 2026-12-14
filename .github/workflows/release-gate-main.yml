@@ -14,8 +14,10 @@ name: release gate
 # of these check runs: a skipped job of that name would count as passed.
 #
 # Item states. Full-stack E2E: no run of the release stack -> pending "not
-# started - start by hand: gh workflow run ..." (a printed hint; the gate
-# starts no workflow); queued or running -> pending "running (attempt N)";
+# started", with the manual start command of the heavy suite as a printed
+# hint (the gate starts no workflow; the one data line of the hint is the
+# only exception the start-rule tests allow); queued or running -> pending
+# "running (attempt N)";
 # completed with success and every job of that attempt success -> success;
 # otherwise failure "failed: <conclusion>; start a new run by hand". Records:
 # none -> pending "not recorded yet"; pass -> success; a fail or a blocked
