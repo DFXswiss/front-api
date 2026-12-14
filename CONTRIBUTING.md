@@ -855,6 +855,51 @@ Deviations of today's state from the model and the rule:
   Which nested GET paths under a listed prefix this process answers itself
   follows the upstream's swagger snapshot, outside this repository.
 
+### External providers: mocks on Develop and Staging
+
+Decided by the owner on 2026-12-14, verbatim: "Das sollte klar als Regel
+definiert sein, dass es auf Staging und Develop mit Mocks abgedeckt wird.
+Alles, was wir mit Tests abdecken können, wird mit Tests abgedeckt. Externe
+Anbieter wie Banken, die werden mit Mocks abgedeckt." (it must be defined
+clearly as a rule that Staging and Develop are covered with mocks; whatever can
+be covered by tests is covered by tests; external providers such as banks are
+covered with mocks). The same rule stands in the public app repository
+(DFXswiss/app, CONTRIBUTING.md, "What 100 % means").
+
+- **Scope.** The rule covers the test suites and the deployed environments
+  Develop and Staging alike.
+- **Upstreams of the same environment.** The upstream HTTP backend
+  (`BACKEND_URL`, the DFX API), the wallet upstream (`WALLET_API_URL`) and the
+  Postgres database (`SQL_*`) of a deployment are internal services of the same
+  environment, not external providers: on Develop and Staging this process
+  talks to the Develop or Staging instance of each, never to a mock of it and
+  never to the instance of another environment. The external providers behind
+  those services, such as banks, exchanges, mail, KYC, screening and chains,
+  are mocked by those services under the same rule.
+- **External providers of this process.** An outbound integration of this
+  process that is not such an upstream of the same environment is an external
+  provider. On Develop and Staging it must be covered by a mock or a
+  simulator, so that every flow can be simulated completely, and no listed
+  route, forwarded path or background refresh may be off there because an
+  external provider is absent.
+- **Tests.** In the test suites every upstream and every external provider is
+  replaced by a stub or a mock (as the loopback HTTP backends and the fake
+  Postgres pools of `test/` do). "The provider is switched off in the test
+  environment" is not a mock; a disabled provider leaves the function untested.
+  Whatever can be covered by tests must be covered by tests.
+- **No real effect outside Production.** A non-production host (Develop,
+  Staging, a local run or a test) must never reach a real external provider
+  with real effect, and never a mainnet. Production must never reach a mock or
+  a simulator.
+- **Test networks and sandboxes.** This rule does not decide whether a public
+  test network or a provider's sandbox counts as a simulator or as a real
+  provider; the owner decides that.
+- **Staging equals Production.** Because external providers are mocked on
+  Develop and Staging, no feature switch needs to differ between `stg.json`
+  and `prd.json` for want of a provider (Feature configuration, Staging equals
+  Production): Staging reaches the mock where Production reaches the real
+  provider.
+
 ### Switch changes
 
 This applies to every per-environment on/off value of this repository: the
