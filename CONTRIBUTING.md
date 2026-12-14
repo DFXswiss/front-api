@@ -805,18 +805,21 @@ rule set:
   nicht identisch ist, ist es ein bug! bitte sicherstellen dass das als Regel
   definiert und korrekt umgesetzt ist" (the feature switches of PRD and STG
   must always be identical; a difference is a bug). There is no exception: no
-  allowlist, no test exception, no second file, no override and no
-  environment variable that sets a feature switch outside these files.
-  Production is live and Staging follows it: a difference is removed by
-  setting the Staging value to the Production value, never by changing
-  Production to match Staging.
+  allowlist, no test exception, no second file, no override that switches a
+  feature on and no environment variable that sets a feature switch. The
+  emergency off-switch (Development and release workflow, Emergency
+  exception) stays as written; its follow-up configuration pull request
+  changes `stg.json` and `prd.json` together.
   Interpretation (by the session that implemented the rule; the owner may
   correct it): the rule applies to the versioned files at every commit of
   every branch, so `stg.json` equals `prd.json` in every switch, key set and
   value. An activation or deactivation pull request therefore changes the line
   of that switch in `stg.json` and in `prd.json` together, and the only
   difference left is the one in time between the deployment of `staging` and
-  the merge into `main`.
+  the merge into `main` for the versioned files, and for the running
+  Production until its rollout (Production rollout, below). Production is live
+  and Staging follows it: a difference is removed by setting the Staging value
+  to the Production value, never by changing Production to match Staging.
   Enforced by `test/features.test.js` (arm `feature_config` of
   `test/test-server.sh`, job `test` of `.github/workflows/test.yml`): it
   compares the parsed `config/features/stg.json` and
