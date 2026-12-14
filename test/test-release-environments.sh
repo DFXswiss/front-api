@@ -47,8 +47,7 @@
 #   no secret read outside jobs (workflow-level env)   workflow_secrets
 #   jobs use the 2-space layout this check reads       job_layout
 #   prd, stg and dev publish from main, staging, develop  image_workflows
-#   and label the image in their one build step with the
-#   commit (org.opencontainers.image.revision)           image_workflows
+#   image workflows: one build step, revision label       image_workflows
 #   the checker catches unbound fixtures               self_check
 #   README lists the admin settings                    admin_docs
 set -euo pipefail
