@@ -53,7 +53,7 @@ if (!sameJson(files, FEATURE_ENVIRONMENTS.map((env) => env + '.json').sort())) {
   fail('config/features must hold exactly one file per environment, got ' + files.join(', '));
 }
 
-// Staging equals Production (owner decision of 2026-12-14): stg.json and
+// Staging equals Production (decided by the owner on 2026-12-14): stg.json and
 // prd.json are identical in every switch, at every commit of every branch; a
 // difference is a bug. The raw parsed files are compared, not only the keys of
 // FEATURES, so a key in one file only and a switch added later are covered
@@ -93,7 +93,7 @@ function readRawFeatureFile(env) {
 const stgPrdDifferences = featureFileDifferences(readRawFeatureFile('stg'), readRawFeatureFile('prd'));
 if (stgPrdDifferences.length > 0) {
   fail(
-    'stg.json must equal prd.json in every switch (owner decision of 2026-12-14, no exception); differing switches: ' +
+    'stg.json must equal prd.json in every switch (decided by the owner on 2026-12-14, no exception); differing switches: ' +
       stgPrdDifferences.join('; '),
   );
 }

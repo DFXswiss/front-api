@@ -800,7 +800,7 @@ rule set:
   `stg.json` and `prd.json`, with tests for both positions.
 - **Runtime overrides.** This process has none. One may be added only if it
   can switch a feature off and never on.
-- **Staging equals Production.** Owner decision of 2026-12-14, verbatim: "die
+- **Staging equals Production.** Decided by the owner on 2026-12-14, verbatim: "die
   Feature Schalter müssen zwischen PRD und STG immer identsich sein, wenn es
   nicht identisch ist, ist es ein bug! bitte sicherstellen dass das als Regel
   definiert und korrekt umgesetzt ist" (the feature switches of PRD and STG
