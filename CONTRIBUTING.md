@@ -806,20 +806,25 @@ rule set:
   definiert und korrekt umgesetzt ist" (the feature switches of PRD and STG
   must always be identical; a difference is a bug). There is no exception: no
   allowlist, no test exception, no second file, no override that switches a
-  feature on and no environment variable that sets a feature switch. The
-  emergency off-switch (Development and release workflow, Emergency
-  exception) stays as written; its follow-up configuration pull request
-  changes `stg.json` and `prd.json` together.
+  feature on and no environment variable that sets a feature switch (apart
+  from the emergency off-switch of Development and release workflow,
+  Emergency exception, which can only switch off and stays as written; its
+  follow-up configuration pull request changes `stg.json` and `prd.json`
+  together).
   Interpretation (by the session that implemented the rule; the owner may
   correct it): the rule applies to the versioned files at every commit of
   every branch, so `stg.json` equals `prd.json` in every switch, key set and
   value. An activation or deactivation pull request therefore changes the line
   of that switch in `stg.json` and in `prd.json` together, and the only
-  difference left is the one in time between the deployment of `staging` and
-  the merge into `main` for the versioned files, and for the running
-  Production until its rollout (Production rollout, below). Production is live
-  and Staging follows it: a difference is removed by setting the Staging value
-  to the Production value, never by changing Production to match Staging.
+  difference left is one in time: for the versioned files between the
+  deployment of `staging` and the merge into `main`, for the running
+  Production until its rollout (Production rollout, below), and for an
+  emergency switch-off until its follow-up configuration pull request. A
+  difference between `stg.json` and `prd.json` themselves is a bug and is
+  fixed in a pull request of its own: because Production is live, the fix
+  normally sets the Staging value to the Production value; where that would
+  switch a feature on or off that no person ordered, or where the Production
+  value is the mistaken one, a person decides which value is right.
   Enforced by `test/features.test.js` (arm `feature_config` of
   `test/test-server.sh`, job `test` of `.github/workflows/test.yml`): it
   compares the parsed `config/features/stg.json` and
