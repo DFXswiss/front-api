@@ -433,6 +433,9 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   the same false conflict.
 - Merging into `staging` publishes the `stg` image tag; merging into `main`
   publishes the production image tag, and that merge is a human decision.
+  Publishing that tag is not the production rollout, which needs two valid
+  approvals from whitelisted keys (Development and release workflow,
+  Production rollout).
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
   environment (`production`, `staging` or `development`) and starts with a
   `Check publish branch` step that refuses every ref except that environment's
@@ -514,10 +517,13 @@ When applicable, every pull request must include:
    (cache, 503 bodies, `x-front-api`, which paths are answered here versus
    forwarded). Do not name private repositories. Do not name unknown routes.
    Public consumer paths belong in `offered-routes.json`.
-6. **Feature configuration** updates when a feature switch or its selection
-   changes (`FEATURE_ENV`, `features.js`, `config/features/`, the Dockerfile
-   lines that copy them), with a pin in `test/features.test.js` (arm
-   `feature_config` of `test/test-server.sh`).
+6. **Feature configuration** updates when a feature switch is added or
+   removed or its selection changes (`FEATURE_ENV`, `features.js`,
+   `config/features/`, the Dockerfile lines that copy them), with a pin in
+   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`).
+   Switching an existing switch on or off is not such a change: it is the
+   one-line pull request of "Switch changes" (Development and release
+   workflow) and needs no pin.
 
 Missing any applicable item = changes requested.
 
@@ -688,8 +694,10 @@ E2E exists (any branch of the named public repo).
 the versioned feature configuration: one file per environment, exactly the
 keys of `FEATURES` with boolean values, `stg.json` equal to `prd.json`, the
 refusal of an unknown `FEATURE_ENV`, every feature off while it is unset, and
-the accessor. A change of a switch value updates the pins and documents that
-state that value in the same pull request.
+the accessor. These checks hold whatever the current values are. Tests do not
+copy the value of a switch per environment (no value pins); where a value must
+be guarded, review guards it ("Switch changes", Development and release
+workflow).
 
 ## Development and release workflow
 
@@ -701,9 +709,14 @@ repository cannot meet a point today, the deviations after the list name it.
 - Development, deployment and feature activation are separate steps.
 - Branch flow: feature branch → `develop` → `staging` → `main`. `develop`
   deploys Develop (DEV) only, `staging` deploys Staging (STG) only, and `main`
-  is Production.
-- Deployments are fully automatic: no manual step and no approval between a
-  merge and the rollout to the environment of that branch.
+  is the branch of Production.
+- Deployments to Develop and Staging are automatic today: no manual step and
+  no approval between a merge and the rollout to the environment of that
+  branch. Planned: a two-key gate for all environments, Develop and Staging
+  included (decided by the owner on 2026-12-12). Production is rolled out only
+  after two valid approvals from whitelisted keys (decided by the owner on
+  2026-12-14); a merge into `main` is not the production rollout (Production
+  rollout, below).
 - The release pull requests `develop` → `staging` and `staging` → `main` are
   opened only by the repository's release automation, never by hand and never
   by an AI agent, also not through the API.
@@ -719,11 +732,10 @@ repository cannot meet a point today, the deviations after the list name it.
   refuse, its jobs, observers, alerts, mails and logs are off, and nothing
   calls its client. Tests cover both positions of the switch.
 - Activating or deactivating an existing feature is a pull request of its own
-  that changes only the feature configuration it needs: no code, bug fixes,
-  refactorings or unrelated configuration. Test pins and documents that state
-  the value of that switch are part of the feature configuration it needs and
-  change in the same pull request. Configuration changes go through GitHub and
-  need a merge. An AI agent prepares such a pull request only after an
+  that changes only the line of that switch in each environment file the step
+  needs, and nothing else ("Switch changes", below): no code, bug fixes,
+  refactorings, tests, documents or unrelated configuration. Configuration
+  changes go through GitHub and need a merge. An AI agent prepares such a pull request only after an
   explicit order of a person; it never decides on an activation or a
   deactivation itself.
 - A person or an AI agent may merge a pull request into `develop`, and the
@@ -742,7 +754,7 @@ repository cannot meet a point today, the deviations after the list name it.
   same conditions.
 - An AI agent never merges into `main`, the production branch of this
   repository. Merging into `main` publishes the production image tag; that
-  merge is a human decision.
+  merge is a human decision, and it is not the production rollout.
 - The AI agent develops and tests a feature locally, merges its pull request
   into `develop` (feature on) and tests it on Develop. After passing tests it
   merges the release pull request from `develop` into `staging` (feature off),
@@ -760,8 +772,8 @@ repository cannot meet a point today, the deviations after the list name it.
 - After a failed test an AI agent neither moves on to the next release stage
   nor reports the change or the activation as ready for Production; on errors
   it gives no release recommendation.
-- Only a person merges into production; only that merge activates a feature in
-  Production.
+- Only a person merges into `main`; a feature is on in Production only once
+  that commit is rolled out after the two approvals.
 - Emergency exception: switching a process or a feature off at runtime without
   a pull request (an operational kill switch that can only switch off), and
   later back to the value of its file, is an explicit exception to this rule
@@ -837,20 +849,56 @@ Deviations of today's state from the model and the rule:
   and the difference arises only while `staging` already holds that commit and
   `main` does not yet. Recommendation: keep it that way.
 
+### Switch changes
+
+This applies to every per-environment on/off value of this repository: the
+feature switches in `config/features/` and any comparable per-environment
+switch added later.
+
+- **One line.** The line of a switch in the file of an environment is the
+  single source of its value there. Switching a switch on or off in one
+  environment is a pull request that changes exactly that one line and
+  nothing else. Where the workflow switches several environment files
+  together (an activation changes `stg.json` and `prd.json` together, because
+  they stay equal), the pull request changes exactly the line of that switch
+  in each of those files and nothing else. The explicit order of a person,
+  the isolation of the pull request, the emergency exception and the equality
+  of `stg.json` and `prd.json` stay as written above.
+- **No value pins.** Tests do not copy the value of a switch per environment.
+  They check structural rules that hold whatever the values are: every key in
+  every file, boolean values, an unknown environment refused, and
+  dependencies between files such as `stg.json` equal to `prd.json`. Where a
+  value must be guarded, review guards it, not a copy in a test. A test that
+  needs a switch in a given position sets it itself (for example with fixture
+  files) or tests the behaviour in the position the file has; it does not
+  assert the position of an environment.
+- **No position statements.** Documents, README.md, comments and examples do
+  not state which environment has a switch on or off; they name the switch
+  and refer to `config/features/`. Describing what a switch does, and what
+  each of its positions does, is fine. A rule that a document describes the
+  current state does not require updating the position of a switch.
+- **Transition.** Existing value pins and position statements are removed by
+  a separate cleanup pull request. Until then a switch pull request whose CI
+  would fail on an existing pin may update that pin only (no documents,
+  comments or other files); a position statement that becomes stale is left
+  to the cleanup and is not a defect of the switch pull request.
+
 ### Branches and environments
 
-Every pull request targets `develop`. The release path is `develop` -> `staging` -> `main`: a push to `develop` deploys DEV, a push to `staging` deploys STG and a push to `main` deploys PRD. `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand. The check `Release source branch` fails a pull request into `staging` whose head is not this repository's `develop` and one into `main` whose head is not this repository's `staging`. Release pull requests are merged with a merge commit. An AI agent may merge into `develop` and, under the conditions of this file, the release pull request `develop` -> `staging`; only a person merges `staging` -> `main`.
+Every pull request targets `develop`. The release path is `develop` -> `staging` -> `main`: a push to `develop` deploys DEV and a push to `staging` deploys STG; a push to `main` only publishes the image `:latest`, and PRD is rolled out only after two valid approvals from whitelisted keys (see Production rollout below). `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand. The check `Release source branch` fails a pull request into `staging` whose head is not this repository's `develop` and one into `main` whose head is not this repository's `staging`. Release pull requests are merged with a merge commit. An AI agent may merge into `develop` and, under the conditions of this file, the release pull request `develop` -> `staging`; only a person merges `staging` -> `main`.
 
 | Environment | Branch | Feature configuration |
 |---|---|---|
 | Develop (DEV) | `develop`, after a merge of a feature pull request | `FEATURE_ENV=dev` |
 | Staging (STG) | `staging`, after a merge of the release pull request from `develop` | `FEATURE_ENV=stg` (equal to `prd.json`) |
-| Production | `main`, after a person merges the release pull request from `staging` | `FEATURE_ENV=prd` |
+| Production | `main` (image `:latest`), rolled out only after two valid approvals from whitelisted keys | `FEATURE_ENV=prd` |
 
 Each push to one of these branches publishes the image of its environment
 only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
 with the git SHA) and notifies the deployment environment, with no manual
-step in between. Host names of the environments follow
+step in between. For Develop and Staging that is the whole release today
+(planned: a two-key gate for all environments); for Production it is not
+(see Production rollout below). Host names of the environments follow
 `<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
 names no host.
 
@@ -877,3 +925,25 @@ Deviations of today's state from this flow, outside this repository's files:
   required check of `staging` and `main`.
 - The deployment environment sets no `FEATURE_ENV` yet (Feature configuration,
   above).
+
+### Production rollout
+
+Production is rolled out only after exactly two valid approvals from
+whitelisted keys (decided by the owner on 2026-12-14). Nothing requires the
+two approvals to come from two different devices or two different persons. A
+merge into `main` by a person is not the production rollout.
+
+Today Develop and Staging deploy automatically from `develop` and `staging`,
+without an approval. Planned: Develop and Staging also need two key
+approvals; a two-key gate for all environments is designed and built in a
+task of its own (decided by the owner on 2026-12-12).
+
+- `front-api PRD` (`.github/workflows/front-api-prd.yaml`) only publishes the
+  image `:latest` with the git SHA. Publishing `:latest` is no production
+  rollout, and neither the published tag nor the notice to the deployment
+  environment may roll Production out.
+- A pull agent on the production host that follows `:latest` would roll out
+  without the two approvals, so such an agent must not be armed there.
+- Open point: no tool for the two approvals exists yet. Without both
+  approvals, Production of this service is not rolled out. Until the tool
+  exists, it is rolled out only by hand, after the two approvals.

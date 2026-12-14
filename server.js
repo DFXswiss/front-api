@@ -554,6 +554,21 @@ function forwardHeaders(req, host) {
   return headers;
 }
 
+// Methods a forwarded request may be sent with a second time: without a body
+// there is nothing to replay, and the upstream did not act on a request whose
+// connection it closed before any answer.
+const RETRY_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+
+function hasRequestBody(headers) {
+  return headers['transfer-encoding'] !== undefined || +(headers['content-length'] ?? 0) > 0;
+}
+
+// The first two path segments of a forwarded request, for its log line: they
+// tell the upstream area apart and carry no id or secret of the path.
+function logRoute(path) {
+  return path.split('?')[0].split('/').slice(0, 3).join('/');
+}
+
 function proxy(req, res) {
   if (!canWrite(res)) return;
   const target = new URL(BACKEND);
@@ -564,44 +579,64 @@ function proxy(req, res) {
     method: req.method,
     headers: forwardHeaders(req, target.host),
   };
-  const p = http.request(opts, (up) => {
-    const chunks = [];
-    up.on('data', (c) => chunks.push(c));
-    up.on('end', () => {
-      if (!canWrite(res)) return;
-      const body = Buffer.concat(chunks);
-      const headers = { ...up.headers };
-      delete headers['transfer-encoding'];
-      res.writeHead(up.statusCode, headers);
-      res.end(body);
-    });
-  });
-  // Set before p.destroy() cuts the upstream request for a client that went
-  // away, so the "socket hang up" it then reports is not logged as an error.
+  const startedAt = Date.now();
+  // Set before upstream.destroy() cuts the upstream request for a client that
+  // went away, so the "socket hang up" it then reports is not logged as an error.
   let isClientGone = false;
-  p.on('error', (err) => {
-    if (!isClientGone) console.error('proxy error', err.message);
-    if (!canWrite(res)) return;
-    res.writeHead(503, {
-      'content-type': 'application/json',
-      'retry-after': '30',
-      'access-control-allow-origin': '*',
+  let upstream;
+  function send(isRetry) {
+    // The retry takes a new connection (agent: false), never another idle one.
+    const p = http.request(isRetry ? { ...opts, agent: false } : opts, (up) => {
+      const chunks = [];
+      up.on('data', (c) => chunks.push(c));
+      up.on('end', () => {
+        if (!canWrite(res)) return;
+        const body = Buffer.concat(chunks);
+        const headers = { ...up.headers };
+        delete headers['transfer-encoding'];
+        res.writeHead(up.statusCode, headers);
+        res.end(body);
+      });
     });
-    res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
-  });
-  res.on('finish', () => p.destroy());
+    upstream = p;
+    p.on('error', (err) => {
+      // A keep-alive connection the upstream side closed while it was idle
+      // fails the next request on it before any answer ("socket hang up",
+      // ECONNRESET): a request without a body is sent once more.
+      const route = logRoute(opts.path);
+      const isStaleSocket =
+        p.reusedSocket && !isRetry && RETRY_METHODS.includes(req.method) && !hasRequestBody(opts.headers);
+      if (isStaleSocket && !isClientGone) {
+        console.warn('proxy warn: reused connection closed, sent again', req.method, route, err.message);
+        send(true).end();
+        return;
+      }
+      const detail = `reused=${p.reusedSocket} retry=${isRetry} after=${Date.now() - startedAt}ms`;
+      if (!isClientGone) console.error('proxy error', req.method, route, detail, err.message);
+      if (!canWrite(res)) return;
+      res.writeHead(503, {
+        'content-type': 'application/json',
+        'retry-after': '30',
+        'access-control-allow-origin': '*',
+      });
+      res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
+    });
+    return p;
+  }
+  const first = send(false);
+  res.on('finish', () => upstream.destroy());
   res.on('close', () => {
     // A response closed before it ended: the client went away.
     if (!res.writableEnded) isClientGone = true;
-    p.destroy();
+    upstream.destroy();
   });
   // An aborted request also closes its response; the flag is set here too so
   // the result does not depend on the order of the two events.
   req.on('aborted', () => {
     isClientGone = true;
-    p.destroy();
+    upstream.destroy();
   });
-  req.pipe(p);
+  req.pipe(first);
 }
 
 // Case-insensitive because upstream route matching is case-insensitive; the
