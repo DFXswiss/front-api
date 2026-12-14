@@ -12,13 +12,17 @@
 //   local  = GET or HEAD, no Authorization header at all, no `?` in the URL,
 //            and the exact path can be filled here (exact path, prefix itself,
 //            derived path, or a GET in the loaded swagger snapshot)
+//   invalid = the path holds a character outside the RFC 3986 path set (README,
+//            "Request paths"), here the literal braces of the swagger template:
+//            a local 400 `invalid path` before routing
 //   other  = forwarded to BACKEND_URL
 //
 // For every combination the test asserts isKnownLocalRequest and the real
 // HTTP round-trip: a local answer never reaches the stub backend and finishes
-// within 100ms; a forwarded request reaches the stub exactly once with its URL
-// and Authorization header intact and never returns the local cache body,
-// even when a cache entry exists for that path.
+// within 100ms; an invalid path is a local 400 that never reaches the stub; a
+// forwarded request reaches the stub exactly once with its URL and
+// Authorization header intact and never returns the local cache body, even
+// when a cache entry exists for that path.
 
 const fs = require('fs');
 const http = require('http');
@@ -35,6 +39,11 @@ const catalog = JSON.parse(fs.readFileSync(path.join(repoRoot, 'offered-routes.j
 const CACHED_MARKER = 'cached-public-body';
 const SWAGGER_NESTED = '/v1/setting/infoBanner';
 const SWAGGER_TEMPLATE = '/v1/asset/{id}';
+// The template as a client can send it: `{` and `}` percent-encoded. These are
+// no unreserved characters, so the path is forwarded with the escapes kept.
+const SWAGGER_TEMPLATE_ENCODED = '/v1/asset/%7Bid%7D';
+// Paths the path check rejects before routing.
+const INVALID_PATHS = new Set([SWAGGER_TEMPLATE]);
 
 const seen = [];
 const stub = http.createServer((req, res) => {
@@ -108,6 +117,7 @@ async function main() {
     ...DERIVED_GET_PATHS,
     SWAGGER_NESTED,
     SWAGGER_TEMPLATE,
+    SWAGGER_TEMPLATE_ENCODED,
     ...prefixRows.map((p) => p + '/unsupported-nested'),
     prefixBoundary,
     '/v1/other',
@@ -135,6 +145,7 @@ async function main() {
   const port = await listen(server);
   let rows = 0;
   let localRows = 0;
+  let invalidRows = 0;
   try {
     for (const snapshot of snapshots) {
       setSwaggerSpec(snapshot.spec);
@@ -160,6 +171,13 @@ async function main() {
               const before = seen.length;
               const got = await send(port, method, url, auth.headers);
               const upstreamCalls = seen.length - before;
+              if (INVALID_PATHS.has(urlPath)) {
+                invalidRows += 1;
+                if (upstreamCalls !== 0) fail(label + ': an invalid path must not reach the backend');
+                if (got.status !== 400 || got.headers['x-front-api'] !== 'local') fail(label + ': an invalid path must be a local 400');
+                if (method !== 'HEAD' && !got.body.includes('invalid path')) fail(label + ': the 400 body must say invalid path');
+                continue;
+              }
               if (local) {
                 if (upstreamCalls !== 0) fail(label + ': a local request must not reach the backend');
                 if (got.headers['x-stub'] !== undefined) fail(label + ': a local request must not return the backend answer');
@@ -208,8 +226,9 @@ async function main() {
     await close(stub);
   }
 
-  if (localRows === 0 || localRows === rows) fail('the matrix must contain local and forwarded rows');
-  console.log('ok routing matrix', rows, 'rows,', localRows, 'local');
+  if (localRows === 0 || localRows + invalidRows === rows) fail('the matrix must contain local and forwarded rows');
+  if (invalidRows === 0) fail('the matrix must contain invalid-path rows');
+  console.log('ok routing matrix', rows, 'rows,', localRows, 'local,', invalidRows, 'invalid');
 }
 
 main().catch((err) => {
