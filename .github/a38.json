@@ -57,7 +57,12 @@
     {
       "workflow": ".github/workflows/release-gate-main.yml",
       "job": "release-gate",
-      "reason": "The release gate of main (stage 3 of the A38 test and review protocol): on the release pull request staging -> main, on a release record comment, by hand from the default branch and for each pull request of the sweep it reads the pull request, its records and the runs of the heavy suite with the API, takes the recorders from the admin-only Actions variable A38_RELEASE_RECORDERS and writes the check run Release gate (main) on the head; on the pull request run it also fails when stage 3 does not hold. It checks out and tests nothing and starts no run; it is not an author test."
+      "reason": "The release gate of main (stage 3 of the A38 test and review protocol): on a release record comment, by hand from the default branch and for each pull request of the sweep it reads the pull request, its records and the runs of the heavy suite with the API, takes the recorders from the admin-only Actions variable A38_RELEASE_RECORDERS and writes the check runs release gate / <item> and release gate on the head. It checks out and tests nothing and starts no run; it is not an author test."
+    },
+    {
+      "workflow": ".github/workflows/release-gate-main.yml",
+      "job": "release-verdict",
+      "reason": "The verdict of the release gate of main on the release pull request's own pull_request run: it judges and posts like the gate job, then ends its run by the overall state (green on success, red on a failure, and while pending it cancels its own run through the API, failing if the cancel does not land within 300 seconds). It checks out and tests nothing and starts no run; it is not an author test."
     },
     {
       "workflow": ".github/workflows/release-gate-main.yml",

@@ -237,10 +237,18 @@ node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/c
 # fail (test/release-gate-main.test.js).
 node "$repo_root/test/release-gate-main.test.js" || fail "release_gate_main: node test/release-gate-main.test.js failed"
 gate_wf="$repo_root/.github/workflows/release-gate-main.yml"
-grep -Fxq 'name: Release gate (main)' "$gate_wf" || fail "release_gate_main: the workflow must be named Release gate (main)"
-grep -Fxq '          CHECK_NAME: Release gate (main)' "$gate_wf" || fail "release_gate_main: the check run must be named Release gate (main)"
-if grep -Eq 'gh (workflow|run) ' "$gate_wf"; then
+grep -Fxq 'name: release gate' "$gate_wf" || fail "release_gate_main: the workflow must be named release gate"
+grep -Fxq "          GATE='release gate'" "$gate_wf" || fail "release_gate_main: the overall check run must be named release gate"
+# The gate starts no workflow run: the one exception is the quoted data line
+# that prints the manual start of the heavy suite as a pending text.
+start_hint='          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging"'
+[ "$(grep -Fxc -- "$start_hint" "$gate_wf")" = "1" ] || fail "release_gate_main: the printed start hint must be exactly one data line"
+if grep -Fxv -- "$start_hint" "$gate_wf" | grep -Eq 'gh (workflow|run) '; then
   fail "release_gate_main: the release gate must start no workflow run; the heavy suite stays a manual start"
+fi
+# no workflow, job or check name of the release gate carries the protocol's name
+if grep -Eq '^ *name: .*A38|^ *(GATE|E2E_ITEM|RELEASE_ITEM|SECURITY_ITEM)=.*A38' "$gate_wf"; then
+  fail "release_gate_main: no name of the release gate may carry A38"
 fi
 grep -Fq '## Test and review protocol (A38)' "$contrib" || fail "release_gate_main: CONTRIBUTING must have the section Test and review protocol (A38)"
 # The recorders come only from the admin-only Actions variable
@@ -416,7 +424,7 @@ fi
 grep -Fq 'its job counts a human poster'"'"'s comment only after the write check, and the App'"'"'s comment without it.' "$contrib" || fail "ci_start_rule: the comment-run paragraph must name the write check of human posters only"
 grep -Fq '| comments with a marker it consumes, of a human poster with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR` or of the platform App `dfx-agent[bot]` (user type `Bot`, any association);' "$contrib" || fail "ci_start_rule: the guard table row must name both poster kinds"
 grep -Fq 'The guard follows no light run: its `workflow_run` branch runs only for a successful `a38 pr event` run of a release pull request, never for a cancelled, skipped or failed run. `a38 pr event` succeeds only for an exact release pull request: its first step fails a case-variant head such as `Develop` (item 5), so that run starts no guard run.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say the guard never runs for a cancelled, skipped or failed signal, and why a case variant starts none"
-grep -Fq 'a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job conditions of `test` and `a38 pr event`, because GitHub compares strings in expressions without case, and the first step of each, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test`, `a38 pr event` and `Release source branch`, and into `main` (a head `Staging`, or a base `Main`) also the seconds of `Release gate (main)`, whose gate step fails it case-sensitively before it writes a check run, nothing else: the failed `a38 pr event` run starts no guard run, and no other run follows.' "$contrib" || fail "ci_start_rule: CONTRIBUTING item 5 must state the exact cost of a case-variant release head"
+grep -Fq 'a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job conditions of `test` and `a38 pr event`, because GitHub compares strings in expressions without case, and the first step of each, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test`, `a38 pr event` and `Release source branch`, and into `main` (a head `Staging`, or a base `Main`) also the seconds of `release gate`, whose verdict step fails it case-sensitively before it writes a check run, nothing else: the failed `a38 pr event` run starts no guard run, and no other run follows.' "$contrib" || fail "ci_start_rule: CONTRIBUTING item 5 must state the exact cost of a case-variant release head"
 grep -Fq 'its first step repeats that check case-sensitively and fails a case-variant head (seconds, no checkout, no guard run follows)' "$contrib" || fail "ci_start_rule: the a38 pr event table row must name its case-sensitive first step"
 grep -Fq 'Check runs belong to a commit, not to a pull request' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say check runs belong to the commit"
 grep -Fq 'Such a check does not count for the review or the merge: only a `test` run on that head dispatched by the gate `ci after review 1` or started by a person for that head counts (REVIEW.md, item 2).' "$contrib" || fail "ci_start_rule: CONTRIBUTING must say which test run counts"
@@ -646,7 +654,7 @@ expected_limits=(
   "front-api-dev.yaml|4"
   "front-api-prd.yaml|4"
   "auto-release-pr.yaml|4"
-  "release-gate-main.yml|3"
+  "release-gate-main.yml|3;3;6"
 )
 for file in "${workflows[@]}"; do
   base=$(basename "$file")
@@ -655,6 +663,13 @@ for file in "${workflows[@]}"; do
     [ "${row%%|*}" = "$base" ] && expected="${row#*|}"
   done
   [ -n "$expected" ] || fail "ci_workflows: ${base} has no expected time limit in this check"
+  if [[ "$expected" == *";"* ]]; then
+    # one limit per job, in the order of the file (the release gate's verdict
+    # job waits up to 300 seconds for the cancel of its own run)
+    limits=$(sed -n 's/^    timeout-minutes:[[:space:]]*//p' "$file" | paste -sd ';')
+    [ "$limits" = "$expected" ] || fail "ci_workflows: ${base} timeout-minutes '${limits}', expected '${expected}'"
+    continue
+  fi
   while read -r limit; do
     [ "$limit" = "$expected" ] || fail "ci_workflows: ${base} timeout-minutes '${limit}', expected '${expected}'"
   done < <(sed -n 's/^    timeout-minutes:[[:space:]]*//p' "$file")

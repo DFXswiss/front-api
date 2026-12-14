@@ -11,7 +11,8 @@
 //      container, Docker outside the image build of a deploy job, a light job
 //      drives a browser or starts a service, a job other than the gate starts
 //      another workflow run or sends a dispatch (except the image-published
-//      notice of a deploy job), a control job has other steps than its listed
+//      notice of a deploy job; the release gate's one printed start hint, a
+//      quoted data line, is exempt), a control job has other steps than its listed
 //      ones, a build/test command or an unlisted action, or the gate checks
 //      out or runs anything, dispatches other workflows than the light ones,
 //      or its dispatch command or its head check differ from the pinned lines;
@@ -32,7 +33,9 @@
 //   e) a workflow outside CONTROL has schedule or workflow_run, an if: names a
 //      label other than `ci`, or a workflow names ci:full;
 //   f) a job other than the owner of a required check carries a required check
-//      name (a skipped job of that name counts as passed);
+//      name, or any job carries a check name of the release gate (a skipped
+//      job of that name counts as passed); a name of the release gate (its
+//      workflow or a job) carries "A38";
 //   g) a light workflow has not exactly one canceller: on push with
 //      branches-ignore exactly develop, staging, main, and only skipped jobs;
 //   h) a workflow's complete trigger set (with push branches, pull request
@@ -44,8 +47,10 @@
 //      event, release source branch, release gate) differs from its pinned
 //      content hash;
 //   j) a workflow sets no workflow-level permissions, or any workflow or job
-//      other than the release gate job may write check runs (checks: write or
-//      write-all): the check run "Release gate (main)" is written only by it.
+//      other than the release gate's gate and verdict jobs may write check
+//      runs (checks: write or write-all): the check runs "release gate" and
+//      "release gate / <item>" are written only by them; in the release gate,
+//      only the verdict job may write Actions (to cancel its own run).
 // A new heavy suite is a workflow with `on: workflow_dispatch` (and
 // workflow_call) only; it needs no entry here.
 //
@@ -81,11 +86,13 @@ const CONTROL = new Set([
   'auto-release-pr.yaml:create-release-pr',
   'release-gate-main.yml:release-prs',
   'release-gate-main.yml:release-gate',
+  'release-gate-main.yml:release-verdict',
 ]);
 const CONTROL_STEPS = {
-  // API reads and the check run of the head only, no checkout, build or test
+  // API reads and the check runs of the head only, no checkout, build or test
   'release-gate-main.yml:release-prs': ['List the open release pull requests into main'],
-  'release-gate-main.yml:release-gate': ['Judge stage 3 on the head of the release pull request'],
+  'release-gate-main.yml:release-gate': ['Judge the items of the release gate on the head of the release pull request'],
+  'release-gate-main.yml:release-verdict': ['Judge the release pull request and end its run by the release gate'],
   'a38-guard.yml:guard': ['dfx pr guard'],
   'a38-pr-event.yml:event': ['Require a release pull request, case-sensitively', 'Signal the pull request event to the A38 guard'],
   'release-source-branch.yml:release-source': [
@@ -439,23 +446,41 @@ const GATE_IF = `github.event_name == 'workflow_dispatch' || (github.event_name 
 const GUARD = 'a38-guard.yml:guard';
 const GUARD_IF = `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && ${TRUSTED_AUTHOR}) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'a38 pr event' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))`;
 const GUARD_WORKFLOW_RUN = ['a38 pr event'];
-// The release gate of main (CONTRIBUTING.md, Test and review protocol): its
-// gate job writes the check run "Release gate (main)" on the head of the
-// release pull request into main through the checks API; that check run is
-// the required check of main. It runs on the release pull request into main,
-// on a release record comment of a human GitHub user (type User; unlike the
-// gate and the guard, no bot or App, also not dfx-agent[bot]), by hand only
-// from the default branch (a dispatch from another branch runs that branch's
-// copy of the file), and every 15 minutes as a sweep: the job release-prs
-// lists the open release pull requests into main and the gate job judges each
-// in a matrix entry. Every trigger judges one pull request in the group of its
-// number. No job carries the check name (a skipped job of that name would
-// count as passed), and no other workflow may write check runs (rule j).
+// The release gate of main (CONTRIBUTING.md, Test and review protocol): the
+// workflow "release gate" writes one check run per item ("release gate /
+// Full-stack E2E", "release gate / release review", "release gate /
+// Cloudflare security review") and the overall check run "release gate", the
+// required check of main, on the head of the release pull request into main
+// through the checks API. Its gate job runs on a release record comment of a
+// human GitHub user (type User; unlike the gate and the guard, no bot or App,
+// also not dfx-agent[bot]), by hand only from the default branch (a dispatch
+// from another branch runs that branch's copy of the file), and every 15
+// minutes as a sweep: the job release-prs lists the open release pull
+// requests into main and the gate job judges each in a matrix entry. Its
+// verdict job runs only on the release pull request's own pull_request
+// events; only it may write Actions (to cancel its own run while the gate is
+// pending). Every trigger judges one pull request in the group of its number.
+// No job carries a check name of the gate (a skipped job of that name would
+// count as passed), no other job may write check runs (rule j), and no
+// workflow name, job name or check name carries "A38" (rule f).
 const RELEASE_GATE_FILE = 'release-gate-main.yml';
 const RELEASE_GATE = `${RELEASE_GATE_FILE}:release-gate`;
+const RELEASE_VERDICT = `${RELEASE_GATE_FILE}:release-verdict`;
 const RELEASE_PRS = `${RELEASE_GATE_FILE}:release-prs`;
-const RELEASE_GATE_CHECK = 'Release gate (main)';
+const RELEASE_GATE_JOBS = new Set([RELEASE_GATE, RELEASE_VERDICT]);
+const RELEASE_GATE_WORKFLOW_NAME = 'release gate';
+const RELEASE_GATE_CHECK = 'release gate';
+const RELEASE_GATE_CHECKS = [RELEASE_GATE_CHECK, 'release gate / Full-stack E2E', 'release gate / release review', 'release gate / Cloudflare security review'];
 const RELEASE_GATE_CRON = '4,19,34,49 * * * *';
+// The one data line of the gate script that names the manual start of the
+// heavy suite: printed as a pending text, never run.
+const RELEASE_GATE_START_HINT = 'e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging"';
+function withoutStartHint(run) {
+  const lines = String(run).split('\n');
+  const index = lines.findIndex((line) => line.trim() === RELEASE_GATE_START_HINT);
+  if (index >= 0) lines.splice(index, 1);
+  return lines.join('\n');
+}
 // The marker name alone: a comment that names it in any form (also a broken
 // record, which the gate treats as malformed) starts the gate.
 const RELEASE_RECORD_MARKER = 'A38-RELEASE-RECORD:v1';
@@ -463,15 +488,19 @@ const RELEASE_PRS_IF = "github.event_name == 'schedule'";
 const RELEASE_GATE_IF = [
   "!cancelled() && (needs.release-prs.result == 'success' || needs.release-prs.result == 'skipped') && (",
   "(github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')",
-  "|| (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')",
   "|| (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))",
   `|| (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '${RELEASE_RECORD_MARKER}') || contains(github.event.changes.body.from, '${RELEASE_RECORD_MARKER}')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))`,
 ].join(' ');
+const RELEASE_VERDICT_IF = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging'";
 // One pull request per matrix entry, for every trigger; job level, one queue
-// per pull request number, never cancelling a run in progress.
-const RELEASE_GATE_MATRIX = `\${{ fromJSON(github.event_name == 'schedule' && needs.release-prs.outputs.prs || format('["{0}"]', github.event.pull_request.number || github.event.issue.number || inputs.pr)) }}`;
+// per pull request number, never cancelling a run in progress. The verdict
+// job joins the same queue.
+const RELEASE_GATE_MATRIX = `\${{ fromJSON(github.event_name == 'schedule' && needs.release-prs.outputs.prs || format('["{0}"]', github.event.issue.number || inputs.pr)) }}`;
 const RELEASE_GATE_GROUP = 'release-gate-main-pr-${{ matrix.pr }}';
+const RELEASE_VERDICT_GROUP = 'release-gate-main-pr-${{ github.event.pull_request.number }}';
 const RELEASE_GATE_PERMISSIONS = { checks: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
+// actions: write only to cancel its own run while the gate is pending
+const RELEASE_VERDICT_PERMISSIONS = { actions: 'write', checks: 'write', contents: 'read', issues: 'read', 'pull-requests': 'read' };
 const RELEASE_PRS_PERMISSIONS = { 'pull-requests': 'read' };
 const RELEASE_GATE_STEP_ENV = {
   GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}',
@@ -480,12 +509,14 @@ const RELEASE_GATE_STEP_ENV = {
   EVENT_NAME: '${{ github.event_name }}',
   // a pull_request run judges exactly the head of its event
   PR_HEAD: '${{ github.event.pull_request.head.sha }}',
-  CHECK_NAME: RELEASE_GATE_CHECK,
+  RUN_ID: '${{ github.run_id }}',
+  RUN_URL: '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}',
   // the recorders: only the admin-only Actions repository variable, no file
   RECORDERS: '${{ vars.A38_RELEASE_RECORDERS }}',
   E2E_REPO: 'DFXswiss/app',
   E2E_WORKFLOW: 'full-stack-e2e.yml',
 };
+const RELEASE_VERDICT_STEP_ENV = { ...RELEASE_GATE_STEP_ENV, PR: '${{ github.event.pull_request.number }}' };
 const RELEASE_PRS_STEP_ENV = { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}', REPO: '${{ github.repository }}' };
 // The gate step, pinned completely: its keys, its env and its whole run text
 // (equal after whitespace is normalised). A partial check could be bypassed
@@ -902,7 +933,12 @@ function check(dir) {
         if (typeof step.uses === 'string' && step.uses.startsWith('./.github/workflows/')) {
           fail('b', `${key} is ${kind} but uses the local workflow ${step.uses}`);
         }
-        const run = String(step.run ?? '');
+        let run = String(step.run ?? '');
+        // The release gate prints the manual start of the heavy suite as a
+        // pending text: exactly one data line, an assignment of a quoted
+        // string, is exempt; any other occurrence (also a second copy of that
+        // line, or the command inside $( )) counts.
+        if (RELEASE_GATE_JOBS.has(key)) run = withoutStartHint(run);
         if (START_WORKFLOW_COMMAND.test(run) && kind !== 'gate') fail('b', `${key} is ${kind} but starts a workflow run (${label})`);
         if (/\/dispatches\b/.test(run) && !(kind === 'deploy' && DEPLOY_NOTIFY.test(run))) {
           fail('b', `${key} is ${kind} but sends a dispatch event (${label})`);
@@ -1036,10 +1072,10 @@ function check(dir) {
           if (pr.length > 0) fail('c', `${key} starts on ${pr.join(', ')}`);
           continue;
         }
-        if (key === RELEASE_GATE || key === RELEASE_PRS) {
-          // the release pull request into main, a release record comment of a
-          // human user, a manual run from the default branch, or the sweep;
-          // nothing else
+        if (key === RELEASE_GATE || key === RELEASE_PRS || key === RELEASE_VERDICT) {
+          // the release pull request into main (the verdict job), a release
+          // record comment of a human user, a manual run from the default
+          // branch, or the sweep (the gate job); nothing else
           const exactTriggers =
             sameList(triggerNames, ['pull_request', 'issue_comment', 'schedule', 'workflow_dispatch']) &&
             sameList(triggers.pull_request?.branches, ['main']) &&
@@ -1047,7 +1083,7 @@ function check(dir) {
             sameList(triggers.pull_request?.types, LIGHT_PR_TYPES) &&
             sameList(triggers.issue_comment?.types, ['created', 'edited', 'deleted']) &&
             JSON.stringify(triggers.schedule) === JSON.stringify([{ cron: RELEASE_GATE_CRON }]);
-          const expected = key === RELEASE_GATE ? RELEASE_GATE_IF : RELEASE_PRS_IF;
+          const expected = { [RELEASE_GATE]: RELEASE_GATE_IF, [RELEASE_VERDICT]: RELEASE_VERDICT_IF, [RELEASE_PRS]: RELEASE_PRS_IF }[key];
           if (cond !== normalise(expected) || !exactTriggers) {
             fail('c', `${key} must have exactly its release gate condition and the triggers pull_request into main [opened, synchronize, reopened], issue_comment [created, edited, deleted], schedule '${RELEASE_GATE_CRON}' and workflow_dispatch`);
           }
@@ -1091,22 +1127,36 @@ function check(dir) {
     //    it), and no workflow-level group
     if (file === RELEASE_GATE_FILE) {
       const body = jobs['release-gate'];
+      const verdict = jobs['release-verdict'];
       const sweep = jobs['release-prs'];
-      if (!body || !sweep || jobKeys.length !== 2) {
-        fail('b', `${file} must have exactly the jobs release-prs and release-gate`);
+      if (!body || !sweep || !verdict || jobKeys.length !== 3) {
+        fail('b', `${file} must have exactly the jobs release-prs, release-gate and release-verdict`);
       } else {
+        if (workflow.name !== RELEASE_GATE_WORKFLOW_NAME) fail('b', `${file} must be named exactly '${RELEASE_GATE_WORKFLOW_NAME}'`);
         if (workflow.permissions === undefined || JSON.stringify(workflow.permissions) !== '{}') {
           fail('b', `${file} must set workflow permissions exactly {} (found ${JSON.stringify(workflow.permissions)})`);
         }
         if (JSON.stringify(body.permissions) !== JSON.stringify(RELEASE_GATE_PERMISSIONS)) {
           fail('b', `${RELEASE_GATE} job permissions must be exactly ${JSON.stringify(RELEASE_GATE_PERMISSIONS)} (found ${JSON.stringify(body.permissions)})`);
         }
+        if (JSON.stringify(verdict.permissions) !== JSON.stringify(RELEASE_VERDICT_PERMISSIONS)) {
+          fail('b', `${RELEASE_VERDICT} job permissions must be exactly ${JSON.stringify(RELEASE_VERDICT_PERMISSIONS)} (found ${JSON.stringify(verdict.permissions)})`);
+        }
         if (JSON.stringify(sweep.permissions) !== JSON.stringify(RELEASE_PRS_PERMISSIONS)) {
           fail('b', `${RELEASE_PRS} job permissions must be exactly ${JSON.stringify(RELEASE_PRS_PERMISSIONS)} (found ${JSON.stringify(sweep.permissions)})`);
         }
-        if (workflow.env !== undefined || body.env !== undefined || sweep.env !== undefined) fail('b', `${file} must have no workflow or job env`);
+        if (workflow.env !== undefined || body.env !== undefined || sweep.env !== undefined || verdict.env !== undefined) fail('b', `${file} must have no workflow or job env`);
+        // both judging jobs run the one gate script (the verdict job by alias)
+        if (String(body.steps?.[0]?.run ?? '') !== String(verdict.steps?.[0]?.run ?? '-')) fail('b', `${RELEASE_VERDICT} must run exactly the script of ${RELEASE_GATE}`);
+        // the verdict job: only the pull_request run of the release pull
+        // request, no needs, no matrix, the queue of its pull request number
+        if (verdict.needs !== undefined || verdict.strategy !== undefined) fail('b', `${RELEASE_VERDICT} must have no needs and no matrix`);
+        if (verdict.concurrency?.group !== RELEASE_VERDICT_GROUP || verdict.concurrency?.['cancel-in-progress'] !== false) {
+          fail('d', `${RELEASE_VERDICT} must keep exactly the job-level group ${RELEASE_VERDICT_GROUP} with cancel-in-progress: false (the queue of the gate job for that pull request)`);
+        }
         for (const [key, job, stepKeys, env] of [
           [RELEASE_GATE, body, ['env', 'name', 'run'], RELEASE_GATE_STEP_ENV],
+          [RELEASE_VERDICT, verdict, ['env', 'name', 'run'], RELEASE_VERDICT_STEP_ENV],
           [RELEASE_PRS, sweep, ['env', 'id', 'name', 'run'], RELEASE_PRS_STEP_ENV],
         ]) {
           for (const step of job.steps ?? []) {
@@ -1131,11 +1181,15 @@ function check(dir) {
     // j) workflow-level permissions everywhere; only the release gate job
     //    writes check runs
     if (workflow.permissions === undefined) fail('j', `${file} sets no workflow-level permissions (the repository default could grant checks: write)`);
-    const grants = [[`${file} (workflow)`, workflow.permissions, false], ...Object.entries(jobs).map(([job, body]) => [`${file}:${job}`, body.permissions, `${file}:${job}` === RELEASE_GATE])];
+    const grants = [[`${file} (workflow)`, workflow.permissions, false], ...Object.entries(jobs).map(([job, body]) => [`${file}:${job}`, body.permissions, RELEASE_GATE_JOBS.has(`${file}:${job}`)])];
     for (const [where, permissions, allowed] of grants) {
       if (permissions === undefined) continue;
       const writesChecks = typeof permissions === 'string' ? /write/i.test(permissions) : String(permissions?.checks ?? '').toLowerCase() === 'write';
-      if (writesChecks && !allowed) fail('j', `${where} may write check runs; only ${RELEASE_GATE} writes the check run ${RELEASE_GATE_CHECK}`);
+      if (writesChecks && !allowed) fail('j', `${where} may write check runs; only ${RELEASE_GATE} and ${RELEASE_VERDICT} write the check runs of the release gate`);
+      // in the release gate, only the verdict job may write Actions (to
+      // cancel its own run)
+      const writesActions = typeof permissions === 'string' ? /write/i.test(permissions) : String(permissions?.actions ?? '').toLowerCase() === 'write';
+      if (file === RELEASE_GATE_FILE && writesActions && where !== RELEASE_VERDICT) fail('j', `${where} may write Actions; in the release gate only ${RELEASE_VERDICT} may (to cancel its own run)`);
     }
 
     // b) exact permissions of the light workflow and its canceller
@@ -1222,12 +1276,18 @@ function check(dir) {
       if (body.if === false && checkName.toLowerCase() in Object.fromEntries(Object.keys(REQUIRED_CHECK_OWNERS).map((r) => [r.toLowerCase(), 1]))) {
         fail('f', `${key} is skipped but carries a required check name`);
       }
-      // the release gate's check run is written through the API; a job of
-      // that name (also the gate's own, when it is skipped) would stand for it
-      if ([checkName, job].some((n) => n.toLowerCase() === RELEASE_GATE_CHECK.toLowerCase())) {
-        fail('f', `${key} carries the required check name '${RELEASE_GATE_CHECK}', which only the check run of ${RELEASE_GATE} may have`);
+      // the release gate's check runs are written through the API; a job of
+      // one of those names (also the gate's own, when it is skipped) would
+      // stand for it
+      for (const gateCheck of RELEASE_GATE_CHECKS) {
+        if ([checkName, job].some((n) => n.toLowerCase() === gateCheck.toLowerCase())) {
+          fail('f', `${key} carries the check name '${gateCheck}', which only a check run of the release gate may have`);
+        }
       }
+      // no job or check name of the release gate carries the protocol's name
+      if (file === RELEASE_GATE_FILE && /a38/i.test(checkName)) fail('f', `${key}: the job name '${checkName}' carries 'A38'`);
     }
+    if (file === RELEASE_GATE_FILE && /a38/i.test(String(workflow.name ?? ''))) fail('f', `${file}: the workflow name carries 'A38'`);
 
     // g) a canceller runs on push to every other branch and only skips
     if (isCanceller) {
@@ -1810,7 +1870,26 @@ const MUTATIONS = [
   { id: 'rg-ordinary-pr', file: RELEASE_GATE_FILE, from: '    branches: [main]\n', to: '', rule: 'c' },
   { id: 'rg-into-develop', file: RELEASE_GATE_FILE, from: '    branches: [main]\n', to: '    branches: [main, develop]\n', rule: 'c' },
   { id: 'rg-labeled', file: RELEASE_GATE_FILE, from: 'types: [opened, synchronize, reopened]', to: 'types: [opened, synchronize, reopened, labeled]', rule: 'c' },
-  { id: 'rg-any-head', file: RELEASE_GATE_FILE, from: " && github.event.pull_request.head.ref == 'staging')", to: ')', rule: 'c' },
+  { id: 'rg-any-head', file: RELEASE_GATE_FILE, from: " && github.event.pull_request.head.ref == 'staging'\n", to: '\n', rule: 'c' },
+  { id: 'cond-rg-verdict-any-head', file: RELEASE_GATE_FILE, from: " && github.event.pull_request.head.ref == 'staging'\n", to: '\n', cond: true },
+  { id: 'cond-rg-verdict-fork', file: RELEASE_GATE_FILE, from: "github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging'\n", to: "github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging'\n", cond: true },
+  { id: 'rg-gate-on-pull-request', file: RELEASE_GATE_FILE, from: "      (github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')\n", to: "      (github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')\n      || (github.event_name == 'pull_request')\n", rule: 'c' },
+  { id: 'cond-rg-gate-on-pull-request', file: RELEASE_GATE_FILE, from: "      (github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')\n", to: "      (github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')\n      || (github.event_name == 'pull_request')\n", cond: true },
+  { id: 'rg-verdict-on-comment', file: RELEASE_GATE_FILE, from: "    if: github.event_name == 'pull_request' && ", to: "    if: github.event_name == 'issue_comment' || github.event_name == 'pull_request' && ", rule: 'c' },
+  { id: 'rg-verdict-own-script', file: RELEASE_GATE_FILE, from: '        run: *release-gate-script\n', to: '        run: |\n          exit 0\n', rule: 'b' },
+  { id: 'rg-verdict-no-actions-write', file: RELEASE_GATE_FILE, from: '      actions: write\n      checks: write\n', to: '      checks: write\n', rule: 'b' },
+  { id: 'rg-gate-actions-write', file: RELEASE_GATE_FILE, from: '    permissions:\n      checks: write\n      contents: read\n', to: '    permissions:\n      actions: write\n      checks: write\n      contents: read\n', rule: 'b' },
+  { id: 'rg-sweep-actions-write', file: RELEASE_GATE_FILE, from: '    permissions:\n      pull-requests: read\n', to: '    permissions:\n      actions: write\n      pull-requests: read\n', rule: 'j' },
+  { id: 'rg-verdict-cancels', file: RELEASE_GATE_FILE, from: 'group: release-gate-main-pr-${{ github.event.pull_request.number }}\n      cancel-in-progress: false', to: 'group: release-gate-main-pr-${{ github.event.pull_request.number }}\n      cancel-in-progress: true', rule: 'd' },
+  { id: 'rg-verdict-own-group', file: RELEASE_GATE_FILE, from: 'group: release-gate-main-pr-${{ github.event.pull_request.number }}', to: 'group: release-gate-verdict-${{ github.event.pull_request.number }}', rule: 'd' },
+  { id: 'rg-verdict-env-pr', file: RELEASE_GATE_FILE, from: '          PR: ${{ github.event.pull_request.number }}\n', to: '          PR: ${{ github.event.issue.number }}\n', rule: 'b' },
+  { id: 'rg-verdict-item-name', file: RELEASE_GATE_FILE, from: '    name: release gate verdict\n', to: '    name: release gate / Full-stack E2E\n', rule: 'f' },
+  { id: 'rg-workflow-name-a38', file: RELEASE_GATE_FILE, from: 'name: release gate\n', to: 'name: A38 release gate\n', rule: 'f' },
+  { id: 'rg-job-name-a38', file: RELEASE_GATE_FILE, from: '    name: release gate sweep\n', to: '    name: A38 release gate sweep\n', rule: 'f' },
+  // the printed start hint is exempt only as the one quoted data line
+  { id: 'rg-start-hint-runs', file: RELEASE_GATE_FILE, from: 'e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging"', to: 'e2e_start_hint="not started - start by hand: $(gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging)"', rule: 'b' },
+  { id: 'rg-start-hint-twice', file: RELEASE_GATE_FILE, from: '          if [ -z "$e2e_run" ]; then\n', to: '          if [ -z "$e2e_run" ]; then\n          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging"\n', rule: 'b' },
+  { id: 'rg-start-unquoted', file: RELEASE_GATE_FILE, from: '          if [ -z "$e2e_run" ]; then\n', to: '          if [ -z "$e2e_run" ]; then\n            gh workflow run "$E2E_WORKFLOW" --repo "$E2E_REPO" --ref staging\n', rule: 'b' },
   { id: 'rg-any-comment', file: RELEASE_GATE_FILE, from: "contains(github.event.comment.body, 'A38-RELEASE-RECORD:v1')", to: "contains(github.event.comment.body, '<!--')", rule: 'c' },
   { id: 'cond-rg-created-full-marker', file: RELEASE_GATE_FILE, from: "contains(github.event.comment.body, 'A38-RELEASE-RECORD:v1')", to: "contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ')", cond: true },
   { id: 'rg-any-author', file: RELEASE_GATE_FILE, from: ` && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association))`, to: ')', rule: 'c' },
@@ -1818,8 +1897,9 @@ const MUTATIONS = [
   { id: 'cond-rg-app-author', file: RELEASE_GATE_FILE, from: `github.event.comment.user.type == 'User' && contains(`, to: `github.event.comment.user.type != 'Organization' && contains(`, cond: true },
   { id: 'rg-workflow-run', file: RELEASE_GATE_FILE, from: 'on:\n', to: 'on:\n  workflow_run:\n    workflows: [test]\n    types: [completed]\n', rule: 'c' },
   { id: 'rg-check-suite', file: RELEASE_GATE_FILE, from: 'on:\n', to: 'on:\n  check_suite:\n    types: [completed]\n', rule: 'h' },
-  { id: 'rg-job-required-name', file: RELEASE_GATE_FILE, from: '    name: release gate evaluation\n', to: '    name: Release gate (main)\n', rule: 'f' },
-  { id: 'rg-other-job-required-name', file: 'auto-release-pr.yaml', from: '    name: Create Release PR\n', to: '    name: release GATE (main)\n', rule: 'f' },
+  { id: 'rg-job-required-name', file: RELEASE_GATE_FILE, from: '    name: release gate evaluation\n', to: '    name: release gate\n', rule: 'f' },
+  { id: 'rg-other-job-required-name', file: 'auto-release-pr.yaml', from: '    name: Create Release PR\n', to: '    name: Release GATE\n', rule: 'f' },
+  { id: 'rg-other-job-item-name', file: 'auto-release-pr.yaml', from: '    name: Create Release PR\n', to: '    name: release gate / release review\n', rule: 'f' },
   { id: 'rg-workflow-concurrency', file: RELEASE_GATE_FILE, from: '\npermissions: {}\n', to: '\nconcurrency:\n  group: release-gate\n  cancel-in-progress: false\n\npermissions: {}\n', rule: 'd' },
   { id: 'rg-cancels', file: RELEASE_GATE_FILE, from: '      cancel-in-progress: false', to: '      cancel-in-progress: true', rule: 'd' },
   { id: 'rg-group-per-event', file: RELEASE_GATE_FILE, from: 'group: release-gate-main-pr-${{ matrix.pr }}', to: 'group: release-gate-main-pr-${{ github.event_name }}-${{ matrix.pr }}', rule: 'd' },
@@ -2108,21 +2188,30 @@ const CONDITION_CASES = [
       ['the sweep judges the listed release pull requests', withNeeds(schedule, 'success', '["5"]')],
       ['the sweep without an open release pull request judges nothing', withNeeds(schedule, 'success', '[]'), false],
       ['a failed sweep list judges nothing', withNeeds(schedule, 'failure', ''), false],
-      ['a cancelled run judges nothing', withNeeds({ github: { event_name: 'pull_request', cancelled: true, repository: REPO, event: prEvent('synchronize', { base: 'main', head: 'staging' }).github.event } }), false],
+      ['a cancelled run judges nothing', withNeeds({ ...commentEvent(rec), github: { ...commentEvent(rec).github, cancelled: true } }), false],
       ['a manual run from the default branch runs', withNeeds(dispatch('refs/heads/develop'))],
       ['a manual run from a feature branch is skipped (it would run that branch copy of the gate)', withNeeds(dispatch('refs/heads/feature-x')), false],
       ['a manual run from staging is skipped', withNeeds(dispatch('refs/heads/staging')), false],
       ['a manual run from a tag named like the default branch is skipped', withNeeds(dispatch('refs/tags/develop')), false],
+      // the release pull request's own run is the verdict job's, never the gate job's
+      ['the gate job is skipped on the release pull request', withNeeds(prEvent('synchronize', { base: 'main', head: 'staging' })), false],
     ].map(([name, context, expected = true]) => [RELEASE_GATE_FILE, 'release-gate', name, context, expected]);
-    return [...sweepCases, ...gateCases, ...[
-      ['release pull request staging -> main runs', prEvent('synchronize', { base: 'main', head: 'staging' })],
-      ['feature -> main is skipped (no check run: the required check stays missing)', prEvent('opened', { base: 'main', head: 'feature-x' }), false],
+    const verdictCases = [
+      ['release pull request staging -> main runs the verdict job', prEvent('synchronize', { base: 'main', head: 'staging' })],
+      ['feature -> main skips the verdict job (no check run: the required check stays missing)', prEvent('opened', { base: 'main', head: 'feature-x' }), false],
       // GitHub's == ignores case: these run, and the gate step fails them
       // case-sensitively (test/release-gate-main.test.js), never green
-      ['head Staging -> main runs (and fails in the gate step)', prEvent('opened', { base: 'main', head: 'Staging' })],
-      ['staging -> base Main runs (and fails in the gate step)', prEvent('opened', { base: 'Main', head: 'staging' })],
-      ['release pull request develop -> staging is skipped', prEvent('opened', { base: 'staging', head: 'develop' }), false],
-      ['a fork staging -> main is skipped', prEvent('opened', { base: 'main', head: 'staging', repo: 'someone/front-api' }), false],
+      ['head Staging -> main runs the verdict job (and fails in its step)', prEvent('opened', { base: 'main', head: 'Staging' })],
+      ['staging -> base Main runs the verdict job (and fails in its step)', prEvent('opened', { base: 'Main', head: 'staging' })],
+      ['release pull request develop -> staging skips the verdict job', prEvent('opened', { base: 'staging', head: 'develop' }), false],
+      ['a fork staging -> main skips the verdict job', prEvent('opened', { base: 'main', head: 'staging', repo: 'someone/front-api' }), false],
+      ['an ordinary pull request into develop skips the verdict job', prEvent('opened'), false],
+      ['a release record skips the verdict job', commentEvent(rec), false],
+      ['the sweep skips the verdict job', schedule, false],
+      ['a manual run skips the verdict job', dispatch('refs/heads/develop'), false],
+    ].map(([name, context, expected = true]) => [RELEASE_GATE_FILE, 'release-verdict', name, context, expected]);
+    return [...sweepCases, ...gateCases, ...verdictCases, ...[
+      ['a pull request into main skips the gate job', prEvent('opened', { base: 'main', head: 'feature-x' }), false],
       ['an ordinary pull request into develop is skipped', prEvent('opened'), false],
       ['a release record of a member runs', commentEvent(rec)],
       // a broken record (which the gate treats as malformed) starts it too

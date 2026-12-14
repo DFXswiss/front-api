@@ -47,8 +47,9 @@ helper round-trip over 100ms is a red job, not a review note.
 - Job `Release source branch` must be `success` on PRs into `staging` and
   `main`.
 - For a release PR into `main` (stage 3 of the A38 test and review protocol,
-  CONTRIBUTING.md): the check run `Release gate (main)` must be `success` on
-  exactly its head. In progress, failure or absent is not green.
+  CONTRIBUTING.md): the check run `release gate` must be `success` on
+  exactly its head. In progress (pending), failure or absent is not green;
+  the check runs `release gate / <item>` name the item that is missing.
 
 ## 3. Target branch and release path
 
