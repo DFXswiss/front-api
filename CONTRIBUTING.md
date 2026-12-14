@@ -860,11 +860,11 @@ Deviations of today's state from the model and the rule:
 Decided by the owner on 2026-12-14, verbatim: "Das sollte klar als Regel
 definiert sein, dass es auf Staging und Develop mit Mocks abgedeckt wird.
 Alles, was wir mit Tests abdecken können, wird mit Tests abgedeckt. Externe
-Anbieter wie Banken, die werden mit Mocks abgedeckt." (it must be defined
+Anbieter wie Banken, die werden mit Mocks abgedeckt." (it should be defined
 clearly as a rule that Staging and Develop are covered with mocks; whatever can
 be covered by tests is covered by tests; external providers such as banks are
-covered with mocks). The same rule stands in the public app repository
-(DFXswiss/app, CONTRIBUTING.md, "What 100 % means").
+covered with mocks). The test-suite part of this rule stands in the public app
+repository (DFXswiss/app, CONTRIBUTING.md, "What 100 % means").
 
 - **Scope.** The rule covers the test suites and the deployed environments
   Develop and Staging alike.
@@ -872,10 +872,10 @@ covered with mocks). The same rule stands in the public app repository
   (`BACKEND_URL`, the DFX API), the wallet upstream (`WALLET_API_URL`) and the
   Postgres database (`SQL_*`) of a deployment are internal services of the same
   environment, not external providers: on Develop and Staging this process
-  talks to the Develop or Staging instance of each, never to a mock of it and
-  never to the instance of another environment. The external providers behind
-  those services, such as banks, exchanges, mail, KYC, screening and chains,
-  are mocked by those services under the same rule.
+  must talk to the Develop or Staging instance of each, never to a mock of it
+  and never to the instance of another environment. The external providers
+  behind those services, such as banks, exchanges, mail, KYC, screening and
+  chains, must be covered by those services under the same rule.
 - **External providers of this process.** An outbound integration of this
   process that is not such an upstream of the same environment is an external
   provider. On Develop and Staging it must be covered by a mock or a
@@ -883,10 +883,10 @@ covered with mocks). The same rule stands in the public app repository
   route, forwarded path or background refresh may be off there because an
   external provider is absent.
 - **Tests.** In the test suites every upstream and every external provider is
-  replaced by a stub or a mock (as the loopback HTTP backends and the fake
-  Postgres pools of `test/` do). "The provider is switched off in the test
-  environment" is not a mock; a disabled provider leaves the function untested.
-  Whatever can be covered by tests must be covered by tests.
+  replaced by a stub or a mock (the suites use loopback HTTP backends and fake
+  Postgres pools). "The provider is switched off in the test environment" is
+  not a mock; a disabled provider leaves the function untested. Whatever can be
+  covered by tests must be covered by tests.
 - **No real effect outside Production.** A non-production host (Develop,
   Staging, a local run or a test) must never reach a real external provider
   with real effect, and never a mainnet. Production must never reach a mock or
@@ -894,11 +894,26 @@ covered with mocks). The same rule stands in the public app repository
 - **Test networks and sandboxes.** This rule does not decide whether a public
   test network or a provider's sandbox counts as a simulator or as a real
   provider; the owner decides that.
-- **Staging equals Production.** Because external providers are mocked on
+- **Staging equals Production.** Once every external provider is mocked on
   Develop and Staging, no feature switch needs to differ between `stg.json`
   and `prd.json` for want of a provider (Feature configuration, Staging equals
-  Production): Staging reaches the mock where Production reaches the real
+  Production); Staging must reach the mock where Production reaches the real
   provider.
+
+This process has no external provider of its own today: `server.js` reaches
+only `BACKEND_URL`, `WALLET_API_URL` and Postgres. Deviations of today's state
+from this rule, each fixed in a pull request of its own:
+
+- Without a valid `WALLET_API_URL` the `/v1/wallet` paths answer `503`, and
+  without `SQL_HOST` `/v1/country` and `/v1/language` are answered from the
+  cache only; the values per environment are not in this repository, so it
+  does not show that Develop and Staging answer these paths.
+- Nothing in the code checks that `BACKEND_URL`, `WALLET_API_URL` and
+  `SQL_HOST` of a Develop or Staging deployment name that environment's
+  services and not Production's, and while no deployment sets `FEATURE_ENV`
+  the process does not know its environment. Recommendation: a check of the
+  upstreams per environment in the deployment configuration, or at boot once
+  every deployment sets `FEATURE_ENV`.
 
 ### Switch changes
 
