@@ -404,6 +404,9 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
 - Commits must be GitHub-verified (signed with the author's GitHub-mapped
   identity). Do not rewrite already-pushed commits to re-sign.
 - Open feature pull requests as drafts against `develop`.
+- A new test that holds the register of a rule's exceptions (an allowlist, an
+  exemption list, CI or workflow pins) is added to the `except` list of the
+  tests class in `.github/auto-merge.json` in the same pull request.
 - Squash-and-merge when merging to `develop` — the squash keeps only the PR
   title.
 - Release PRs (`develop` → `staging` and `staging` → `main`) are created
