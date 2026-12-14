@@ -4,6 +4,11 @@ name: Auto Release PR
 # open per pair of PAIRS while the head branch has commits its base lacks.
 # Nobody else opens them; release-source-branch.yml fails every pull request
 # into staging or main whose head is not the previous branch of the path.
+# Before it looks at a pair, it runs the ancestry check of that gate
+# (scripts/release-ancestry.sh): exactly one merge base, and into main no main
+# commit outside staging but the release merges of staging. When it fails, the
+# release pull request of that pair is neither opened nor left to wait silently:
+# the run fails with the offending commits and the repair, after the other pair.
 on:
   push:
     branches: [develop, staging]
@@ -13,6 +18,11 @@ permissions:
   contents: read
   pull-requests: write
 
+# Control workflow, serialized by design (CONTRIBUTING.md, CI start rule): a
+# cancelled run could stop between `gh pr list` and `gh pr create`, so a run in
+# progress is never cancelled. The group holds one running and one waiting
+# run; a newer run replaces a still waiting one, and the newest run opens the
+# missing release pull requests. It builds and tests nothing.
 concurrency:
   group: auto-release-pr
   cancel-in-progress: false
@@ -38,12 +48,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          failed=""
           for pair in $PAIRS; do
             head="${pair%%:*}"
             base="${pair##*:}"
             # a branch that does not exist yet has no release pull request; the other pair goes on
             if ! git rev-parse --verify --quiet "origin/$head" >/dev/null || ! git rev-parse --verify --quiet "origin/$base" >/dev/null; then
               echo "$head -> $base: a branch of the pair is missing"
+              continue
+            fi
+            # also with a release pull request already open: a push to its head updates it
+            if ! bash scripts/release-ancestry.sh "$base" "origin/$base" "origin/$head"; then
+              echo "::error::$head -> $base: the ancestry check failed; the release pull request is not opened; an open one stays blocked (conflicting on GitHub, or failing Release source branch) until the history is repaired (see above)."
+              failed="$failed $head->$base"
               continue
             fi
             # a pull request from a fork's branch of the same name is no release pull request
@@ -100,3 +117,7 @@ jobs:
               --title "Release: $head -> $base" \
               --body-file /tmp/pr-body.md
           done
+          if [ -n "$failed" ]; then
+            echo "::error::Ancestry check failed for:$failed"
+            exit 1
+          fi

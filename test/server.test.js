@@ -1129,6 +1129,69 @@ async function main() {
     for (const c of heldHang) c.destroy();
     await close(hang);
 
+    // stale_socket_retry: the upstream closes a reused keep-alive connection
+    // without an answer. A GET is sent once more on a new connection (warn),
+    // a PUT with a body is not (503, proxy error with its route), and a retry
+    // that fails as well stays a proxy error.
+    let dropEveryRequest = false;
+    const staleSockets = [];
+    const stale = net.createServer((c) => {
+      staleSockets.push(c);
+      let answered = false;
+      let head = '';
+      c.on('error', () => {});
+      c.on('data', (chunk) => {
+        if (answered || dropEveryRequest) {
+          c.destroy();
+          return;
+        }
+        head += chunk;
+        if (!head.includes('\r\n\r\n')) return;
+        answered = true;
+        c.write(
+          'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 4\r\n' +
+            'connection: keep-alive\r\nkeep-alive: timeout=60\r\n\r\n"ok"',
+        );
+      });
+    });
+    await new Promise((resolve, reject) => {
+      stale.listen(bPort, '127.0.0.1', resolve);
+      stale.on('error', reject);
+    });
+    const staleLog = captureStderr();
+    const staleGot = [];
+    try {
+      staleGot.push(await request(port, 'GET', '/v1/other/1', undefined, undefined, 0));
+      staleGot.push(await request(port, 'GET', '/v1/other/2?x=1', undefined, undefined, 0));
+      staleGot.push(await request(port, 'GET', '/v1/other/3', undefined, undefined, 0));
+      staleGot.push(await request(port, 'PUT', '/v1/other/4', { n: 1 }, undefined, 0));
+      staleGot.push(await request(port, 'GET', '/v1/other/5', undefined, undefined, 0));
+      dropEveryRequest = true;
+      staleGot.push(await request(port, 'GET', '/v1/other/6', undefined, undefined, 0));
+    } finally {
+      staleLog.restore();
+      for (const c of staleSockets) c.destroy();
+      await close(stale);
+    }
+    const staleStatus = staleGot.map((r) => r.status).join(',');
+    if (staleStatus !== '200,200,200,503,200,503') fail('stale_socket_retry: statuses ' + staleStatus);
+    if (staleGot[1].body !== '"ok"') fail('stale_socket_retry: the GET sent again must return the upstream answer');
+    const staleWarns = staleLog.lines.filter((line) => line.includes('proxy warn'));
+    const staleErrors = staleLog.lines.filter((line) => line.includes('proxy error'));
+    if (staleWarns.length !== 2 || !staleWarns[0].includes('reused connection closed, sent again GET /v1/other')) {
+      fail('stale_socket_retry: a GET on a closed reused connection must warn with its route: ' + staleWarns.join(''));
+    }
+    if (staleWarns.some((line) => line.includes('/2') || line.includes('x=1'))) {
+      fail('stale_socket_retry: the log route must leave out the path after the area and the query');
+    }
+    if (
+      staleErrors.length !== 2 ||
+      !staleErrors[0].includes('proxy error PUT /v1/other reused=true retry=false') ||
+      !staleErrors[1].includes('proxy error GET /v1/other reused=false retry=true')
+    ) {
+      fail('stale_socket_retry: a PUT and a failed retry must log a proxy error with route and state: ' + staleErrors.join(''));
+    }
+
     await new Promise((resolve) => {
       const sock = net.connect(bPort, '127.0.0.1');
       sock.on('error', () => resolve());

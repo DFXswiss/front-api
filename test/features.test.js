@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { isDeepStrictEqual } = require('util');
 
 const repoRoot = path.join(__dirname, '..');
 const serverJs = path.join(repoRoot, 'server.js');
@@ -52,6 +53,51 @@ if (!sameJson(files, FEATURE_ENVIRONMENTS.map((env) => env + '.json').sort())) {
   fail('config/features must hold exactly one file per environment, got ' + files.join(', '));
 }
 
+// Staging equals Production (decided by the owner on 2026-12-14): stg.json and
+// prd.json are identical in every switch, at every commit of every branch; a
+// difference is a bug. The raw parsed files are compared, not only the keys of
+// FEATURES, so a key in one file only and a switch added later are covered
+// without editing this test. There is no allowlist and no skip. loc.json and
+// dev.json are not compared.
+function featureFileDifferences(stg, prd) {
+  const names = [...new Set([...Object.keys(stg), ...Object.keys(prd)])].sort();
+  const differences = [];
+  for (const name of names) {
+    const inStg = Object.prototype.hasOwnProperty.call(stg, name);
+    const inPrd = Object.prototype.hasOwnProperty.call(prd, name);
+    if (inStg && inPrd && isDeepStrictEqual(stg[name], prd[name])) continue;
+    const stgValue = inStg ? JSON.stringify(stg[name]) : '(missing)';
+    const prdValue = inPrd ? JSON.stringify(prd[name]) : '(missing)';
+    differences.push(name + ': stg.json ' + stgValue + ', prd.json ' + prdValue);
+  }
+  return differences;
+}
+if (!sameJson(featureFileDifferences({ alpha: false, beta: true }, { beta: true, alpha: false }), [])) fail('key order must not matter');
+if (!sameJson(featureFileDifferences({ alpha: true }, { alpha: false }), ['alpha: stg.json true, prd.json false'])) {
+  fail('a different value must count');
+}
+if (!sameJson(featureFileDifferences({ alpha: false, gamma: true }, { alpha: false, beta: false }), [
+  'beta: stg.json (missing), prd.json false',
+  'gamma: stg.json true, prd.json (missing)',
+])) {
+  fail('a key in one file only must count, and every difference must be listed');
+}
+if (!sameJson(featureFileDifferences({ alpha: 'false' }, { alpha: false }), ['alpha: stg.json "false", prd.json false'])) {
+  fail('a value of another type must count');
+}
+function readRawFeatureFile(env) {
+  const parsed = JSON.parse(fs.readFileSync(featureFilePath(env), 'utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) fail(env + '.json must hold one JSON object');
+  return parsed;
+}
+const stgPrdDifferences = featureFileDifferences(readRawFeatureFile('stg'), readRawFeatureFile('prd'));
+if (stgPrdDifferences.length > 0) {
+  fail(
+    'stg.json must equal prd.json in every switch (decided by the owner on 2026-12-14, no exception); differing switches: ' +
+      stgPrdDifferences.join('; '),
+  );
+}
+
 // Every versioned file has exactly the keys of FEATURES, only booleans.
 const real = {};
 for (const env of FEATURE_ENVIRONMENTS) {
@@ -59,16 +105,6 @@ for (const env of FEATURE_ENVIRONMENTS) {
 }
 if (!Array.isArray(FEATURES)) fail('FEATURES must be a list');
 if (new Set(FEATURES).size !== FEATURES.length) fail('FEATURES must not repeat a name');
-
-// stg equals prd in the feature configuration (loc is excluded). The key
-// sets already match FEATURES, so the values are compared one by one and the
-// order of the keys in a file does not matter.
-function sameValues(a, b, names) {
-  return names.every((name) => a[name] === b[name]);
-}
-if (!sameValues(real.stg, real.prd, FEATURES)) fail('stg.json must equal prd.json');
-if (!sameValues({ alpha: false, beta: true }, { beta: true, alpha: false }, ['alpha', 'beta'])) fail('key order must not matter');
-if (sameValues({ alpha: false, beta: true }, { alpha: false, beta: false }, ['alpha', 'beta'])) fail('a different value must count');
 
 // The file check: missing key, extra key, non-boolean, not an object.
 const list = ['alpha', 'beta'];

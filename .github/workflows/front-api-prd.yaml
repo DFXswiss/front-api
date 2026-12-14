@@ -12,6 +12,9 @@ env:
   IMAGE: dfxswiss/front-api
   TAG: latest
 
+# Deploy workflow (CONTRIBUTING.md, CI start rule): no concurrency group and
+# never cancelled by a newer push; the CI start rule leaves it unchanged.
+
 jobs:
   build-and-push:
     name: Build and push Docker image (PRD)
