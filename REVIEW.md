@@ -127,7 +127,7 @@ deactivates a feature changes exactly the line of that switch in each
 explicit order of a person (CONTRIBUTING.md, Switch changes). Review guards
 the value: check each changed line against that order. A switch pull request
 that also changes a test, fixture, contract, snapshot or document is fail; it
-shows a bug (a value pin or a position statement), which is fixed in a pull
+shows a bug (a value pin, a position statement or a value copied elsewhere), which is fixed in a pull
 request of its own.
 
 ## 10. Outward behaviour of this layer
