@@ -3,7 +3,7 @@
   "classes": {
     "tests": {
       "paths": ["test/*.test.js", "test/fixtures/**"],
-      "except": ["**/*.config.*"]
+      "except": ["**/*.config.*", "test/ci-start-rule.test.js", "test/fixtures/test-yml-before-gate.yml"]
     }
   }
 }
