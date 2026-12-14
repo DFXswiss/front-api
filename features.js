@@ -9,7 +9,9 @@ const path = require('path');
 
 // Every feature switch of this process. A new feature adds its name here and
 // one boolean entry to every file in config/features/: true in dev.json,
-// false in stg.json and prd.json. No feature exists yet.
+// false in stg.json and prd.json. stg.json always equals prd.json in every
+// switch, so an activation or deactivation changes both files together;
+// test/features.test.js fails on any difference. No feature exists yet.
 const FEATURES = [];
 
 const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];

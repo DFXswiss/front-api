@@ -671,7 +671,9 @@ E2E exists (any branch of the named public repo).
 
 `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) pins
 the versioned feature configuration: one file per environment, exactly the
-keys of `FEATURES` with boolean values, `stg.json` equal to `prd.json`, the
+keys of `FEATURES` with boolean values, `stg.json` equal to `prd.json` (the
+raw files compared in every key and value, each differing switch named, no
+allowlist; Feature configuration, Staging equals Production), the
 refusal of an unknown `FEATURE_ENV`, every feature off while it is unset, and
 the accessor. These checks hold whatever the current values are. Tests do not
 copy the value of a switch per environment (no value pins); where a value must
@@ -702,9 +704,9 @@ repository cannot meet a point today, the deviations after the list name it.
 - Every new feature is defined explicitly in the versioned feature
   configuration of the repository (Feature configuration, below), for every
   environment: on in Develop, off in Staging and Production. A missing entry is
-  not allowed. Staging and Production carry the same feature configuration,
-  except for a temporary difference during an explicitly ordered release, to
-  test the coming change on Staging.
+  not allowed. Staging and Production always carry the same feature
+  configuration, without exception (Feature configuration, Staging equals
+  Production).
 - A feature is safe to merge and deploy while it is off, in frontend, backend,
   API and background processes. Existing behaviour does not change
   unintentionally. A feature that is off is off everywhere: its entry points
@@ -798,6 +800,36 @@ rule set:
   `stg.json` and `prd.json`, with tests for both positions.
 - **Runtime overrides.** This process has none. One may be added only if it
   can switch a feature off and never on.
+- **Staging equals Production.** Decided by the owner on 2026-12-14, verbatim: "die
+  Feature Schalter müssen zwischen PRD und STG immer identsich sein, wenn es
+  nicht identisch ist, ist es ein bug! bitte sicherstellen dass das als Regel
+  definiert und korrekt umgesetzt ist" (the feature switches of PRD and STG
+  must always be identical; a difference is a bug). There is no exception: no
+  allowlist, no test exception, no second file, no override that switches a
+  feature on and no environment variable that sets a feature switch (apart
+  from the emergency off-switch of Development and release workflow,
+  Emergency exception, which can only switch off and stays as written; its
+  follow-up configuration pull request changes `stg.json` and `prd.json`
+  together).
+  Interpretation (by the session that implemented the rule; the owner may
+  correct it): the rule applies to the versioned files at every commit of
+  every branch, so `stg.json` equals `prd.json` in every switch, key set and
+  value. An activation or deactivation pull request therefore changes the line
+  of that switch in `stg.json` and in `prd.json` together, and the only
+  difference left is one in time: for the versioned files between the
+  deployment of `staging` and the merge into `main`, for the running
+  Production until its rollout (Production rollout, below), and for an
+  emergency switch-off until its follow-up configuration pull request. A
+  difference between `stg.json` and `prd.json` themselves is a bug and is
+  fixed in a pull request of its own: because Production is live, the fix
+  normally sets the Staging value to the Production value; where that would
+  switch a feature on or off that no person ordered, or where the Production
+  value is the mistaken one, a person decides which value is right.
+  Enforced by `test/features.test.js` (arm `feature_config` of
+  `test/test-server.sh`, job `test` of `.github/workflows/test.yml`): it
+  compares the parsed `config/features/stg.json` and
+  `config/features/prd.json` as a whole, every key of either file and every
+  value, and fails with the name and both values of each differing switch.
 
 The feature list is empty today: no existing function of this process is a
 feature in this sense, and the mechanism, files and tests are in place for the
@@ -822,11 +854,6 @@ Deviations of today's state from the model and the rule:
   need those values and could change behaviour in a running deployment.
   Which nested GET paths under a listed prefix this process answers itself
   follows the upstream's swagger snapshot, outside this repository.
-- The rule allows Staging and Production to differ for a while during an
-  ordered release. Here `stg.json` and `prd.json` stay equal in every commit,
-  and the test enforces that: the activation pull request changes both files,
-  and the difference arises only while `staging` already holds that commit and
-  `main` does not yet. Recommendation: keep it that way.
 
 ### Switch changes
 
