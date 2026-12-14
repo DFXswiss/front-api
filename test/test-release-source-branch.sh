@@ -12,6 +12,7 @@
 #   fork identity compared (HEAD_REPO vs THIS_REPO)  fork_check
 #   branch compared (HEAD_REF vs expected)           head_check
 #   staging extra commits rejected on main release   staging_extra
+#   one merge base (scripts/release-ancestry.sh)     ancestry
 #   mismatch exits 1                                 fail_closed
 #   runs-on ubuntu-latest                            runner
 #   no YAML if: key (skipped required check = pass)  no_skip_if
@@ -58,6 +59,17 @@ grep -Fq 'ref: ${{ github.event.pull_request.head.sha }}' "$wf" || fail "staging
 exits=$(grep -c 'exit 1' "$wf" || true)
 [ "$exits" -ge 5 ] || fail "fail_closed: expected >=5 exit 1 paths, got ${exits}"
 grep -Fxq '    runs-on: ubuntu-latest' "$wf" || fail "runner: ubuntu-latest missing"
+grep -Fxq '      - name: Require one merge base with the base branch' "$wf" || fail "ancestry: step missing"
+grep -Fq 'git fetch --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"' "$wf" || fail "ancestry: fetch of the base missing"
+grep -Fq 'bash scripts/release-ancestry.sh "$BASE_REF" "origin/${BASE_REF}" "$HEAD_SHA"' "$wf" || fail "ancestry: script call missing"
+[ -f "$repo_root/scripts/release-ancestry.sh" ] || fail "ancestry: scripts/release-ancestry.sh missing"
+# The ancestry step runs after the head check and after the checkout of the head.
+head_line=$(grep -n 'name: Reject any head other than the previous branch of the release path' "$wf" | cut -d: -f1)
+checkout_line=$(grep -n 'uses: actions/checkout@' "$wf" | cut -d: -f1)
+ancestry_line=$(grep -n 'name: Require one merge base with the base branch' "$wf" | cut -d: -f1)
+if [ "$head_line" -ge "$checkout_line" ] || [ "$checkout_line" -ge "$ancestry_line" ]; then
+  fail "ancestry: step order must be head check, checkout, ancestry"
+fi
 if grep -E '^[[:space:]]+(- )?["'"'"']?if["'"'"']?[[:space:]]*:' "$wf"; then
   fail "no_skip_if: YAML if: key would skip a required check"
 fi
