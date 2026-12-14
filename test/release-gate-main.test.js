@@ -388,6 +388,11 @@ const CASES = [
   { name: 'a changed overall conclusion is posted again alone', comments: ALL(), runs: [run()], expect: SUCCESS, alter: (l) => { l.gate.conclusion = 'failure'; }, reposted: ['gate'] },
   { name: 'an overall check run in progress is followed by the verdict', comments: ALL(), runs: [run()], expect: SUCCESS, alter: (l) => { l.gate = { status: 'in_progress', conclusion: null, summary: l.gate.summary }; }, reposted: ['gate'] },
   { name: 'a completed check run with the pending text is followed by the pending one', comments: [comment(securityReview())], runs: [run()], expect: PENDING, alter: (l) => { l.release = { status: 'completed', conclusion: 'neutral', summary: l.release.summary }; }, reposted: ['release'] },
+  // an item that links a run of its own compares the link too: it never keeps
+  // the link of a run that no longer decides; the gate's own run is not compared
+  { name: 'a running item that links another run is posted again with the deciding run', comments: ALL(), runs: [run({ status: 'in_progress', conclusion: null })], expect: PENDING, alter: (l) => { l.e2e.details_url = 'https://github.com/DFXswiss/app/actions/runs/1234'; }, reposted: ['e2e'] },
+  { name: 'a failed item that links another run is posted again with the deciding run', comments: ALL(), runs: [run({ conclusion: 'failure' })], expect: FAILURE, alter: (l) => { l.e2e.details_url = 'https://github.com/DFXswiss/app/actions/runs/1234'; }, reposted: ['e2e'] },
+  { name: "check runs that link the gate's own run do not compare the link", comments: [comment(securityReview())], runs: [], expect: PENDING, alter: (l) => { for (const k of ['e2e', 'release', 'security', 'gate']) l[k].details_url = 'https://github.com/DFXswiss/front-api/actions/runs/1'; }, reposted: [] },
   { name: 'an item check run that was never posted is posted alone', comments: ALL(), runs: [run()], expect: SUCCESS, alter: (l) => { delete l.security; }, reposted: ['security'] },
   { name: 'an unchanged pending verdict run still cancels itself', event: 'pull_request', comments: [comment(securityReview())], runs: [run()], expect: PENDING, exit: 1, cancel: true },
   { name: 'a failed read of the newest check run posts the verdict', comments: ALL(), fake: 'latest-down', runs: [run()], expect: SUCCESS, reposted: ['e2e', 'release', 'security', 'gate'] },
@@ -508,7 +513,7 @@ function runOnce(workflowText, c, latest) {
   }
   for (const [key, l] of Object.entries(latest ?? {})) {
     const file = path.join(fake, `latest-${encodeURIComponent(NAME_OF[key])}.json`);
-    fs.writeFileSync(file, JSON.stringify({ check_runs: [{ id: 1, status: l.status, conclusion: l.conclusion ?? null, output: { summary: l.summary } }] }));
+    fs.writeFileSync(file, JSON.stringify({ check_runs: [{ id: 1, status: l.status, conclusion: l.conclusion ?? null, details_url: l.details_url, output: { summary: l.summary } }] }));
   }
   // the list holds runs of every status and conclusion, in the order a case
   // gives
@@ -631,7 +636,7 @@ function runCases(workflowText) {
     }
     // the second run sees these check runs as the newest ones (changed by
     // alter where a case says) and posts only what differs
-    const latest = Object.fromEntries(posts.map((p) => [KEY_OF[p.name], { status: p.status, conclusion: p.conclusion ?? null, summary: p['output[summary]'] }]));
+    const latest = Object.fromEntries(posts.map((p) => [KEY_OF[p.name], { status: p.status, conclusion: p.conclusion ?? null, summary: p['output[summary]'], details_url: p.details_url }]));
     if (c.alter) c.alter(latest);
     const second = runOnce(workflowText, c, latest);
     checkRun(c, second, failures, ' (second run)');
@@ -769,8 +774,12 @@ const MUTATIONS = [
   { id: 'e2e-resolve-any-conclusion', from: 'select(.name == "Resolve heads" and .conclusion == "success" and .run_attempt == $a)', to: 'select(.name == "Resolve heads" and .run_attempt == $a)' },
   // a check run is posted only when its state or text changed
   { id: 'repost-unchanged', from: 'if [ -n "$latest" ] && [ "$latest" = "$(jq -cn', to: 'if false && [ "$latest" = "$(jq -cn' },
-  { id: 'dedupe-ignores-text', pairs: [['elif .status == null then "" else "pending" end), (.output.summary // "")] | @json', 'elif .status == null then "" else "pending" end), ""] | @json'], ["'[$c, $s]'", "'[$c, \"\"]'"]] },
-  { id: 'dedupe-ignores-state', pairs: [['[(if .status == "completed" then (.conclusion // "") elif .status == null then "" else "pending" end), (.output.summary // "")]', '["", (.output.summary // "")]'], ["'[$c, $s]'", "'[\"\", $s]'"]] },
+  { id: 'dedupe-ignores-text', pairs: [['elif .status == null then "" else "pending" end), (.output.summary // ""), (.details_url // "")] | @json', 'elif .status == null then "" else "pending" end), "", (.details_url // "")] | @json'], ["'[$c, $s]'", "'[$c, \"\"]'"], ["'[$c, $s, $u]'", "'[$c, \"\", $u]'"]] },
+  { id: 'dedupe-ignores-state', pairs: [['[(if .status == "completed" then (.conclusion // "") elif .status == null then "" else "pending" end), (.output.summary // ""), (.details_url // "")]', '["", (.output.summary // ""), (.details_url // "")]'], ["'[$c, $s]'", "'[\"\", $s]'"], ["'[$c, $s, $u]'", "'[\"\", $s, $u]'"]] },
+  // the link of an item that links a run of its own is compared; the gate's own run is not
+  { id: 'dedupe-ignores-item-link', from: "want=$(jq -cn --arg c \"$verdict\" --arg s \"$text\" --arg u \"$url\" '[$c, $s, $u]')", to: "want=$(jq -cn --arg c \"$verdict\" --arg s \"$text\" '[$c, $s]'); if [ -n \"$latest\" ]; then latest=$(jq -c '.[0:2]' <<<\"$latest\"); fi" },
+  { id: 'dedupe-item-link-unread', from: ', (.output.summary // ""), (.details_url // "")] | @json', to: ', (.output.summary // ""), ""] | @json' },
+  { id: 'dedupe-compares-own-link', pairs: [['            if [ "$url" = "$RUN_URL" ]; then\n              # the gate', '            if false; then\n              # the gate']] },
   { id: 'dedupe-in-progress-as-conclusion', from: '(if .status == "completed" then (.conclusion // "") elif .status == null then "" else "pending" end)', to: '(.conclusion // "")' },
   { id: 'dedupe-any-status-as-completed', from: '(if .status == "completed" then (.conclusion // "") elif .status == null then "" else "pending" end)', to: '(if .conclusion != null then .conclusion else "pending" end)' },
   { id: 'posted-in-progress', from: '-f status=completed -f conclusion="$verdict"', to: '-f status=in_progress' },

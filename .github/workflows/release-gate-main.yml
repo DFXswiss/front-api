@@ -21,7 +21,8 @@ name: release gate
 # none -> pending "not recorded yet"; pass -> success; a fail or a blocked
 # entry -> failure with its fixed reason. Each check run links the run that
 # decides it (details_url), else this run. A check run is posted only when its
-# state or text differs from the newest check run of that name on the head;
+# state or text, or the link of an item that links a run of its own, differs
+# from the newest check run of that name on the head;
 # every text is fixed, printable ASCII and at most 140 characters, and no
 # comment text reaches the log or a check run.
 #
@@ -204,7 +205,11 @@ jobs:
           # The check runs of the gate on the head. One is posted only when its
           # state or its text differs from the newest check run of that name
           # on the head (a check run in progress is pending), so the sweep does
-          # not add check runs every 15 minutes to an unchanged head. The text
+          # not add check runs every 15 minutes to an unchanged head. An item
+          # that links a run of its own (the deciding E2E run) compares its
+          # link too, so it never keeps the link of a run that no longer
+          # decides; a check run that links the gate's own run does not
+          # compare it (every run of the gate has another URL). The text
           # is printable ASCII, at most 140 characters, built from fixed words,
           # GitHub's own words (validated), numbers, SHAs and logins. A failed
           # read of the newest check run posts.
@@ -214,12 +219,19 @@ jobs:
           SECURITY_ITEM='Cloudflare security review'
           judged=""
           post() {
-            local name="$1" verdict="$2" text url="$4" name_q latest
+            local name="$1" verdict="$2" text url="$4" name_q latest want
             text=$(printf '%s' "$3" | LC_ALL=C tr -cd ' -~')
             text=${text:0:140}
             name_q=$(jq -rn --arg n "$name" '$n | @uri')
-            latest=$(gh api "repos/${REPO}/commits/${head_sha}/check-runs?check_name=${name_q}&filter=latest" --jq '[.check_runs[]] | sort_by(.id) | last // {} | [(if .status == "completed" then (.conclusion // "") elif .status == null then "" else "pending" end), (.output.summary // "")] | @json' </dev/null) || latest=""
-            if [ -n "$latest" ] && [ "$latest" = "$(jq -cn --arg c "$verdict" --arg s "$text" '[$c, $s]')" ]; then
+            latest=$(gh api "repos/${REPO}/commits/${head_sha}/check-runs?check_name=${name_q}&filter=latest" --jq '[.check_runs[]] | sort_by(.id) | last // {} | [(if .status == "completed" then (.conclusion // "") elif .status == null then "" else "pending" end), (.output.summary // ""), (.details_url // "")] | @json' </dev/null) || latest=""
+            if [ "$url" = "$RUN_URL" ]; then
+              # the gate's own run: state and text only
+              want=$(jq -cn --arg c "$verdict" --arg s "$text" '[$c, $s]')
+              if [ -n "$latest" ]; then latest=$(jq -c '.[0:2]' <<<"$latest") || latest=""; fi
+            else
+              want=$(jq -cn --arg c "$verdict" --arg s "$text" --arg u "$url" '[$c, $s, $u]')
+            fi
+            if [ -n "$latest" ] && [ "$latest" = "$want" ]; then
               echo "${name}: ${verdict} (unchanged; not posted again)"
               return 0
             fi

@@ -649,7 +649,11 @@ the heavy suite: a later failed or running run withdraws a success within 15
 minutes.
 It posts a check run only when its state or its text differs from the
 newest check run of that name on the head, so the sweep adds no check run to
-an unchanged head (GitHub caps the checks of one commit). A head the gate
+an unchanged head (GitHub caps the checks of one commit). An item that links
+a run of its own (the deciding `Full-stack E2E` run) compares that link too,
+so "running (attempt N)" or "failed: ..." never keeps the link of a run that
+no longer decides; a check run that links the gate's own run does not
+compare the link, since every run of the gate has another one. A head the gate
 never judged has no check run `release gate`, which blocks the merge while
 the check is required. On a `pull_request` event the verdict job never ends
 green without judging once it runs: a closed pull request, or a case variant
@@ -762,7 +766,7 @@ and fails on the same commit (its head is not `staging`). So whichever run is
 newest on that commit, at least one required workflow on it is red, and the
 merge stays blocked. Only a fail-closed run of the gate on every pull request
 into `main` (a run of a few seconds, an exception to "no CI before Review 1"
-and therefore an open owner decision) would close the case fully;
+and therefore not made here) would close the case fully;
 `test/test-a38-guard.sh` checks the part this repository controls
 (`release-source-branch.yml` has one job without a job-level condition), and
 `test/ci-start-rule.test.js` fails a job-level condition there (mutation
