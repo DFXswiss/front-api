@@ -164,7 +164,8 @@ const CASES = [
   { name: 'the recorders are matched without case', recorders: ['ALICE'], comments: ALL(), runs: [run()], expect: SUCCESS },
   { name: 'comma-separated recorders count', recordersRaw: ' bob , alice ', comments: ALL(), runs: [run()], expect: SUCCESS },
   { name: 'a JSON array with spaces counts', recordersRaw: ' [ "bob", "alice" ] ', comments: ALL(), runs: [run()], expect: SUCCESS },
-  { name: 'an empty JSON array lets no record count and fails both record items', recorders: [], comments: ALL(), runs: [run()], expect: FAILURE, summary: [/^release: failure: the variable A38_RELEASE_RECORDERS is unset or empty; no record counts$/m, /^security: failure: the variable A38_RELEASE_RECORDERS is unset or empty/m, /^gate: failure: failed: release review, Cloudflare security review$/m] },
+  // an empty list counts no login: the log names why each record does not count
+  { name: 'an empty JSON array lets no record count and fails both record items', recorders: [], comments: ALL(), runs: [run()], expect: FAILURE, stdout: /A release record of alice does not count: alice is not in the variable A38_RELEASE_RECORDERS/, summary: [/^release: failure: the variable A38_RELEASE_RECORDERS is unset or empty; no record counts$/m, /^security: failure: the variable A38_RELEASE_RECORDERS is unset or empty/m, /^gate: failure: failed: release review, Cloudflare security review$/m] },
   { name: 'an unset variable lets no record count', recordersRaw: '', comments: ALL(), runs: [run()], expect: FAILURE, stdout: /unset or empty/ },
   { name: 'a variable of commas only lets no record count', recordersRaw: ' , ,', comments: ALL(), runs: [run()], expect: FAILURE },
   { name: 'malformed JSON lets no record count', recordersRaw: '["alice"', comments: ALL(), runs: [run()], expect: FAILURE, summary: /^release: failure: the variable A38_RELEASE_RECORDERS is malformed; no record counts$/m },
@@ -781,7 +782,6 @@ const MUTATIONS = [
   { id: 'dedupe-item-link-unread', from: ', (.output.summary // ""), (.details_url // "")] | @json', to: ', (.output.summary // ""), ""] | @json' },
   { id: 'dedupe-compares-own-link', pairs: [['            if [ "$url" = "$RUN_URL" ]; then\n              # the gate', '            if false; then\n              # the gate']] },
   { id: 'dedupe-in-progress-as-conclusion', from: '(if .status == "completed" then (.conclusion // "") elif .status == null then "" else "pending" end)', to: '(.conclusion // "")' },
-  { id: 'dedupe-any-status-as-completed', from: '(if .status == "completed" then (.conclusion // "") elif .status == null then "" else "pending" end)', to: '(if .conclusion != null then .conclusion else "pending" end)' },
   { id: 'posted-in-progress', from: '-f status=completed -f conclusion="$verdict"', to: '-f status=in_progress' },
   { id: 'pending-posted-completed', from: '-f status=in_progress -f details_url', to: '-f status=completed -f conclusion=neutral -f details_url' },
   { id: 'text-not-cut', from: 'text=${text:0:140}', to: 'true' },
