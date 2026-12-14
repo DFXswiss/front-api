@@ -433,9 +433,9 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   the same false conflict.
 - Merging into `staging` publishes the `stg` image tag; merging into `main`
   publishes the production image tag, and that merge is a human decision.
-  Publishing that tag is not the production rollout, which needs two SSH
-  approvals from two different approver devices (Development and release
-  workflow, Production rollout).
+  Publishing that tag is not the production rollout, which needs two valid
+  approvals from whitelisted keys (Development and release workflow,
+  Production rollout).
 - Every job that reads a secret other than `GITHUB_TOKEN` names its GitHub
   environment (`production`, `staging` or `development`) and starts with a
   `Check publish branch` step that refuses every ref except that environment's
@@ -692,9 +692,10 @@ repository cannot meet a point today, the deviations after the list name it.
 - Deployments to Develop and Staging are automatic today: no manual step and
   no approval between a merge and the rollout to the environment of that
   branch. Planned: a two-key gate for all environments, Develop and Staging
-  included (decided by the owner on 2026-12-12). Production is rolled out only after two SSH approvals from two
-  different approver devices; a merge into `main` is not the production
-  rollout (Production rollout, below).
+  included (decided by the owner on 2026-12-12). Production is rolled out only
+  after two valid approvals from whitelisted keys (decided by the owner on
+  2026-12-14); a merge into `main` is not the production rollout (Production
+  rollout, below).
 - The release pull requests `develop` → `staging` and `staging` → `main` are
   opened only by the repository's release automation, never by hand and never
   by an AI agent, also not through the API.
@@ -751,7 +752,7 @@ repository cannot meet a point today, the deviations after the list name it.
   nor reports the change or the activation as ready for Production; on errors
   it gives no release recommendation.
 - Only a person merges into `main`; a feature is on in Production only once
-  that commit is rolled out after the two device approvals.
+  that commit is rolled out after the two approvals.
 - Emergency exception: switching a process or a feature off at runtime without
   a pull request (an operational kill switch that can only switch off), and
   later back to the value of its file, is an explicit exception to this rule
@@ -863,13 +864,13 @@ switch added later.
 
 ### Branches and environments
 
-Every pull request targets `develop`. The release path is `develop` -> `staging` -> `main`: a push to `develop` deploys DEV and a push to `staging` deploys STG; a push to `main` only publishes the image `:latest`, and PRD is rolled out only after two SSH approvals from two different approver devices (see Production rollout below). `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand. The check `Release source branch` fails a pull request into `staging` whose head is not this repository's `develop` and one into `main` whose head is not this repository's `staging`. Release pull requests are merged with a merge commit. An AI agent may merge into `develop` and, under the conditions of this file, the release pull request `develop` -> `staging`; only a person merges `staging` -> `main`.
+Every pull request targets `develop`. The release path is `develop` -> `staging` -> `main`: a push to `develop` deploys DEV and a push to `staging` deploys STG; a push to `main` only publishes the image `:latest`, and PRD is rolled out only after two valid approvals from whitelisted keys (see Production rollout below). `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand. The check `Release source branch` fails a pull request into `staging` whose head is not this repository's `develop` and one into `main` whose head is not this repository's `staging`. Release pull requests are merged with a merge commit. An AI agent may merge into `develop` and, under the conditions of this file, the release pull request `develop` -> `staging`; only a person merges `staging` -> `main`.
 
 | Environment | Branch | Feature configuration |
 |---|---|---|
 | Develop (DEV) | `develop`, after a merge of a feature pull request | `FEATURE_ENV=dev` |
 | Staging (STG) | `staging`, after a merge of the release pull request from `develop` | `FEATURE_ENV=stg` (equal to `prd.json`) |
-| Production | `main` (image `:latest`), rolled out only after two SSH approvals from two different approver devices | `FEATURE_ENV=prd` |
+| Production | `main` (image `:latest`), rolled out only after two valid approvals from whitelisted keys | `FEATURE_ENV=prd` |
 
 Each push to one of these branches publishes the image of its environment
 only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
@@ -906,9 +907,10 @@ Deviations of today's state from this flow, outside this repository's files:
 
 ### Production rollout
 
-Production is rolled out only after two SSH approvals from two different
-approver devices. A merge into `main` by a person is not the production
-rollout.
+Production is rolled out only after exactly two valid approvals from
+whitelisted keys (decided by the owner on 2026-12-14). Nothing requires the
+two approvals to come from two different devices or two different persons. A
+merge into `main` by a person is not the production rollout.
 
 Today Develop and Staging deploy automatically from `develop` and `staging`,
 without an approval. Planned: Develop and Staging also need two key
@@ -921,6 +923,6 @@ task of its own (decided by the owner on 2026-12-12).
   environment may roll Production out.
 - A pull agent on the production host that follows `:latest` would roll out
   without the two approvals, so such an agent must not be armed there.
-- Open point: no tool for the two device approvals exists yet. Without both
+- Open point: no tool for the two approvals exists yet. Without both
   approvals, Production of this service is not rolled out. Until the tool
   exists, it is rolled out only by hand, after the two approvals.
