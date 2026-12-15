@@ -569,6 +569,10 @@ function proxyWallet(req, res) {
     headers: { ...req.headers, host: target.host },
   };
   const p = http.request(opts, (up) => {
+    if (isEventStream(up.headers)) {
+      streamWallet(req, res, up);
+      return;
+    }
     const chunks = [];
     up.on('data', (c) => chunks.push(c));
     up.on('end', () => {
@@ -586,7 +590,37 @@ function proxyWallet(req, res) {
       'retry-after': '30',
     });
   });
+  // A client that went away before its answer ended: stop the upstream
+  // request too, so a stream to wallet-api does not stay open for nobody.
+  res.on('close', () => {
+    if (!res.writableEnded) p.destroy();
+  });
   req.pipe(p);
+}
+
+function isEventStream(headers) {
+  const type = String(headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  return type === 'text/event-stream';
+}
+
+// A text/event-stream answer is a wait endpoint: its head and every event go
+// to the client at once instead of after the end of the stream. Each stream is
+// logged with its duration when it closes.
+function streamWallet(req, res, up) {
+  const started = Date.now();
+  const headers = { ...up.headers };
+  delete headers['transfer-encoding'];
+  delete headers['content-length'];
+  res.writeHead(up.statusCode, headers);
+  res.flushHeaders();
+  up.pipe(res);
+  // An upstream that breaks off its stream must not leave the client waiting.
+  up.on('close', () => {
+    if (!up.complete) res.destroy();
+  });
+  res.on('close', () => {
+    console.log('wallet stream', req.method, req.url.split('?')[0], Date.now() - started + 'ms');
+  });
 }
 
 async function checkUpstream(check) {
@@ -793,6 +827,7 @@ module.exports = {
   proxy,
   isWalletPath,
   proxyWallet,
+  isEventStream,
   countryDto,
   languageDto,
   tryDbRead,

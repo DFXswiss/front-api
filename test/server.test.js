@@ -143,6 +143,116 @@ function fakeRes() {
   };
 }
 
+// wallet_stream: a text/event-stream answer of wallet-api reaches the client
+// event by event, not after the end of the stream; a client that leaves stops
+// the upstream request; an upstream that breaks off closes the client.
+async function walletStreamChecks(frontPort) {
+  const { isEventStream } = require(serverJs);
+  if (!isEventStream({ 'content-type': 'text/event-stream' })) fail('wallet_stream: plain type');
+  if (!isEventStream({ 'content-type': ' Text/Event-Stream; charset=utf-8' })) fail('wallet_stream: type params');
+  if (isEventStream({ 'content-type': 'application/json' })) fail('wallet_stream: json is no stream');
+  if (isEventStream({})) fail('wallet_stream: missing type is no stream');
+
+  const state = { ended: false, closedByClient: false, hits: 0 };
+  const sse = http.createServer((req, res) => {
+    state.hits += 1;
+    const mode = new URL(req.url, 'http://x').searchParams.get('mode');
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      'x-accel-buffering': 'no',
+    });
+    res.write(': heartbeat\n\n');
+    if (mode === 'ok') {
+      setTimeout(() => {
+        res.write('data: {"n":1}\n\n');
+        setTimeout(() => {
+          state.ended = true;
+          res.end('data: {"n":2}\n\n');
+        }, 150);
+      }, 300);
+      return;
+    }
+    if (mode === 'break') {
+      setTimeout(() => res.socket.destroy(), 100);
+      return;
+    }
+    // mode hang: never ends by itself
+    res.on('close', () => {
+      if (!res.writableEnded) state.closedByClient = true;
+    });
+  });
+  const ssePort = await listen(sse);
+  const saved = process.env.WALLET_API_URL;
+  process.env.WALLET_API_URL = 'http://127.0.0.1:' + ssePort;
+  const out = [];
+  const log = console.log;
+  console.log = (...args) => {
+    out.push(args.join(' '));
+  };
+  const open = (mode) =>
+    new Promise((resolve, reject) => {
+      const t0 = Date.now();
+      const r = http.get({ hostname: '127.0.0.1', port: frontPort, path: '/v1/wallet/events?mode=' + mode }, (res) => {
+        resolve({ req: r, res, t0, headersAt: Date.now() - t0 });
+      });
+      r.on('error', reject);
+    });
+  try {
+    // ok: head and first chunk arrive before the upstream ends
+    let got = await open('ok');
+    if (got.res.statusCode !== 200) fail('wallet_stream: status');
+    if (got.res.headers['content-type'] !== 'text/event-stream') fail('wallet_stream: content-type');
+    if (got.res.headers['x-accel-buffering'] !== 'no') fail('wallet_stream: x-accel-buffering');
+    if (got.res.headers['cache-control'] !== 'no-cache') fail('wallet_stream: cache-control');
+    if (got.res.headers['content-length'] !== undefined) fail('wallet_stream: content-length');
+    if (got.headersAt > 250) fail('wallet_stream: head waited ' + got.headersAt + 'ms');
+    const chunks = [];
+    let firstAt = -1;
+    let endedAtFirst = null;
+    await new Promise((resolve) => {
+      got.res.on('data', (c) => {
+        if (firstAt < 0) {
+          firstAt = Date.now() - got.t0;
+          endedAtFirst = state.ended;
+        }
+        chunks.push(String(c));
+      });
+      got.res.on('end', resolve);
+    });
+    if (endedAtFirst !== false) fail('wallet_stream: first chunk only after the upstream ended');
+    if (firstAt > 250) fail('wallet_stream: first chunk waited ' + firstAt + 'ms');
+    if (chunks.join('') !== ': heartbeat\n\ndata: {"n":1}\n\ndata: {"n":2}\n\n') fail('wallet_stream: body');
+    if (!(await waitFor(() => out.some((l) => l.startsWith('wallet stream GET /v1/wallet/events ')), 500))) {
+      fail('wallet_stream: stream duration log');
+    }
+
+    // hang: the client leaves, the upstream request is destroyed
+    got = await open('hang');
+    await new Promise((resolve) => got.res.once('data', resolve));
+    got.req.destroy();
+    if (!(await waitFor(() => state.closedByClient, 1000))) fail('wallet_stream: client abort must destroy upstream');
+
+    // break: the upstream breaks off, the client is closed without an end
+    got = await open('break');
+    const broken = await new Promise((resolve) => {
+      let ended = false;
+      got.res.on('end', () => {
+        ended = true;
+      });
+      got.res.on('error', () => {});
+      got.res.on('close', () => resolve(!ended && !got.res.complete));
+      got.res.resume();
+    });
+    if (!broken) fail('wallet_stream: upstream break must close the client without an end');
+    if (state.hits !== 3) fail('wallet_stream: upstream hits ' + state.hits);
+  } finally {
+    console.log = log;
+    process.env.WALLET_API_URL = saved;
+    await close(sse);
+  }
+}
+
 function jsonHandler(routes, seen) {
   return (req, res) => {
     const chunks = [];
@@ -607,6 +717,9 @@ async function main() {
       process.env.WALLET_API_URL = 'http://127.0.0.1:' + walletPort;
       got = await request(port, 'POST', '/v1/wallet/register/begin?x=1', { a: 1 }, undefined, 0);
       if (got.status !== 201) fail('wallet forward status');
+      // A JSON answer of wallet-api stays buffered and unchanged.
+      if (got.body !== '{"ok":true}') fail('wallet forward json body');
+      if (got.headers['content-type'] !== 'application/json') fail('wallet forward json type');
       if (
         !walletHits.some(
           (row) =>
@@ -670,6 +783,8 @@ async function main() {
       racedWallet.headersSent = true;
       racedWallet.writableEnded = true;
       await sleep(50);
+
+      await walletStreamChecks(port);
 
       process.env.WALLET_API_URL = 'http://127.0.0.1:1';
       got = await request(port, 'GET', '/v1/wallet/health', undefined, undefined, 0);
