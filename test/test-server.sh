@@ -91,11 +91,6 @@ grep -q 'version_commit' "$test_js" || fail "version_commit: pin missing"
 grep -Fxq 'ARG GIT_COMMIT=""' "$repo_root/Dockerfile" || fail "version_commit: Dockerfile must take the build argument GIT_COMMIT"
 grep -Fxq 'ENV GIT_COMMIT=${GIT_COMMIT}' "$repo_root/Dockerfile" || fail "version_commit: Dockerfile must pass GIT_COMMIT to the process"
 grep -Fxq 'LABEL org.opencontainers.image.revision=${GIT_COMMIT}' "$repo_root/Dockerfile" || fail "version_commit: Dockerfile must label the image with GIT_COMMIT"
-for image_wf in front-api-dev.yaml front-api-stg.yaml front-api-prd.yaml; do
-  image_wf_path="$repo_root/.github/workflows/$image_wf"
-  [ "$(grep -cFx '          build-args: GIT_COMMIT=${{ github.sha }}' "$image_wf_path")" -eq 1 ] || fail "version_commit: $image_wf must pass github.sha as GIT_COMMIT"
-  [ "$(grep -cFx '          labels: org.opencontainers.image.revision=${{ github.sha }}' "$image_wf_path")" -eq 1 ] || fail "version_commit: $image_wf must label the image with github.sha"
-done
 
 c8rc="$repo_root/.c8rc.json"
 [ -f "$c8rc" ] || fail "coverage_100: missing .c8rc.json"

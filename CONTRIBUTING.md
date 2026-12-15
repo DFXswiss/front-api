@@ -694,10 +694,10 @@ repository cannot meet a point today, the deviations after the list name it.
 - Deployments to Develop and Staging are automatic: no manual step and no
   approval between a merge and the rollout to the environment of that branch.
   There is no two-key gate and no other approval for Develop and Staging, and
-  none is planned (decided by the owner on 2026-12-15). Production is rolled out only
-  after two valid approvals from whitelisted keys (decided by the owner on
-  2026-12-14); a merge into `main` is not the production rollout (Production
-  rollout, below).
+  none is planned (decided by the owner on 2026-12-15). Production is rolled
+  out only after two valid approvals from whitelisted keys (decided by the
+  owner on 2026-12-14); a merge into `main` is not the production rollout
+  (Production rollout, below).
 - The release pull requests `develop` → `staging` and `staging` → `main` are
   opened only by the repository's release automation, never by hand and never
   by an AI agent, also not through the API.
