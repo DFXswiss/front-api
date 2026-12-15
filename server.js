@@ -619,7 +619,7 @@ function streamWallet(req, res, up) {
     if (!up.complete) res.destroy();
   });
   res.on('close', () => {
-    console.log('wallet stream', req.method, req.url.split('?')[0], Date.now() - started + 'ms');
+    console.error('wallet stream', req.method, req.url.split('?')[0], Date.now() - started + 'ms');
   });
 }
 

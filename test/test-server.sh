@@ -70,7 +70,7 @@ grep -q 'function streamWallet' "$server_js" || fail "wallet_stream: streaming o
 grep -Fq "return type === 'text/event-stream';" "$server_js" || fail "wallet_stream: only text/event-stream answers are streamed"
 grep -Fq 'res.flushHeaders();' "$server_js" || fail "wallet_stream: the head must go out at once"
 grep -Fq 'if (!res.writableEnded) p.destroy();' "$server_js" || fail "wallet_stream: a client that left must stop the upstream request"
-grep -Fq "console.log('wallet stream'" "$server_js" || fail "wallet_stream: every stream must be logged with its duration"
+grep -Fq "console.error('wallet stream'" "$server_js" || fail "wallet_stream: every stream must be logged with its duration"
 grep -q 'wallet_stream' "$test_js" || fail "wallet_stream: pin missing"
 grep -Fq 'never named' "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must forbid naming unknown routes"
 grep -Fq 'maxMs === undefined ? 100 : maxMs' "$test_js" || fail "known_local: helper 100ms cap is known routes only"

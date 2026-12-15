@@ -186,8 +186,8 @@ async function walletStreamChecks(frontPort) {
   const saved = process.env.WALLET_API_URL;
   process.env.WALLET_API_URL = 'http://127.0.0.1:' + ssePort;
   const out = [];
-  const log = console.log;
-  console.log = (...args) => {
+  const logError = console.error;
+  console.error = (...args) => {
     out.push(args.join(' '));
   };
   const open = (mode) =>
@@ -247,7 +247,7 @@ async function walletStreamChecks(frontPort) {
     if (!broken) fail('wallet_stream: upstream break must close the client without an end');
     if (state.hits !== 3) fail('wallet_stream: upstream hits ' + state.hits);
   } finally {
-    console.log = log;
+    console.error = logError;
     process.env.WALLET_API_URL = saved;
     await close(sse);
   }
