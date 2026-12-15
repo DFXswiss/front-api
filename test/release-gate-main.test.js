@@ -99,16 +99,20 @@ const PERM = {
 // newest attempt; default: none, so created_at, which follows the id, orders);
 // earlier: the Resolve heads jobs of earlier attempts, each { resolve, target,
 // frontApi } (attempts 1, 2, ...; listed before the newest attempt's jobs);
-// job: the conclusion of the job Full-stack E2E of the newest attempt once the
-// run completed
-const run = ({ id = 9001, conclusion = 'success', status = 'completed', attempt = 1, started = null, earlier = [], branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false, event = 'workflow_dispatch', compare = 'identical', sha = String(id).padStart(40, '0'), job = 'success' } = {}) => ({
+// job: the conclusion of the summary job of the newest attempt once the run
+// completed; summary: its name (default the real one of DFXswiss/app's
+// full-stack-e2e.yml, job result: "Full-stack E2E (branch <branch>, app <sha>,
+// api <sha>, wallet-api <sha>, front-api <sha>)" with the resolved commits;
+// null: no summary job)
+const summaryName = (target, frontApi) => `Full-stack E2E (branch ${target}, app ${APP_SHA}, api ${APP_SHA}, wallet-api ${APP_SHA}, front-api ${frontApi})`;
+const run = ({ id = 9001, conclusion = 'success', status = 'completed', attempt = 1, started = null, earlier = [], branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false, event = 'workflow_dispatch', compare = 'identical', sha = String(id).padStart(40, '0'), job = 'success', summary = summaryName(target, frontApi) } = {}) => ({
   compare,
   // created_at follows the id: a higher id is a newer run
   run: { id, event, status, conclusion, run_attempt: attempt, ...(started === null ? {} : { run_started_at: `2026-12-12T12:${String(started).padStart(2, '0')}:00Z` }), created_at: `2026-12-12T11:${String(id % 60).padStart(2, '0')}:00Z`, head_branch: branch, head_sha: sha, head_repository: { full_name: repo }, html_url: `https://github.com/DFXswiss/app/actions/runs/${id}` },
   jobs: [
     ...earlier.map((e, i) => ({ id: id * 10 + 2 + i, name: 'Resolve heads', conclusion: e.resolve ?? 'success', run_attempt: i + 1 })),
     { id: id * 10, name: 'Resolve heads', conclusion: resolve, run_attempt: attempt },
-    { id: id * 10 + 1, name: 'Full-stack E2E', conclusion: status === 'completed' ? job : null, run_attempt: attempt },
+    ...(summary === null ? [] : [{ id: id * 10 + 1, name: summary, conclusion: status === 'completed' ? job : null, run_attempt: attempt }]),
   ],
   logs: Object.fromEntries(earlier.map((e, i) => [id * 10 + 2 + i, stackLog({ target: e.target ?? 'staging', frontApi: e.frontApi ?? HEAD })])),
   log: stackLog({ target, frontApi, inputs, envLines, noBranchEnv }),
@@ -338,6 +342,13 @@ const CASES = [
   { name: 'an E2E run of another front-api commit is no evidence', comments: ALL(), runs: [run({ frontApi: OTHER })], expect: PENDING },
   { name: 'a failed E2E run fails and links the run', comments: ALL(), runs: [run({ conclusion: 'failure' })], expect: FAILURE, summary: [e2eFailed(9001, 'failure'), /^gate: failure: failed: Full-stack E2E$/m], urls: { e2e: runUrl(9001) } },
   { name: 'a successful E2E run with a skipped job fails', comments: ALL(), runs: [run({ job: 'skipped' })], expect: FAILURE, summary: e2eFailed(9001, 'job skipped') },
+  // the summary job of the deciding attempt must name exactly the release
+  // stack: branch staging, the resolved commits and this head
+  { name: 'a summary job that names another front-api commit is no evidence', comments: ALL(), runs: [run({ summary: summaryName('staging', OTHER) })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
+  { name: 'a summary job that names another branch is no evidence', comments: ALL(), runs: [run({ summary: summaryName('develop', HEAD) })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
+  { name: 'a summary job that names another app commit is no evidence', comments: ALL(), runs: [run({ summary: summaryName('staging', HEAD).replace(`app ${APP_SHA}`, `app ${OTHER}`) })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
+  { name: 'a successful run without its summary job fails', comments: ALL(), runs: [run({ summary: null })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
+  { name: 'the bare name Full-stack E2E is no summary job', comments: ALL(), runs: [run({ summary: 'Full-stack E2E' })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
   { name: 'a successful E2E re-run counts though an earlier attempt failed', comments: ALL(), runs: [run({ attempt: 2, earlier: [{ resolve: 'failure' }] })], expect: SUCCESS, summary: e2ePassed(9001) },
   // the newest run for the head decides (listed oldest first here;
   // the gate sorts by time): a later failure withdraws a success
@@ -689,7 +700,10 @@ const MUTATIONS = [
   { id: 'e2e-none-success', from: 'item "$E2E_ITEM" pending "$e2e_start_hint"', to: 'item "$E2E_ITEM" success "$e2e_start_hint"' },
   { id: 'e2e-running-success', from: 'item "$E2E_ITEM" pending "running', to: 'item "$E2E_ITEM" success "running' },
   { id: 'e2e-failure-pending', from: 'item "$E2E_ITEM" failure "failed: ${e2e_conclusion}', to: 'item "$E2E_ITEM" pending "failed: ${e2e_conclusion}' },
-  { id: 'e2e-jobs-unchecked', from: 'if [ "$job_state" = "success" ]; then', to: 'if true; then' },
+  { id: 'e2e-jobs-unchecked', from: 'if [ "$job_state" != "success" ]; then', to: 'if false; then' },
+  { id: 'e2e-summary-unchecked', from: 'elif [ "$summary_ok" != "true" ]; then', to: 'elif false; then' },
+  { id: 'e2e-summary-prefix-only', from: '.name == $n and', to: '(.name | startswith("Full-stack E2E (")) and' },
+  { id: 'e2e-summary-branch-unpinned', from: 'summary_job="Full-stack E2E (branch staging, ', to: 'summary_job="Full-stack E2E (branch develop, ' },
   { id: 'e2e-jobs-of-every-attempt', from: "'[.jobs[] | select(.run_attempt == $a)] | if length == 0", to: "'[.jobs[]] | if length == 0" },
   { id: 'e2e-conclusion-unvalidated', from: '[[ "$e2e_conclusion" =~ ^[a-z_-]{1,20}$ ]] || e2e_conclusion=unknown', to: 'true' },
   { id: 'e2e-job-state-unvalidated', from: '[[ "$job_state" =~ ^[a-z_-]{1,20}$ ]] || job_state=unknown', to: 'true' },
@@ -835,6 +849,9 @@ const CATCH = {
   'e2e-running-success': 'a newer release-stack run in progress makes the item pending',
   'e2e-failure-pending': 'a run conclusion outside GitHub words is named unknown',
   'e2e-jobs-unchecked': 'a job conclusion outside GitHub words is named unknown',
+  'e2e-summary-unchecked': 'a summary job that names another front-api commit is no evidence',
+  'e2e-summary-prefix-only': 'a summary job that names another front-api commit is no evidence',
+  'e2e-summary-branch-unpinned': 'all three items on the head pass',
   'e2e-jobs-of-every-attempt': 'a successful E2E re-run counts though an earlier attempt failed',
   'e2e-conclusion-unvalidated': 'a run conclusion outside GitHub words is named unknown',
   'e2e-job-state-unvalidated': 'a job conclusion outside GitHub words is named unknown',

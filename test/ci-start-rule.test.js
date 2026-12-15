@@ -719,7 +719,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    needs a visible update of this table in the same pull request. test.yml
 //    keeps its structural checks instead.
 const FILE_PINS = {
-  'release-gate-main.yml': 'b6219a027f7d6628f722b7ff83e7c13fd02022555fe96c388d1f97c309e3ac9f',
+  'release-gate-main.yml': '697a7a5cc064d076ea82f4af3ec97d24dacfb1dc66860e8f406a70971aebd77a',
   'ci-after-review-1.yml': '44836f6f0d2754ac5b9376d098a9640046e0de4483fd6191d396f10bb4727728',
   'cancel-light-test.yml': '1c942f3c0fee849f41a14bedf4d79e0a1efc017e2936611e7950f91e12917e94',
   'a38-guard.yml': 'f62d6d658d95c4ac936bfbc7ff839feacf16f81682bd26ed27ea4d3dd018cda3',

@@ -18,7 +18,9 @@ name: release gate
 # hint (the gate starts no workflow; the one data line of the hint is the
 # only exception the start-rule tests allow); queued or running -> pending
 # "running (attempt N)";
-# completed with success and every job of that attempt success -> success;
+# completed with success, every job of that attempt success and its summary
+# job "Full-stack E2E (branch staging, app ..., front-api <head>)" there ->
+# success;
 # otherwise failure "failed: <conclusion>; start a new run by hand". Records:
 # none -> pending "not recorded yet"; pass -> success; a fail or a blocked
 # entry -> failure with its fixed reason. Each check run links the run that
@@ -538,10 +540,19 @@ jobs:
             # every job of the deciding attempt must have succeeded
             job_state=$(jq -r --argjson a "$e2e_attempt" '[.jobs[] | select(.run_attempt == $a)] | if length == 0 then "missing" elif all(.conclusion == "success") then "success" else (map(select(.conclusion != "success")) | first | .conclusion // "none" | tostring) end' "$workdir/jobs.json")
             [[ "$job_state" =~ ^[a-z_-]{1,20}$ ]] || job_state=unknown
-            if [ "$job_state" = "success" ]; then
-              item "$E2E_ITEM" success "run ${e2e_run} of ${E2E_REPO} passed with front-api at ${head_sha}" "$e2e_url"
-            else
+            # The suite's summary job names the stack it tested, "Full-stack
+            # E2E (branch staging, app <sha>, api <sha>, wallet-api <sha>,
+            # front-api <this head>)" with the commits of the resolved line;
+            # the deciding attempt needs exactly that job, succeeded.
+            stack_shas=$(sed -nE "s/^.*Branch staging: app ([0-9a-f]{40}), API ([0-9a-f]{40}), wallet-api ([0-9a-f]{40}), front-api ${head_sha}\$/app \1, api \2, wallet-api \3/p" "$workdir/resolve.log" | tail -n 1)
+            summary_job="Full-stack E2E (branch staging, ${stack_shas}, front-api ${head_sha})"
+            summary_ok=$(jq -r --argjson a "$e2e_attempt" --arg n "$summary_job" 'any(.jobs[]; .run_attempt == $a and .name == $n and .conclusion == "success")' "$workdir/jobs.json")
+            if [ "$job_state" != "success" ]; then
               item "$E2E_ITEM" failure "failed: job ${job_state}; start a new run by hand; run ${e2e_run} of ${E2E_REPO}" "$e2e_url"
+            elif [ "$summary_ok" != "true" ]; then
+              item "$E2E_ITEM" failure "failed: no summary job of the release stack; start a new run by hand; run ${e2e_run} of ${E2E_REPO}" "$e2e_url"
+            else
+              item "$E2E_ITEM" success "run ${e2e_run} of ${E2E_REPO} passed with front-api at ${head_sha}" "$e2e_url"
             fi
           fi
           # 4. The overall check run: success only when every item is success,

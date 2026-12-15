@@ -188,9 +188,12 @@ feature branch and the close of a pull request start `cancel older test run`, wh
 (`if: false`, no runner). Not pull request runs: the push runs on
 `develop`, `staging` and `main` (`test` about 1 to 1.5 minutes, limit 3;
 `front-api DEV` and `front-api PRD` limit 4, `front-api STG` limit 2;
-`Auto Release PR` on `develop` and `staging`, limit 4) and the guard's
+`Auto Release PR` on `develop` and `staging`, limit 4), the guard's
 schedule sweep of all open pull requests at minutes 17 and 47 of each hour
-(limit 45).
+(limit 45), and the sweep of `release gate` at minutes 4, 19, 34 and 49 of
+each hour (`release gate sweep`, limit 3, then `release gate evaluation`,
+limit 3, for each open release pull request into `main`; it writes nothing
+for any other pull request).
 
 Comment runs of the review process: `dfx pr guard` and `ci after review 1` run for A38 review and local-report comments of a human poster with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of the platform App `dfx-agent[bot]`, as part of the review process, not as CI of the change. The association does not make a comment count: the gate counts a human poster's Review 1 comment only after the write check (`permission` `admin`, `maintain` or `write`).
 The guard runs (limit 3) for a comment of a human poster with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of the platform App `dfx-agent[bot]` (user type `Bot`, any association),
@@ -202,6 +205,7 @@ title prefix and the text `"defects":0`; its job counts a human poster's comment
 Neither checks out or runs code of
 the pull request; every other comment gives a skipped job (no runner).
 The guard follows no light run: its `workflow_run` branch runs only for a successful `a38 pr event` run of a release pull request, never for a cancelled, skipped or failed run. `a38 pr event` succeeds only for an exact release pull request: its first step fails a case-variant head such as `Develop` (item 5), so that run starts no guard run.
+`release gate` also runs for a comment: a release record comment (created, edited or deleted, any comment that names `A38-RELEASE-RECORD:v1`) of a human GitHub user (type `User`, never a bot or App) with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` starts `release gate evaluation` (limit 3); it checks out nothing and writes check runs only on the head of an open release pull request into `main`. `release gate` has no `workflow_run` start: a finished run of the heavy suite in DFXswiss/app starts nothing here, and its sweep (above) judges the release pull request again within 15 minutes.
 
 Each workflow and its decision:
 
@@ -544,9 +548,13 @@ exactly its head:
    run full-stack-e2e.yml --repo DFXswiss/app --ref staging" while there is
    no such run (a printed hint: the gate starts nothing), pending with
    "running (attempt N)" while the deciding run is queued or running, success
-   when it completed with `success` and every job of its newest attempt
-   succeeded, and failure ("failed: <conclusion>; start a new run by hand")
-   otherwise, until a newer run decides;
+   when it completed with `success`, every job of its newest attempt
+   succeeded and that attempt has the suite's summary job named exactly
+   `Full-stack E2E (branch staging, app <sha>, api <sha>, wallet-api <sha>,
+   front-api <this head>)` with the commits of the resolved line (the job
+   `result` of `full-stack-e2e.yml`), and failure ("failed: <conclusion>;
+   start a new run by hand", or "failed: no summary job of the release
+   stack") otherwise, until a newer run decides;
 3. the release review: one review run of the diff between `main` and the
    head, posted on the release pull request without the A38 review marker
    (so it is no Review 1 or Review 2 comment, and item 5 of the CI start rule
