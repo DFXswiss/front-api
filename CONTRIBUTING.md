@@ -857,16 +857,17 @@ Deviations of today's state from the model and the rule:
 
 ### External providers: mocks on Develop and Staging
 
-Decided by the owner on 2026-12-14, verbatim: "[...] Externe Anbieter wie
-Banken und Mails müssen mittels Mocks abgedeckt werden, so dass man alles
-vollständig simulieren kann." and "[...] Das sollte klar als Regel definiert
-sein, dass es auf Staging und Develop mit Mocks abgedeckt wird. Alles, was wir
-mit Tests abdecken können, wird mit Tests abgedeckt. Externe Anbieter wie
-Banken, die werden mit Mocks abgedeckt." (external providers such as banks and
-mail must be covered by mocks, so that everything can be simulated completely;
-it should be defined clearly as a rule that it is covered with mocks on
-Staging and Develop; whatever can be covered by tests is covered by tests;
-external providers such as banks are covered with mocks). The test-suite part
+Decided by the owner on 2026-12-14, verbatim, in two statements: "[...]
+Externe Anbieter wie Banken und Mails müssen mittels Mocks abgedeckt werden, so
+dass man alles vollständig simulieren kann." and "[...] Das sollte klar als
+Regel definiert sein, dass es auf Staging und Develop mit Mocks abgedeckt wird.
+Alles, was wir mit Tests abdecken können, wird mit Tests abgedeckt. Externe
+Anbieter wie Banken, die werden mit Mocks abgedeckt." (first statement:
+external providers such as banks and mail must be covered by mocks, so that
+everything can be simulated completely; second statement: it should be defined
+clearly as a rule that it is covered with mocks on Staging and Develop;
+whatever can be covered by tests is covered by tests; external providers such
+as banks are covered with mocks). The test-suite part
 of this rule stands in the public app repository (DFXswiss/app,
 CONTRIBUTING.md, "What 100 % means").
 
@@ -903,11 +904,11 @@ Interpretation (by the session that wrote this rule; the owner may correct it):
 - **Test networks and sandboxes.** Whether a public test network or a
   provider's sandbox counts as a simulator or as a real provider is not decided
   here; the owner decides that.
-- **Staging equals Production.** Once every external provider is mocked on
-  Develop and Staging, no feature switch needs to differ between `stg.json`
-  and `prd.json` for want of a provider (Feature configuration, Staging equals
-  Production); Staging must reach the mock where Production reaches the real
-  provider.
+- **Staging equals Production.** A feature switch never differs between
+  `stg.json` and `prd.json` for want of a provider (Feature configuration,
+  Staging equals Production): a provider that is absent on Develop or Staging
+  is covered by its mock or simulator, never by a switch that differs; Staging
+  must reach the mock where Production reaches the real provider.
 
 This process has no external provider of its own today: `server.js` reaches
 only `BACKEND_URL`, `WALLET_API_URL` and Postgres. Deviations of today's state
@@ -916,16 +917,18 @@ outside this repository, unless an entry names a change here):
 
 - A Develop or Staging deployment that leaves `WALLET_API_URL` (or gives it no
   valid URL) or `SQL_HOST` unset where Production's is set answers `503` on
-  the paths of that upstream
-  (`/v1/wallet` and the paths under it; `/v1/country` and `/v1/language` on a
-  cache miss), so those paths are off there for want of their upstream. The
-  values per deployment are not in this repository, so it cannot show whether
-  a Develop or Staging deployment does so.
+  the paths of that upstream (`/v1/wallet` and the paths under it;
+  `/v1/country` and `/v1/language` on a cache miss), so those paths cannot be
+  simulated there, against the owner's aim that everything can be simulated
+  completely (decision above). The values per deployment are not in this
+  repository, so it cannot show whether a Develop or Staging deployment does
+  so.
 - Nothing in the code checks that `BACKEND_URL`, `WALLET_API_URL` and
   `SQL_HOST` of a Develop or Staging deployment name that environment's
-  services and not Production's, and while no deployment sets `FEATURE_ENV`
-  the process does not know its environment. Recommendation: a check of the
-  upstreams per environment in the deployment configuration; a check at boot,
+  services and not another environment's, and while no deployment sets
+  `FEATURE_ENV` the process does not know its environment. Recommendation: a
+  check of the upstreams per environment in the deployment configuration; a
+  check at boot,
   once every deployment sets `FEATURE_ENV`, must not bring host names into this
   repository (Public repository hygiene).
 
