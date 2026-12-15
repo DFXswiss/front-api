@@ -250,6 +250,7 @@ A light job has no `needs`: a dependency that fails or is skipped would skip it,
 Every job and step condition of every workflow is checked as written, before any normalising: a value with `${{` counts only when it is exactly `${{ … }}`, because a padded or block-scalar template (`"${{ … }} "`, `" ${{ … }}"`, `|` with a template) becomes `format(…)`, which is always true.
 The stable control workflow files are pinned as whole files in `test/ci-start-rule.test.js`: `ci-after-review-1.yml`, `cancel-light-test.yml`, `a38-guard.yml`, `a38-pr-event.yml` and `release-source-branch.yml`, each by the SHA-256 of its content with whitespace normalised, so any change to them, also of a comment, needs a visible update of that pin in the same pull request; `test.yml` keeps its structural checks.
 The control workflow `release-gate-main.yml` is pinned the same way, and its step's behaviour runs against a fake `gh` in `test/release-gate-main.test.js` with a mutation matrix of its own (`RELEASE_GATE_MATRIX=1 node test/release-gate-main.test.js` prints it).
+Which job runs what: the light job `test` runs `bash test/test-a38-guard.sh`, which runs `node test/ci-start-rule.test.js` and `node test/release-gate-main.test.js`, each with its cases and its whole mutation matrix, split over one worker process per CPU. The release gate's matrix runs, per mutation, only the static checks and the one case named for it in `CATCH` (`test/release-gate-main.test.js`), and a mutation that case no longer catches fails it; a new mutation names the case written for it. Both fit the limit of `test` (3 minutes); no part of them is a heavy suite. With a path argument (`node test/release-gate-main.test.js <workflow>`, `node test/ci-start-rule.test.js <dir>`) a file runs its checks and cases only.
 The gate step is pinned exactly in `test/ci-start-rule.test.js`: its keys (`name`, `env`, `run`), its env and its whole `run` text (equal to a constant after whitespace is normalised), so no line of the gate script can be added, changed or removed without changing that test; its behaviour is also run against a fake `gh`.
 The gate starts runs only with its one pinned dispatch (`gh workflow run` of each file of its single `LIGHT_WORKFLOWS` list in the step env, never reassigned): no other `gh workflow`/`gh run` command, no writing `gh api` call (`-X`, `--method`), no `curl` or `wget`.
 A light job uses only the actions pinned exactly (name and commit) in `test/ci-start-rule.test.js`, today `actions/checkout` and `actions/setup-node` at the commits in `test.yml`; every other `uses:`, local and `docker://` ones included, and a reusable workflow at job level are refused, because a remote action can run a `pre:` hook before the fail-closed first step and change its environment through `$GITHUB_ENV` or `$GITHUB_PATH`, or start a container.
@@ -372,16 +373,22 @@ branch or pull request with the same commit, and GitHub's required check may
 then show it green.
 Such a check does not count for the review or the merge: only a `test` run on that head dispatched by the gate `ci after review 1` or started by a person for that head counts (REVIEW.md, item 2).
 The release pull requests
-are opened with `GITHUB_TOKEN` as drafts, so their `pull_request` runs are
-created and held for approval: only a person clicks "Approve workflows to
-run" (the guard approves no held run of a head in this repository). Once
-approved, `test` runs on the release head (draft or not, no label needed).
+are opened by `Auto Release PR` with `GITHUB_TOKEN` as drafts, and GitHub
+creates no workflow run for an event of `GITHUB_TOKEN`: the bot's `opened`
+and every head the bot pushes start no `pull_request` run at all, so there
+is no run to approve, also none of `test`, `a38 pr event`, `Release source
+branch` or `release gate`. A release pull request gets its runs only from an
+event of a person: a person closes and reopens it (`reopened`), or a
+person's commit lands on its head branch (`synchronize`); then `test` runs
+on the release head (draft or not, no label needed), together with the other
+release runs. Editing its title or body starts none of them.
 The guard's lifecycle does not act on pull requests into `staging` and
 `main` (`a38.exclude` in `.github/pr-guard.json`), so nothing leaves draft
-by itself and marking it Ready starts no run. The order is: a person
-approves the held runs; a real `success` run of `test` on the head is
-awaited, the pull request is marked Ready and merged under the merge
-conditions below (`staging` → `main` only by a person).
+by itself and marking it Ready starts no run. The order is: a person closes
+and reopens the release pull request after the bot's last head; a real
+`success` run of `test` on the head is awaited, the pull request is marked
+Ready and merged under the merge conditions below (`staging` → `main` only
+by a person).
 
 A slow job is made faster, not given a higher limit. Each pushed branch has
 a `test` group of its own (never one per commit): a newer push to the same
@@ -713,10 +720,8 @@ the release pull request into `main` is therefore:
 
 The same holds after every head the bot pushes: a person closes and reopens
 the release pull request to get a `pull_request` run of that head (only
-close and reopen, or a new commit, starts it). This contradicts the paragraph in
-"CI runs" above that calls the `pull_request` runs of the release pull
-requests created and held for approval; for events of `GITHUB_TOKEN` GitHub
-creates no run at all, and that paragraph needs the same correction.
+close and reopen, or a new commit, starts it; "CI runs" above states the
+same for `test`).
 
 Forging, stated plainly: any account that can push a branch to this
 repository can add a workflow to that branch that writes a `success` check

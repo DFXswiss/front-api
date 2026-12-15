@@ -20,8 +20,11 @@
 // groups are checked in test/ci-start-rule.test.js.
 //
 // Run directly, it also proves every condition with a mutation matrix: each
-// mutation alone, applied to a copy of the workflow, must make a case fail
-// (`RELEASE_GATE_MATRIX=1 node test/release-gate-main.test.js` prints it).
+// mutation alone, applied to a copy of the workflow, must make the case named
+// for it in CATCH fail (`RELEASE_GATE_MATRIX=1 node
+// test/release-gate-main.test.js` prints it). Cases and matrix run in one
+// worker process per CPU, so both fit the light job `test` (3 minutes). With a
+// workflow path as argument it runs the static checks and the cases only.
 
 const fs = require('fs');
 const os = require('os');
@@ -594,9 +597,12 @@ function checkPosts(c, posts, failures) {
   }
 }
 
-function runCases(workflowText) {
+// cases: the cases to run (default all); stopAtFirst: return at the first
+// failing case.
+function runCases(workflowText, { cases = CASES, stopAtFirst = false } = {}) {
   const failures = [];
-  for (const c of CASES) {
+  for (const c of cases) {
+    if (stopAtFirst && failures.length > 0) break;
     const first = runOnce(workflowText, c);
     checkRun(c, first, failures, '');
     const { posts } = first;
@@ -805,38 +811,240 @@ const MUTATIONS = [
   { id: 'starts-the-e2e', from: '          if [ -z "$e2e_run" ]; then\n            item "$E2E_ITEM" pending', to: '          if [ -z "$e2e_run" ]; then\n            gh workflow run "$E2E_WORKFLOW" --repo "$E2E_REPO" --ref staging || true\n            item "$E2E_ITEM" pending' },
 ];
 
-function runMutations(text) {
-  const failures = [];
-  const rows = [];
-  for (const m of MUTATIONS) {
-    // one replacement, or several (pairs) for a change in two places
-    const pairs = m.pairs ?? [[m.from, m.to]];
-    const missing = pairs.find(([from]) => !text.includes(from));
-    if (missing) {
-      failures.push(`mutation ${m.id} not applied: '${missing[0]}' is not in the workflow`);
-      continue;
-    }
-    const mutated = pairs.reduce((t, [from, to]) => t.replace(from, to), text);
-    const caught = [...staticProblems(mutated), ...runCases(mutated)];
-    rows.push(`${m.id}: ${caught[0] ?? 'NOT CAUGHT'}`);
-    if (caught.length === 0) failures.push(`mutation ${m.id} makes no case fail`);
+// The case that catches each mutation ('static': the static checks). The
+// matrix runs, per mutation, only the static checks and this one case, so it
+// stays within the time limit of the light job (CONTRIBUTING.md, CI runs);
+// every mutation needs an entry, and a mutation its case no longer catches
+// fails the matrix. A new mutation names the case written for it.
+const CATCH = {
+  'no-head-ref-check': 'a head branch name is never printed',
+  'no-head-repo-check': 'a fork head staging fails the gate',
+  'overall-not-release-ignored': 'a head branch name is never printed',
+  'overall-failures-ignored': 'an empty JSON array lets no record count and fails both record items',
+  'overall-pending-ignored': 'records of the platform App dfx-agent[bot] are refused',
+  'overall-without-e2e': 'a pending verdict run without E2E cancels itself',
+  'overall-without-release-review': 'records of the platform App dfx-agent[bot] are refused',
+  'overall-without-security-review': 'records of the platform App dfx-agent[bot] are refused',
+  'items-not-posted': 'all three items on the head pass',
+  'item-link-ignored': 'all three items on the head pass',
+  'record-pending-as-success': 'records of the platform App dfx-agent[bot] are refused',
+  'record-fail-as-pending': 'an edited record blocks its kind until a newer clean record',
+  'recorders-problem-ignored': 'an empty JSON array lets no record count and fails both record items',
+  'permission-failure-ignored': 'a failed permission read (HTTP 500) fails both record items',
+  'e2e-none-success': 'a pending verdict run without E2E cancels itself',
+  'e2e-running-success': 'a newer release-stack run in progress makes the item pending',
+  'e2e-failure-pending': 'a run conclusion outside GitHub words is named unknown',
+  'e2e-jobs-unchecked': 'a job conclusion outside GitHub words is named unknown',
+  'e2e-jobs-of-every-attempt': 'a successful E2E re-run counts though an earlier attempt failed',
+  'e2e-conclusion-unvalidated': 'a run conclusion outside GitHub words is named unknown',
+  'e2e-job-state-unvalidated': 'a job conclusion outside GitHub words is named unknown',
+  'e2e-any-branch-line': 'an E2E run whose resolved line is not on staging is no evidence',
+  'e2e-branch-env-unchecked': 'an E2E run whose BRANCH input differs from its resolved line is no evidence',
+  'e2e-overrides-unchecked': 'an E2E run with an app override is no evidence',
+  'e2e-api-override-unchecked': 'an E2E run with an API override is no evidence',
+  'e2e-wallet-override-unchecked': 'an E2E run with a wallet-api override is no evidence',
+  'e2e-front-api-input-any': 'an E2E run with front_api overridden to the branch name is no evidence',
+  'pr-release-check-removed': 'a pull_request run of a head Staging (case variant) fails without a check run',
+  'pr-release-check-case-insensitive': 'a pull_request run of a head Staging (case variant) fails without a check run',
+  'pr-release-check-any-head': 'a pull_request run of a head Staging (case variant) fails without a check run',
+  'pr-release-check-any-repo': 'a pull_request run of a head repository in another case fails without a check run',
+  'pr-head-unchecked': 'a pull_request run whose event head is older than the pull request head judges nothing and fails',
+  'pr-head-checked-on-every-event': 'all three items on the head pass',
+  'recorders-any': 'a writer who is not a recorder does not count and says why',
+  'recorders-empty-open': 'an empty JSON array lets no record count and fails both record items',
+  'recorders-case-sensitive': 'the recorders are matched without case',
+  'recorders-from-file': 'all three items on the head pass',
+  'recorders-malformed-partial': 'malformed JSON lets no record count',
+  'recorders-no-login-check': 'malformed JSON lets no record count',
+  'recorders-json-any-entry': 'a JSON array with a non-string lets no record count',
+  'skip-tainted-comments': 'an edited record blocks its kind until a newer clean record',
+  'blocked-release-only': 'an edited comment blocks both kinds',
+  'blocked-security-only': 'an edited record blocks its kind until a newer clean record',
+  'blocked-counts-as-pass': 'an edited record blocks its kind until a newer clean record',
+  'fails-dropped': 'a newer clean fail record fails its kind',
+  'no-pass-required': 'records of the platform App dfx-agent[bot] are refused',
+  'other-recorder-pass-overrides': 'a later clean record clears the block of an edited one',
+  'other-recorder-pass-overrides-security': 'an edited record blocks its kind until a newer clean record',
+  'recorder-key-case-sensitive': 'the same recorder in another case of the login is one recorder',
+  'taint-no-edit-check': 'an edited record blocks its kind until a newer clean record',
+  'taint-no-app-check': 'a record posted through an App blocks both kinds',
+  'taint-record-still-counts': 'an edited record blocks its kind until a newer clean record',
+  'malformed-not-blocking': "a listed recorder's malformed record blocks both kinds",
+  'unmatched-marker-ignored': 'an unmatched marker next to a valid record makes the comment malformed',
+  'malformed-full-marker-only': 'a comment that names the marker without its syntax blocks as malformed',
+  'malformed-reported-as-edited': "a listed recorder's malformed record blocks both kinds",
+  'permission-any-404': 'an HTTP 500 whose body names 404 fails (not taken for 404)',
+  'permission-404-not-last-line': 'only the last error line decides: an earlier 404 line before an HTTP 500 fails',
+  'permission-any-failure-none': 'a failed permission read (HTTP 500) fails both record items',
+  'permission-404-fails': 'a listed recorder who is no collaborator (HTTP 404) does not count',
+  'taint-any-commenter': 'a writer who is not a recorder does not count and says why',
+  'record-any-head': 'a clean record of an older head does not clear the block',
+  'record-any-association': 'a clean record with association NONE does not clear the block',
+  'record-any-account-type': 'an Organization account is refused',
+  'record-not-bot-only': 'an Organization account is refused',
+  'record-no-permission-read': 'a recorder with read permission does not count and says why',
+  'record-read-permission-counts': 'a recorder with read permission does not count and says why',
+  'record-first-wins': 'a later clean record clears the block of an edited one',
+  'record-list-order': 'the block follows the comment order by time, not the list order',
+  'record-several-markers': 'a comment with two markers blocks both kinds as malformed',
+  'record-extra-keys': 'a marker with other keys blocks both kinds as malformed',
+  'record-any-kind-accepted': 'an unknown kind is malformed',
+  'record-any-head-accepted': 'a short head is malformed',
+  'record-head-type-unchecked': 'a numeric head is malformed, not an error',
+  'record-any-result-accepted': 'a result other than pass or fail is malformed',
+  'e2e-any-front-api': 'an E2E run of another front-api commit is no evidence',
+  'e2e-any-conclusion': 'a run conclusion outside GitHub words is named unknown',
+  'e2e-oldest-decides': 'a newer failed E2E run withdraws an older success',
+  'e2e-any-success-counts': 'a newer failed E2E run withdraws an older success',
+  'e2e-rerun-start-ignored': 'a re-run of an older run that starts later is the newest run',
+  'e2e-completed-runs-only': 'a newer release-stack run in progress makes the item pending',
+  'e2e-pending-not-judged': 'a newer release-stack run in progress makes the item pending',
+  'e2e-unresolved-pending-skipped': 'a newer queued run that resolved no heads yet makes the item pending',
+  'e2e-unresolved-completed-counts': 'a newer completed run that never resolved its heads tested nothing',
+  'e2e-other-stack-counts': 'an E2E run with branch main is no evidence',
+  'e2e-any-attempt-decides': "a run's newest attempt decides its stack, not an earlier one",
+  'e2e-earlier-attempts-ignored': 'a re-run cancelled before Resolve heads still withdraws an older success',
+  'e2e-earlier-resolve-any-conclusion': 'a newer completed run that never resolved its heads tested nothing',
+  'e2e-any-branch': 'an E2E run from a feature branch of the app is no evidence',
+  'e2e-any-repo': 'an E2E run of a fork is no evidence',
+  'e2e-branch-unproven': 'a run of a tag named staging (its commit not on the branch staging) is no evidence',
+  'e2e-branch-behind-counts': 'a run whose commit is not on the branch (behind) is no evidence',
+  'e2e-branch-compare-error-counts': 'a run whose branch compare fails is no evidence (not an error)',
+  'e2e-branch-sha-unchecked': 'a run without a commit SHA is no evidence',
+  'e2e-any-event': 'an E2E run of a pull_request event is no evidence',
+  'e2e-resolve-any-conclusion': 'a newer completed run that never resolved its heads tested nothing',
+  'repost-unchanged': 'all three items on the head pass',
+  'dedupe-ignores-text': 'a changed overall text is posted again alone',
+  'dedupe-ignores-state': 'a changed overall conclusion is posted again alone',
+  'dedupe-ignores-item-link': 'a running item that links another run is posted again with the deciding run',
+  'dedupe-item-link-unread': 'all three items on the head pass',
+  'dedupe-compares-own-link': "check runs that link the gate's own run do not compare the link",
+  'dedupe-in-progress-as-conclusion': 'records of the platform App dfx-agent[bot] are refused',
+  'posted-in-progress': 'all three items on the head pass',
+  'pending-posted-completed': 'records of the platform App dfx-agent[bot] are refused',
+  'text-not-cut': 'a long reason is cut to 140 characters',
+  'verdict-pending-green': 'a pending verdict run cancels its own run and fails when the cancel does not land',
+  'verdict-no-cancel': 'a pending verdict run cancels its own run and fails when the cancel does not land',
+  'verdict-cancel-failure-ignored': 'a passing verdict run passes its job and cancels nothing',
+  'verdict-wait-ends-green': 'a pending verdict run cancels its own run and fails when the cancel does not land',
+  'verdict-failure-green': 'a failing verdict run fails its job',
+  'verdict-success-red': 'a passing verdict run passes its job and cancels nothing',
+  'every-run-verdict': 'records of the platform App dfx-agent[bot] are refused',
+  'cancel-wait-short': 'static',
+  'closed-pr-green': 'a pull_request run of a closed pull request fails without a check run',
+  'error-leaves-pass': 'a failed read of the E2E runs fails closed',
+  'no-exit-trap': 'a failed read of the E2E runs fails closed',
+  'base-any': 'a comment run on a base Main writes nothing and ends green',
+  'pr-number-leading-zero': 'a pull request number with a leading zero (070) fails without a check run',
+  'closed-judged': 'a closed pull request gets no check run',
+  'starts-the-e2e': 'a pending verdict run without E2E cancels itself',
+};
+
+// One mutation: { row, failure } (failure null when its case catches it).
+function runMutation(text, m) {
+  // one replacement, or several (pairs) for a change in two places
+  const pairs = m.pairs ?? [[m.from, m.to]];
+  const missing = pairs.find(([from]) => !text.includes(from));
+  if (missing) return { failure: `mutation ${m.id} not applied: '${missing[0]}' is not in the workflow` };
+  const by = CATCH[m.id];
+  const c = CASES.find((x) => x.name === by);
+  if (by !== 'static' && !c) return { failure: `mutation ${m.id} names no case of CASES in CATCH (${by})` };
+  const mutated = pairs.reduce((t, [from, to]) => t.replace(from, to), text);
+  const fromStatic = staticProblems(mutated);
+  const caught = fromStatic.length > 0 || !c ? fromStatic : runCases(mutated, { cases: [c] });
+  return { row: `${m.id}: ${caught[0] ?? 'NOT CAUGHT'}`, failure: caught.length === 0 ? `mutation ${m.id} is not caught by its case in CATCH (${by})` : null };
+}
+
+// CATCH names exactly the mutations, each once.
+function catchProblems() {
+  const ids = new Set(MUTATIONS.map((m) => m.id));
+  const problems = [];
+  if (ids.size !== MUTATIONS.length) problems.push('two mutations share an id');
+  if (new Set(CASES.map((c) => c.name)).size !== CASES.length) problems.push('two cases share a name');
+  for (const id of ids) if (!(id in CATCH)) problems.push(`mutation ${id} has no entry in CATCH`);
+  for (const id of Object.keys(CATCH)) if (!ids.has(id)) problems.push(`CATCH names ${id}, which is no mutation`);
+  return problems;
+}
+
+const workerCount = () => Math.max(1, Math.min(os.availableParallelism?.() ?? os.cpus().length, 8));
+
+// Runs work over the items in one worker process per CPU (each takes every
+// n-th item); resolves to the results in the order of the items, or null for
+// an item whose worker ended without a result.
+function inWorkers(mode, text, count, workers = workerCount()) {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'release-gate-workers-')), 'workflow.yml');
+  fs.writeFileSync(file, text);
+  const { spawn } = require('child_process');
+  const results = new Array(count).fill(null);
+  const runs = [];
+  for (let k = 0; k < workers; k += 1) {
+    runs.push(new Promise((resolve) => {
+      const child = spawn(process.execPath, [__filename, file], { env: { ...process.env, RELEASE_GATE_WORKER: `${mode}:${k}/${workers}` }, stdio: ['ignore', 'pipe', 'inherit'] });
+      let out = '';
+      child.stdout.on('data', (d) => (out += d));
+      child.on('close', () => {
+        try {
+          for (const [i, r] of JSON.parse(out)) results[i] = r;
+        } catch {
+          // its items stay null and fail below
+        }
+        resolve();
+      });
+    }));
   }
+  return Promise.all(runs).then(() => {
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+    return results;
+  });
+}
+
+// All cases, in workers; the failures in the order of CASES.
+async function runCasesInWorkers(text) {
+  const results = await inWorkers('cases', text, CASES.length);
+  return results.flatMap((r, i) => r ?? [`${CASES[i].name}: its worker ended without a result`]);
+}
+
+// The matrix, in workers; rows and failures in the order of MUTATIONS.
+async function runMutations(text) {
+  const results = await inWorkers('matrix', text, MUTATIONS.length);
+  const failures = catchProblems();
+  const rows = [];
+  MUTATIONS.forEach((m, i) => {
+    const r = results[i];
+    if (!r) return failures.push(`mutation ${m.id}: its worker ended without a result`);
+    if (r.row) rows.push(r.row);
+    if (r.failure) failures.push(r.failure);
+  });
   return { failures, rows };
 }
 
-module.exports = { runCases, runMutations, staticProblems, CASES, MUTATIONS };
+module.exports = { runCases, runMutations, staticProblems, CASES, MUTATIONS, CATCH };
 
-if (require.main === module) {
-  const text = fs.readFileSync(process.argv[2] ?? WORKFLOW, 'utf8');
-  const problems = [...staticProblems(text), ...runCases(text)].map((p) => `release_gate_main: ${p}`);
-  if (problems.length === 0 && process.argv[2] === undefined) {
-    const { failures, rows } = runMutations(text);
-    problems.push(...failures.map((p) => `release_gate_main: ${p}`));
-    if (process.env.RELEASE_GATE_MATRIX) for (const row of rows) console.log(row);
-  }
-  if (problems.length > 0) {
-    for (const p of problems) console.error(`FAIL: ${p}`);
-    process.exit(1);
-  }
-  console.log('ok front-api release gate');
+if (require.main === module && process.env.RELEASE_GATE_WORKER) {
+  // a worker: its share of the cases or of the mutations, as JSON on stdout
+  const [, mode, k, n] = /^(cases|matrix):(\d+)\/(\d+)$/.exec(process.env.RELEASE_GATE_WORKER).map((x, i) => (i > 1 ? Number(x) : x));
+  const text = fs.readFileSync(process.argv[2], 'utf8');
+  const part = [];
+  const items = mode === 'cases' ? CASES : MUTATIONS;
+  items.forEach((item, i) => {
+    if (i % n === k) part.push([i, mode === 'cases' ? runCases(text, { cases: [item] }) : runMutation(text, item)]);
+  });
+  process.stdout.write(JSON.stringify(part));
+} else if (require.main === module) {
+  // With a workflow path: its static checks and cases only. Without: the
+  // repository's workflow, its cases and the mutation matrix.
+  (async () => {
+    const text = fs.readFileSync(process.argv[2] ?? WORKFLOW, 'utf8');
+    const problems = [...staticProblems(text), ...(await runCasesInWorkers(text))].map((p) => `release_gate_main: ${p}`);
+    if (problems.length === 0 && process.argv[2] === undefined) {
+      const { failures, rows } = await runMutations(text);
+      problems.push(...failures.map((p) => `release_gate_main: ${p}`));
+      if (process.env.RELEASE_GATE_MATRIX) for (const row of rows) console.log(row);
+    }
+    if (problems.length > 0) {
+      for (const p of problems) console.error(`FAIL: ${p}`);
+      process.exit(1);
+    }
+    console.log('ok front-api release gate');
+  })();
 }

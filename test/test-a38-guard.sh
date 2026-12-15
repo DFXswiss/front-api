@@ -233,8 +233,9 @@ fi
 node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/ci-start-rule.test.js failed"
 # release_gate_main: stage 3 of the A38 test and review protocol
 # (CONTRIBUTING.md, Test and review protocol). The gate's step runs against a
-# fake gh in every case, and each of its conditions removed alone makes a case
-# fail (test/release-gate-main.test.js).
+# fake gh in every case, and each of its conditions removed alone makes the
+# case named for it fail (test/release-gate-main.test.js). Cases and matrix
+# run in one worker process per CPU, within the limit of this job.
 node "$repo_root/test/release-gate-main.test.js" || fail "release_gate_main: node test/release-gate-main.test.js failed"
 gate_wf="$repo_root/.github/workflows/release-gate-main.yml"
 grep -Fxq 'name: release gate' "$gate_wf" || fail "release_gate_main: the workflow must be named release gate"
