@@ -529,7 +529,10 @@ jobs:
           [[ "$e2e_attempt" =~ ^[0-9]{1,6}$ ]] || e2e_attempt="?"
           e2e_url="https://github.com/${E2E_REPO}/actions/runs/${e2e_run}"
           # The hint below is data: a printed text, never a command of the gate.
-          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging"
+          # It sets the input branch to staging (the suite's input defaults to
+          # develop, whose run is no evidence); front_api stays empty, which
+          # resolves the head of staging, the release head.
+          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"
           if [ -z "$e2e_run" ]; then
             item "$E2E_ITEM" pending "$e2e_start_hint"
           elif [ "$e2e_status" != "completed" ]; then

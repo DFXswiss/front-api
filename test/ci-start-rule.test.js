@@ -475,7 +475,7 @@ const RELEASE_GATE_CHECKS = [RELEASE_GATE_CHECK, 'release gate / Full-stack E2E'
 const RELEASE_GATE_CRON = '4,19,34,49 * * * *';
 // The one data line of the gate script that names the manual start of the
 // heavy suite: printed as a pending text, never run.
-const RELEASE_GATE_START_HINT = 'e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging"';
+const RELEASE_GATE_START_HINT = 'e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"';
 function withoutStartHint(run) {
   const lines = String(run).split('\n');
   const index = lines.findIndex((line) => line.trim() === RELEASE_GATE_START_HINT);
@@ -719,7 +719,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    needs a visible update of this table in the same pull request. test.yml
 //    keeps its structural checks instead.
 const FILE_PINS = {
-  'release-gate-main.yml': '697a7a5cc064d076ea82f4af3ec97d24dacfb1dc66860e8f406a70971aebd77a',
+  'release-gate-main.yml': '777ee182bc9f8d017a39a99069f77cd3ed91a3eb9fa78943740bfa38a638daae',
   'ci-after-review-1.yml': '44836f6f0d2754ac5b9376d098a9640046e0de4483fd6191d396f10bb4727728',
   'cancel-light-test.yml': '1c942f3c0fee849f41a14bedf4d79e0a1efc017e2936611e7950f91e12917e94',
   'a38-guard.yml': 'f62d6d658d95c4ac936bfbc7ff839feacf16f81682bd26ed27ea4d3dd018cda3',
@@ -1888,8 +1888,10 @@ const MUTATIONS = [
   { id: 'rg-workflow-name-a38', file: RELEASE_GATE_FILE, from: 'name: release gate\n', to: 'name: A38 release gate\n', rule: 'f' },
   { id: 'rg-job-name-a38', file: RELEASE_GATE_FILE, from: '    name: release gate sweep\n', to: '    name: A38 release gate sweep\n', rule: 'f' },
   // the printed start hint is exempt only as the one quoted data line
-  { id: 'rg-start-hint-runs', file: RELEASE_GATE_FILE, from: 'e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging"', to: 'e2e_start_hint="not started - start by hand: $(gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging)"', rule: 'b' },
-  { id: 'rg-start-hint-twice', file: RELEASE_GATE_FILE, from: '          if [ -z "$e2e_run" ]; then\n', to: '          if [ -z "$e2e_run" ]; then\n          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging"\n', rule: 'b' },
+  { id: 'rg-start-hint-runs', file: RELEASE_GATE_FILE, from: 'e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"', to: 'e2e_start_hint="not started - start by hand: $(gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging)"', rule: 'b' },
+  { id: 'rg-start-hint-twice', file: RELEASE_GATE_FILE, from: '          if [ -z "$e2e_run" ]; then\n', to: '          if [ -z "$e2e_run" ]; then\n          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"\n', rule: 'b' },
+  // the hint without the input branch starts a run of develop, which never counts
+  { id: 'rg-start-hint-default-branch', file: RELEASE_GATE_FILE, from: ' --ref staging -f branch=staging"', to: ' --ref staging"', rule: 'b' },
   { id: 'rg-start-unquoted', file: RELEASE_GATE_FILE, from: '          if [ -z "$e2e_run" ]; then\n', to: '          if [ -z "$e2e_run" ]; then\n            gh workflow run "$E2E_WORKFLOW" --repo "$E2E_REPO" --ref staging\n', rule: 'b' },
   { id: 'rg-any-comment', file: RELEASE_GATE_FILE, from: "contains(github.event.comment.body, 'A38-RELEASE-RECORD:v1')", to: "contains(github.event.comment.body, '<!--')", rule: 'c' },
   { id: 'cond-rg-created-full-marker', file: RELEASE_GATE_FILE, from: "contains(github.event.comment.body, 'A38-RELEASE-RECORD:v1')", to: "contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ')", cond: true },

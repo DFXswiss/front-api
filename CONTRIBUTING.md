@@ -545,8 +545,11 @@ exactly its head:
    `Resolve heads` still withdraws). A completed run that never resolved its
    heads tested nothing and is no evidence. The item `release gate /
    Full-stack E2E` is pending with "not started - start by hand: gh workflow
-   run full-stack-e2e.yml --repo DFXswiss/app --ref staging" while there is
-   no such run (a printed hint: the gate starts nothing), pending with
+   run full-stack-e2e.yml --repo DFXswiss/app --ref staging -f
+   branch=staging" while there is no such run (a printed hint: the gate
+   starts nothing; the input `branch` defaults to `develop`, whose run never
+   counts, and `front_api` stays empty, which resolves the head of
+   `staging`, the release head), pending with
    "running (attempt N)" while the deciding run is queued or running, success
    when it completed with `success`, every job of its newest attempt
    succeeded and that attempt has the suite's summary job named exactly

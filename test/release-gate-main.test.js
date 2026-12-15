@@ -38,6 +38,10 @@ const REPO = 'DFXswiss/front-api';
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
 const APP_SHA = 'c'.repeat(40);
+// the resolved commits of the API and wallet-api differ from app's, so a
+// summary name with two commits swapped never matches
+const API_SHA = 'd'.repeat(40);
+const WALLET_SHA = 'e'.repeat(40);
 const MARKER = 'A38-RELEASE-RECORD:v1';
 const RUN_ID = '777';
 const RUN_URL = `https://github.com/${REPO}/actions/runs/${RUN_ID}`;
@@ -51,7 +55,9 @@ const CHECKS = [
 ];
 const KEY_OF = Object.fromEntries(CHECKS);
 const NAME_OF = Object.fromEntries(CHECKS.map(([n, k]) => [k, n]));
-const START_HINT = 'not started - start by hand: gh workflow run full-stack-e2e.yml --repo DFXswiss/app --ref staging';
+// the input branch defaults to develop in DFXswiss/app's full-stack-e2e.yml:
+// a run started without -f branch=staging resolves develop and never counts
+const START_HINT = 'not started - start by hand: gh workflow run full-stack-e2e.yml --repo DFXswiss/app --ref staging -f branch=staging';
 
 const record = (kind, { head = HEAD, result = 'pass', extra = '' } = {}) =>
   `Release record\n\n<!-- ${MARKER} {"kind":"${kind}","head":"${head}","result":"${result}"${extra}} -->`;
@@ -104,7 +110,7 @@ const PERM = {
 // full-stack-e2e.yml, job result: "Full-stack E2E (branch <branch>, app <sha>,
 // api <sha>, wallet-api <sha>, front-api <sha>)" with the resolved commits;
 // null: no summary job)
-const summaryName = (target, frontApi) => `Full-stack E2E (branch ${target}, app ${APP_SHA}, api ${APP_SHA}, wallet-api ${APP_SHA}, front-api ${frontApi})`;
+const summaryName = (target, frontApi) => `Full-stack E2E (branch ${target}, app ${APP_SHA}, api ${API_SHA}, wallet-api ${WALLET_SHA}, front-api ${frontApi})`;
 const run = ({ id = 9001, conclusion = 'success', status = 'completed', attempt = 1, started = null, earlier = [], branch = 'develop', repo = 'DFXswiss/app', frontApi = HEAD, resolve = 'success', target = 'staging', inputs = {}, envLines = true, noBranchEnv = false, event = 'workflow_dispatch', compare = 'identical', sha = String(id).padStart(40, '0'), job = 'success', summary = summaryName(target, frontApi) } = {}) => ({
   compare,
   // created_at follows the id: a higher id is a newer run
@@ -131,7 +137,7 @@ function stackLog({ target, frontApi, inputs = {}, envLines = true, noBranchEnv 
     '2026-12-12T11:00:00.0000000Z   KEY: ***',
     '2026-12-12T11:00:00.0000000Z   GH_TOKEN: ***',
     '2026-12-12T11:00:00.0000000Z ##[endgroup]',
-    `2026-12-12T11:00:05.0000000Z Branch ${target}: app ${APP_SHA}, API ${APP_SHA}, wallet-api ${APP_SHA}, front-api ${frontApi}\r`,
+    `2026-12-12T11:00:05.0000000Z Branch ${target}: app ${APP_SHA}, API ${API_SHA}, wallet-api ${WALLET_SHA}, front-api ${frontApi}\r`,
   ].join('\n');
 }
 
@@ -348,6 +354,7 @@ const CASES = [
   { name: 'a summary job that names another branch is no evidence', comments: ALL(), runs: [run({ summary: summaryName('develop', HEAD) })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
   { name: 'a summary job that names another app commit is no evidence', comments: ALL(), runs: [run({ summary: summaryName('staging', HEAD).replace(`app ${APP_SHA}`, `app ${OTHER}`) })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
   { name: 'a successful run without its summary job fails', comments: ALL(), runs: [run({ summary: null })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
+  { name: 'a summary job with the API and wallet-api commits swapped is no evidence', comments: ALL(), runs: [run({ summary: summaryName('staging', HEAD).replace(`api ${API_SHA}, wallet-api ${WALLET_SHA}`, `api ${WALLET_SHA}, wallet-api ${API_SHA}`) })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
   { name: 'the bare name Full-stack E2E is no summary job', comments: ALL(), runs: [run({ summary: 'Full-stack E2E' })], expect: FAILURE, summary: e2eFailed(9001, 'no summary job of the release stack') },
   { name: 'a successful E2E re-run counts though an earlier attempt failed', comments: ALL(), runs: [run({ attempt: 2, earlier: [{ resolve: 'failure' }] })], expect: SUCCESS, summary: e2ePassed(9001) },
   // the newest run for the head decides (listed oldest first here;
@@ -703,7 +710,9 @@ const MUTATIONS = [
   { id: 'e2e-jobs-unchecked', from: 'if [ "$job_state" != "success" ]; then', to: 'if false; then' },
   { id: 'e2e-summary-unchecked', from: 'elif [ "$summary_ok" != "true" ]; then', to: 'elif false; then' },
   { id: 'e2e-summary-prefix-only', from: '.name == $n and', to: '(.name | startswith("Full-stack E2E (")) and' },
-  { id: 'e2e-summary-branch-unpinned', from: 'summary_job="Full-stack E2E (branch staging, ', to: 'summary_job="Full-stack E2E (branch develop, ' },
+  { id: 'start-hint-default-branch', from: ' --ref staging -f branch=staging"', to: ' --ref staging"' },
+  { id: 'e2e-summary-shas-swapped', from: 'app \\1, api \\2, wallet-api \\3/p', to: 'app \\1, api \\3, wallet-api \\2/p' },
+  { id: 'e2e-summary-branch-unpinned', from:'summary_job="Full-stack E2E (branch staging, ', to: 'summary_job="Full-stack E2E (branch develop, ' },
   { id: 'e2e-jobs-of-every-attempt', from: "'[.jobs[] | select(.run_attempt == $a)] | if length == 0", to: "'[.jobs[]] | if length == 0" },
   { id: 'e2e-conclusion-unvalidated', from: '[[ "$e2e_conclusion" =~ ^[a-z_-]{1,20}$ ]] || e2e_conclusion=unknown', to: 'true' },
   { id: 'e2e-job-state-unvalidated', from: '[[ "$job_state" =~ ^[a-z_-]{1,20}$ ]] || job_state=unknown', to: 'true' },
@@ -852,6 +861,8 @@ const CATCH = {
   'e2e-summary-unchecked': 'a summary job that names another front-api commit is no evidence',
   'e2e-summary-prefix-only': 'a summary job that names another front-api commit is no evidence',
   'e2e-summary-branch-unpinned': 'all three items on the head pass',
+  'start-hint-default-branch': 'an E2E run with branch main is no evidence',
+  'e2e-summary-shas-swapped': 'all three items on the head pass',
   'e2e-jobs-of-every-attempt': 'a successful E2E re-run counts though an earlier attempt failed',
   'e2e-conclusion-unvalidated': 'a run conclusion outside GitHub words is named unknown',
   'e2e-job-state-unvalidated': 'a job conclusion outside GitHub words is named unknown',

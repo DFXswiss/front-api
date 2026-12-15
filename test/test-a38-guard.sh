@@ -242,7 +242,7 @@ grep -Fxq 'name: release gate' "$gate_wf" || fail "release_gate_main: the workfl
 grep -Fxq "          GATE='release gate'" "$gate_wf" || fail "release_gate_main: the overall check run must be named release gate"
 # The gate starts no workflow run: the one exception is the quoted data line
 # that prints the manual start of the heavy suite as a pending text.
-start_hint='          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging"'
+start_hint='          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"'
 [ "$(grep -Fxc -- "$start_hint" "$gate_wf")" = "1" ] || fail "release_gate_main: the printed start hint must be exactly one data line"
 if grep -Fxv -- "$start_hint" "$gate_wf" | grep -Eq 'gh (workflow|run) '; then
   fail "release_gate_main: the release gate must start no workflow run; the heavy suite stays a manual start"
