@@ -21,6 +21,7 @@
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production .js file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
+#   wallet text/event-stream answers are streamed, not buffered  wallet_stream
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -65,6 +66,12 @@ grep -Fq ", 'wallet'," "$server_js" || fail "wallet_forward: via pin missing"
 grep -q 'function proxyWallet' "$server_js" || fail "wallet_forward: proxy missing"
 grep -Fq "path === '/v1/wallet'" "$server_js" || fail "wallet_forward: path missing"
 grep -Fq "path.startsWith('/v1/wallet/')" "$server_js" || fail "wallet_forward: prefix missing"
+grep -q 'function streamWallet' "$server_js" || fail "wallet_stream: streaming of text/event-stream answers missing"
+grep -Fq "return type === 'text/event-stream';" "$server_js" || fail "wallet_stream: only text/event-stream answers are streamed"
+grep -Fq 'res.flushHeaders();' "$server_js" || fail "wallet_stream: the head must go out at once"
+grep -Fq 'if (!res.writableEnded) p.destroy();' "$server_js" || fail "wallet_stream: a client that left must stop the upstream request"
+grep -Fq "console.error('wallet stream'" "$server_js" || fail "wallet_stream: every stream must be logged with its duration"
+grep -q 'wallet_stream' "$test_js" || fail "wallet_stream: pin missing"
 grep -Fq 'never named' "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must forbid naming unknown routes"
 grep -Fq 'maxMs === undefined ? 100 : maxMs' "$test_js" || fail "known_local: helper 100ms cap is known routes only"
 grep -q 'ttl_expire' "$test_js" || fail "ttl_expire: pin missing"
