@@ -37,7 +37,7 @@ BACKEND_URL=http://127.0.0.1:4000 node dist/main.js
 
 Direct `node dist/main.js` continues to default `BIND` to `0.0.0.0`; the loopback bind default applies only to `npm start`.
 
-Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `BACKEND_RETRY_WINDOW_MS` (default 6000; how long a forwarded GET/HEAD/OPTIONS without a body is retried with a short backoff while `BACKEND_URL` refuses the connection, before the usual `503` `backend-api unavailable`; `0` turns the retry off), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
+Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `BACKEND_RETRY_WINDOW_MS` (default 6000; how long a forwarded GET/HEAD/OPTIONS without a body is retried with a short backoff while `BACKEND_URL` refuses the connection, before the usual `503` `backend-api unavailable`; `0` turns the retry off), `SHUTDOWN_GRACE_MS` (default 5000; see Shutdown), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
 
 `FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`) selects the versioned feature configuration in `config/features/` once at boot; any other set value stops the boot. While it is unset or empty, every feature is off and the boot logs one line saying so. Feature switches live only in those files; connection settings and secrets such as `BACKEND_URL`, `WALLET_API_URL` and `SQL_*` stay environment variables. No feature exists yet. See [CONTRIBUTING.md](CONTRIBUTING.md), Development and release workflow.
 
@@ -64,6 +64,10 @@ Every **known** HTTP response must finish within 100ms. Forwarding a known
 route is forbidden because that cannot guarantee 100ms. A slower known
 response is a hard bug: the process answers `503` `response deadline
 exceeded`, emits an `ERROR` log, and CI fails.
+
+## Shutdown
+
+On `SIGTERM` or `SIGINT` the process drains. It keeps listening and still answers new requests, because a single instance has nobody to hand them to, but every response then carries `Connection: close`, and idle keep-alive connections are closed. The background refresh and upstream probes stop. `text/event-stream` answers of `WALLET_API_URL` are ended cleanly (the client gets the end of the stream), also ones that start during the drain. Once no request has been in flight for 100 ms (`SHUTDOWN_QUIET_MS` in `src/shutdown/`), the listener closes and the process exits with 0, or it exits when `SHUTDOWN_GRACE_MS` (default 5000) runs out; connections still open then are cut, and the exit code is 0 as well. A second signal exits at once with 1. Keep `SHUTDOWN_GRACE_MS` below the stop timeout of the container runtime (10 s for `docker stop`).
 
 ## Images
 

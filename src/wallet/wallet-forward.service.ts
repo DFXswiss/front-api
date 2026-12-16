@@ -39,6 +39,21 @@ export function streamWallet(req: http.IncomingMessage, res: http.ServerResponse
 // Without a valid WALLET_API_URL they are answered 503 `wallet-api unavailable`.
 @Injectable()
 export class WalletForwardService {
+  // Open event streams (client response -> upstream answer), ended cleanly on
+  // a graceful shutdown.
+  readonly streams = new Map<http.ServerResponse, http.IncomingMessage>();
+
+  // Ends every open event stream: the client gets the end of the stream, the
+  // upstream request is destroyed by the response's finish. Returns the count.
+  endStreams(): number {
+    const open = [...this.streams];
+    for (const [res, up] of open) {
+      up.unpipe(res);
+      res.end();
+    }
+    return open.length;
+  }
+
   proxyWallet(req: http.IncomingMessage, res: http.ServerResponse): void {
     let target: URL;
     try {
@@ -60,6 +75,8 @@ export class WalletForwardService {
     };
     const p = http.request(opts, (up) => {
       if (isEventStream(up.headers)) {
+        this.streams.set(res, up);
+        res.on('close', () => this.streams.delete(res));
         streamWallet(req, res, up);
         return;
       }

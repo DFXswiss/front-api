@@ -26,6 +26,7 @@
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production source file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
+#   SIGTERM/SIGINT drain: keep serving with Connection: close, exit after a quiet window or the grace  graceful_shutdown
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -320,6 +321,27 @@ fi
 grep -Fq '`FEATURE_ENV`' "$repo_root/README.md" || fail "feature_config: README must name FEATURE_ENV"
 grep -Fq 'the DFX feature configuration model' "$repo_root/CONTRIBUTING.md" || fail "feature_config: CONTRIBUTING must describe the feature configuration"
 
+shutdown_ts="$src/shutdown/shutdown.service.ts"
+shutdown_test="$repo_root/test/shutdown.test.js"
+test -f "$shutdown_ts" || fail "graceful_shutdown: src/shutdown/shutdown.service.ts missing"
+test -f "$shutdown_test" || fail "graceful_shutdown: test/shutdown.test.js missing"
+grep -Fq 'orFallback(process.env.SHUTDOWN_GRACE_MS, 5000)' "$config_ts" || fail "graceful_shutdown: SHUTDOWN_GRACE_MS default 5000 missing"
+grep -Fq "export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'];" "$shutdown_ts" || fail "graceful_shutdown: SIGTERM and SIGINT must be handled"
+grep -Fq 'app.get(ShutdownService).install();' "$main_ts" || fail "graceful_shutdown: src/main.ts must install the signal handlers"
+if grep -Eq 'server\.close\(|server\.closeIdleConnections\(' "$shutdown_ts"; then
+  fail "graceful_shutdown: http.Server.close()/closeIdleConnections() destroy just-accepted connections; use FrontServerService.stopListening()/closeIdleConnections()"
+fi
+grep -Fq 'setImmediate(() => NetServer.prototype.close.call(this.server));' "$front_server" || fail "graceful_shutdown: the listener must close without destroying connections"
+grep -Fq 'if (state.active === 0 && state.bytesAtIdle === socket.bytesRead) socket.destroy();' "$front_server" || fail "graceful_shutdown: only a connection that served a request and received nothing since is idle"
+grep -Fq 'export const SHUTDOWN_QUIET_MS = 100;' "$shutdown_ts" || fail "graceful_shutdown: quiet window of 100 ms missing"
+grep -Fq 'if (!closing && front.inFlight === 0 && Date.now() - front.lastActivityAt >= SHUTDOWN_QUIET_MS) {' "$shutdown_ts" || fail "graceful_shutdown: a single instance keeps listening until the quiet window"
+grep -Fq 'if (this.draining) closeConnectionAfter(res);' "$front_server" || fail "graceful_shutdown: responses during the drain must carry Connection: close"
+grep -Fq "writeHead(status, { ...headers, connection: 'close' })" "$front_server" || fail "graceful_shutdown: Connection: close must win over a forwarded connection header"
+grep -Fq 'if (forced) server.closeAllConnections();' "$shutdown_ts" || fail "graceful_shutdown: connections open after the grace must be cut"
+grep -Fq 'streams += this.walletForward.endStreams();' "$shutdown_ts" || fail "graceful_shutdown: event streams started during the drain must be ended"
+grep -Fq 'SHUTDOWN_GRACE_MS' "$repo_root/README.md" || fail "graceful_shutdown: README must document SHUTDOWN_GRACE_MS"
+grep -Fxq 'CMD ["node", "dist/main.js"]' "$repo_root/Dockerfile" || fail "graceful_shutdown: node must be the container's main process to get the signal"
+
 cd "$repo_root"
 if [ ! -d node_modules/c8 ] || [ ! -d node_modules/typescript ]; then
   npm ci
@@ -334,6 +356,8 @@ bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run f
 npx c8 --clean=false --reporter=none node test/features.test.js || fail "feature_config: node test/features.test.js failed"
 
 npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"
+
+npx c8 --clean=false --reporter=none node "$shutdown_test" || fail "graceful_shutdown: node test/shutdown.test.js failed"
 
 npm run coverage:report || fail "coverage 100% gate failed"
 

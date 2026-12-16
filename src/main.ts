@@ -3,6 +3,7 @@ import { createFrontApi } from './app';
 import { openPool, QueryPool } from './db-read/pool';
 import { FeatureSelection, selectFeatureConfig } from './feature/features';
 import { FrontServerService } from './front-server/front-server.service';
+import { ShutdownService } from './shutdown/shutdown.service';
 
 // Process entry: the boot checks, then create the application and listen.
 export async function bootstrap(): Promise<INestApplication> {
@@ -33,6 +34,9 @@ export async function bootstrap(): Promise<INestApplication> {
   const frontServer = app.get(FrontServerService);
   frontServer.maybeExitAfterBoot();
   frontServer.boot();
+  // SIGTERM/SIGINT drain the open requests instead of being ignored (node runs
+  // as PID 1 in the image, which has no default handler for them).
+  app.get(ShutdownService).install();
   return app;
 }
 

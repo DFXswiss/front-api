@@ -1,0 +1,297 @@
+'use strict';
+
+// graceful_shutdown: on SIGTERM/SIGINT the listener stays open and new
+// requests are served with Connection: close, idle keep-alive connections are
+// closed, wallet event streams end cleanly and the background timers stop; the
+// process exits 0 after a quiet window of SHUTDOWN_QUIET_MS without a request
+// in flight, or at SHUTDOWN_GRACE_MS (the rest is cut, exit 0); a second
+// signal exits 1 at once.
+// In-process runs use a fake signal source and a recorded exit; the process
+// runs start `node dist/main.js` and send real signals. Only local sockets.
+
+const http = require('http');
+const net = require('net');
+const { EventEmitter } = require('events');
+const { spawn } = require('child_process');
+const { loadFrontApi, dist, mainJs } = require('./support/front-api');
+
+const { ShutdownService, SHUTDOWN_SIGNALS, SHUTDOWN_QUIET_MS } = dist('shutdown/shutdown.service.js');
+const { CacheRefreshService } = dist('listed-route/cache-refresh.service.js');
+const { UpstreamStatusService } = dist('version/upstream-status.service.js');
+
+function fail(msg) {
+  process.stderr.write('FAIL: graceful_shutdown: ' + msg + '\n');
+  process.exit(1);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function listen(srv, port) {
+  return new Promise((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(port ?? 0, '127.0.0.1', () => resolve(srv.address().port));
+  });
+}
+
+async function freePort() {
+  const srv = net.createServer();
+  const port = await listen(srv, 0);
+  await new Promise((resolve) => srv.close(resolve));
+  return port;
+}
+
+// Backend stub: /v1/slow answers after `slowMs`, /v1/hang never, rest at once.
+function backendStub(slowMs) {
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/v1/hang') return;
+    const answer = () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"slow":true}');
+    };
+    if (req.url === '/v1/slow') setTimeout(answer, slowMs);
+    else answer();
+  });
+  srv.keepAliveTimeout = 60000;
+  return srv;
+}
+
+// Wallet stub: an event stream that never ends by itself.
+function walletStub(state) {
+  return http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"n":0}\n\n');
+    const t = setInterval(() => res.write('data: {"n":1}\n\n'), 50);
+    res.on('close', () => {
+      clearInterval(t);
+      state.upstreamClosed = true;
+    });
+  });
+}
+
+function get(port, path, agent) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const req = http.get({ hostname: '127.0.0.1', port, path, agent: agent ?? false }, (res) => {
+      let body = '';
+      res.on('data', (c) => (body += c));
+      res.on('end', () => resolve({ status: res.statusCode, body, complete: res.complete, ms: Date.now() - t0 }));
+      res.on('error', (err) => resolve({ error: err.code ?? err.message, ms: Date.now() - t0 }));
+    });
+    req.on('error', (err) => resolve({ error: err.code ?? err.message, ms: Date.now() - t0 }));
+  });
+}
+
+// A request with its status, Connection header, completeness and duration.
+function getHead(port, path) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const req = http.get({ hostname: '127.0.0.1', port, path, agent: false }, (res) => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode, connection: res.headers.connection, complete: res.complete, ms: Date.now() - t0 }));
+    });
+    req.on('error', (err) => resolve({ error: err.code ?? err.message }));
+  });
+}
+
+async function inProcess() {
+  const slow = backendStub(400);
+  const backendPort = await listen(slow);
+  const walletState = { upstreamClosed: false };
+  const wallet = walletStub(walletState);
+  const walletPort = await listen(wallet);
+  process.env.BACKEND_URL = 'http://127.0.0.1:' + backendPort;
+  process.env.WALLET_API_URL = 'http://127.0.0.1:' + walletPort;
+  process.env.SHUTDOWN_GRACE_MS = '3000';
+  delete process.env.SQL_HOST;
+  const lines = [];
+  console.error = (...args) => lines.push(args.join(' '));
+
+  // 1. Graceful: an in-flight slow forward completes, the event stream ends
+  //    cleanly, an idle keep-alive connection is closed, timers stop, exit 0.
+  let s = await loadFrontApi();
+  if (s.config.shutdownGraceMs !== 3000) fail('SHUTDOWN_GRACE_MS env');
+  let shutdown = s.app.get(ShutdownService);
+  const refresh = s.app.get(CacheRefreshService);
+  const probes = s.app.get(UpstreamStatusService);
+  refresh.startBackgroundRefresh();
+  probes.startBackgroundChecks();
+  if (refresh.timers.length !== 2 || probes.timers.length !== 1) fail('background timers must be recorded');
+  const exits = [];
+  shutdown.exit = (code) => exits.push({ code, at: Date.now() });
+  const proc = new EventEmitter();
+  shutdown.install(proc);
+  if (JSON.stringify(SHUTDOWN_SIGNALS) !== '["SIGTERM","SIGINT"]') fail('signals');
+  const port = await listen(s.server);
+  const keepAlive = new http.Agent({ keepAlive: true });
+  await get(port, '/version', keepAlive);
+  const idleSocket = Object.values(keepAlive.freeSockets)[0][0];
+  let idleClosed = false;
+  idleSocket.on('close', () => (idleClosed = true));
+  const inFlight = get(port, '/v1/slow');
+  const stream = new Promise((resolve) => {
+    http.get({ hostname: '127.0.0.1', port, path: '/v1/wallet/events', agent: false }, (res) => {
+      let body = '';
+      res.on('data', (c) => (body += c));
+      res.on('end', () => resolve({ complete: res.complete, body, at: Date.now() }));
+      res.on('error', () => resolve({ complete: false, body, at: Date.now() }));
+    });
+  });
+  await sleep(150);
+  const signalAt = Date.now();
+  proc.emit('SIGTERM');
+  // The listener stays open: new requests during the drain are served, with Connection: close.
+  const local = await getHead(port, '/version');
+  if (local.status !== 200 || local.connection !== 'close') fail('a listed request during the drain must be served with Connection: close: ' + JSON.stringify(local));
+  const forwarded = await getHead(port, '/v1/fast');
+  if (forwarded.status !== 200 || forwarded.connection !== 'close') fail('a forwarded request during the drain must be served with Connection: close: ' + JSON.stringify(forwarded));
+  const streamEnd = await stream;
+  if (!streamEnd.complete || !streamEnd.body.startsWith('data: {"n":0}')) fail('event stream must end cleanly: ' + JSON.stringify(streamEnd));
+  if (streamEnd.at - signalAt > 200) fail('event stream ended only after ' + (streamEnd.at - signalAt) + 'ms');
+  // An event stream that starts during the drain is ended as well.
+  const lateStream = await getHead(port, '/v1/wallet/events');
+  if (!lateStream.complete || lateStream.ms > 300) fail('an event stream started during the drain must end at once: ' + JSON.stringify(lateStream));
+  const done = await inFlight;
+  const doneAt = Date.now();
+  if (done.status !== 200 || done.body !== '{"slow":true}' || !done.complete) fail('in-flight request must complete: ' + JSON.stringify(done));
+  if (exits.length !== 0) fail('no exit while a request is in flight');
+  await sleep(400);
+  if (exits.length !== 1 || exits[0].at - doneAt < 90 || exits[0].at - doneAt > 350) {
+    fail('exit must follow the quiet window after the last request: ' + JSON.stringify(exits) + ' done ' + doneAt);
+  }
+  if (!idleClosed) fail('an idle keep-alive connection must be closed');
+  if (!walletState.upstreamClosed) fail('the wallet upstream request must be closed');
+  if (refresh.timers.length !== 0 || probes.timers.length !== 0) fail('background timers must stop');
+  if (exits.length !== 1 || exits[0].code !== 0) fail('one exit 0 expected, got ' + JSON.stringify(exits));
+  if (exits[0].at - signalAt > 1000) fail('exit must follow the last request, not the grace: ' + (exits[0].at - signalAt) + 'ms');
+  if (!lines.some((l) => l.startsWith('shutdown: SIGTERM received, draining, grace 3000ms'))) fail('signal log line');
+  if (!lines.some((l) => l.includes('quiet, all requests finished') && l.includes('2 event stream(s) ended'))) fail('finish log line: ' + lines.join(' | '));
+  if (SHUTDOWN_QUIET_MS !== 100) fail('quiet window must be 100 ms');
+  // A second signal exits at once with 1.
+  proc.emit('SIGINT');
+  if (exits.length !== 2 || exits[1].code !== 1) fail('a second signal must exit 1: ' + JSON.stringify(exits));
+  if (!lines.some((l) => l === 'shutdown: second SIGINT received, exit now')) fail('second signal log line');
+  keepAlive.destroy();
+  await s.app.close();
+
+  // 2. Grace expired: a request the backend never answers is cut, exit 0.
+  process.env.SHUTDOWN_GRACE_MS = '300';
+  s = await loadFrontApi();
+  shutdown = s.app.get(ShutdownService);
+  exits.length = 0;
+  shutdown.exit = (code) => exits.push({ code, at: Date.now() });
+  const port2 = await listen(s.server);
+  const hanging = get(port2, '/v1/hang');
+  await sleep(100);
+  const t0 = Date.now();
+  shutdown.onSignal('SIGTERM');
+  const cut = await hanging;
+  if (!cut.error) fail('a request still open after the grace must be cut: ' + JSON.stringify(cut));
+  await sleep(50);
+  if (exits.length !== 1 || exits[0].code !== 0) fail('grace expiry must exit 0 once: ' + JSON.stringify(exits));
+  if (exits[0].at - t0 < 280 || exits[0].at - t0 > 600) fail('grace expiry must exit after the grace: ' + (exits[0].at - t0) + 'ms');
+  if (!lines.some((l) => l.includes('grace expired, open connections cut') && l.includes('0 event stream(s) ended'))) fail('grace log line');
+  await s.app.close();
+
+  // 3. Race at the quiet moment: a client connected just before the quiet
+  //    window closes the listener and sends its request only afterwards (as a
+  //    proxy does on its keep-alive pool). It gets a full response with
+  //    Connection: close, and the process exits only after that connection ended.
+  process.env.SHUTDOWN_GRACE_MS = '3000';
+  s = await loadFrontApi();
+  shutdown = s.app.get(ShutdownService);
+  exits.length = 0;
+  shutdown.exit = (code) => exits.push({ code, at: Date.now() });
+  const port3 = await listen(s.server);
+  const raw = net.connect(port3, '127.0.0.1');
+  await new Promise((resolve) => raw.once('connect', resolve));
+  await sleep(20);
+  shutdown.onSignal('SIGTERM');
+  const t3 = Date.now();
+  while (s.server.listening && Date.now() - t3 < 1000) await sleep(5);
+  if (s.server.listening) fail('the listener must close after the quiet window');
+  const lateNew = await get(port3, '/version');
+  if (lateNew.error !== 'ECONNREFUSED') fail('a new connection after the quiet window must be refused: ' + JSON.stringify(lateNew));
+  await sleep(150);
+  if (exits.length !== 0) fail('no exit while a just-accepted connection is still open: ' + JSON.stringify(exits));
+  let rawData = '';
+  raw.on('data', (c) => (rawData += c));
+  const rawEnded = new Promise((resolve) => raw.on('end', () => resolve(Date.now())));
+  const writeAt = Date.now();
+  raw.write('GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n');
+  await rawEnded;
+  if (!rawData.startsWith('HTTP/1.1 200') || !/\r\nconnection: close\r\n/i.test(rawData) || !rawData.includes('"commit": "front-api"')) {
+    fail('the late request must get a full response with Connection: close: ' + JSON.stringify(rawData.slice(0, 200)));
+  }
+  await sleep(50);
+  if (exits.length !== 1 || exits[0].code !== 0 || exits[0].at < writeAt) fail('exit 0 only after the last connection was answered: ' + JSON.stringify(exits));
+  await s.app.close();
+  await new Promise((resolve) => slow.close(resolve));
+  slow.closeAllConnections();
+  await new Promise((resolve) => wallet.close(resolve));
+  delete process.env.SHUTDOWN_GRACE_MS;
+}
+
+// Starts node dist/main.js, resolves once it listens.
+function startMain(env) {
+  const child = spawn(process.execPath, [mainJs], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.out = '';
+  child.stdout.on('data', (c) => (child.out += c));
+  child.stderr.on('data', (c) => (child.out += c));
+  child.exited = new Promise((resolve) => child.on('exit', (code) => resolve({ code, at: Date.now() })));
+  return new Promise((resolve, reject) => {
+    const t = setInterval(() => {
+      if (child.out.includes('front-api listening on')) {
+        clearInterval(t);
+        resolve(child);
+      }
+    }, 10);
+    setTimeout(() => reject(new Error('main did not listen: ' + child.out)), 10000);
+  });
+}
+
+async function processLevel() {
+  const slow = backendStub(800);
+  const backendPort = await listen(slow);
+  const base = { BACKEND_URL: 'http://127.0.0.1:' + backendPort, BIND: '127.0.0.1', SQL_HOST: '', WALLET_API_URL: '', FRONT_API_EXIT_AFTER_BOOT: '' };
+
+  // SIGTERM during an in-flight 800 ms request: it completes, exit 0 well before the grace.
+  let port = await freePort();
+  let child = await startMain({ ...base, PORT: String(port), SHUTDOWN_GRACE_MS: '5000' });
+  const inFlight = get(port, '/v1/slow');
+  await sleep(150);
+  const t0 = Date.now();
+  child.kill('SIGTERM');
+  await sleep(100);
+  const during = await getHead(port, '/v1/fast');
+  if (during.status !== 200 || during.connection !== 'close') fail('process: a request during the drain must be served: ' + JSON.stringify(during));
+  const got = await inFlight;
+  const exited = await child.exited;
+  if (got.status !== 200 || got.body !== '{"slow":true}') fail('process: in-flight request must complete: ' + JSON.stringify(got) + ' ' + child.out);
+  if (exited.code !== 0) fail('process: exit code ' + exited.code + ' ' + child.out);
+  if (exited.at - t0 > 2000) fail('process: exit took ' + (exited.at - t0) + 'ms');
+  if (!child.out.includes('shutdown: SIGTERM received, draining, grace 5000ms')) fail('process: log ' + child.out);
+
+  // A second signal exits at once with 1, while a request still hangs.
+  port = await freePort();
+  child = await startMain({ ...base, PORT: String(port), SHUTDOWN_GRACE_MS: '5000' });
+  const hang = get(port, '/v1/hang');
+  await sleep(150);
+  const t1 = Date.now();
+  child.kill('SIGTERM');
+  await sleep(100);
+  child.kill('SIGINT');
+  const second = await child.exited;
+  await hang;
+  if (second.code !== 1) fail('process: second signal must exit 1, got ' + second.code);
+  if (second.at - t1 > 1000) fail('process: second signal must exit at once: ' + (second.at - t1) + 'ms');
+
+  await new Promise((resolve) => slow.close(resolve));
+  slow.closeAllConnections();
+}
+
+(async () => {
+  await inProcess();
+  await processLevel();
+  process.stdout.write('ok graceful_shutdown\n');
+  process.exit(0);
+})().catch((err) => fail(err && err.stack ? err.stack : String(err)));
