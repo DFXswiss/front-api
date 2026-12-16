@@ -339,6 +339,7 @@ grep -Fq 'if (this.draining) closeConnectionAfter(res);' "$front_server" || fail
 grep -Fq "writeHead(status, { ...headers, connection: 'close' })" "$front_server" || fail "graceful_shutdown: Connection: close must win over a forwarded connection header"
 grep -Fq 'if (forced) server.closeAllConnections();' "$shutdown_ts" || fail "graceful_shutdown: connections open after the grace must be cut"
 grep -Fq 'streams += this.walletForward.endStreams();' "$shutdown_ts" || fail "graceful_shutdown: event streams started during the drain must be ended"
+awk '/^  endStreams\(\): number \{$/,/^  \}$/' "$wallet_ts" | grep -Fq 'this.streams.delete(res);' || fail "graceful_shutdown: endStreams must remove each stream it ends, or a client that does not read is ended and counted on every tick"
 grep -Fq 'SHUTDOWN_GRACE_MS' "$repo_root/README.md" || fail "graceful_shutdown: README must document SHUTDOWN_GRACE_MS"
 grep -Fxq 'CMD ["node", "dist/main.js"]' "$repo_root/Dockerfile" || fail "graceful_shutdown: node must be the container's main process to get the signal"
 

@@ -44,10 +44,13 @@ export class WalletForwardService {
   readonly streams = new Map<http.ServerResponse, http.IncomingMessage>();
 
   // Ends every open event stream: the client gets the end of the stream, the
-  // upstream request is destroyed by the response's finish. Returns the count.
+  // upstream request is destroyed by the response's finish. Each stream is
+  // removed at once, so a client that does not read is ended and counted only
+  // once. Returns the count.
   endStreams(): number {
     const open = [...this.streams];
     for (const [res, up] of open) {
+      this.streams.delete(res);
       up.unpipe(res);
       res.end();
     }

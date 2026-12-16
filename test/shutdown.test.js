@@ -18,6 +18,7 @@ const { loadFrontApi, dist, mainJs } = require('./support/front-api');
 const { ShutdownService, SHUTDOWN_SIGNALS, SHUTDOWN_QUIET_MS } = dist('shutdown/shutdown.service.js');
 const { CacheRefreshService } = dist('listed-route/cache-refresh.service.js');
 const { UpstreamStatusService } = dist('version/upstream-status.service.js');
+const { WalletForwardService } = dist('wallet/wallet-forward.service.js');
 
 function fail(msg) {
   process.stderr.write('FAIL: graceful_shutdown: ' + msg + '\n');
@@ -225,6 +226,47 @@ async function inProcess() {
   await sleep(50);
   if (exits.length !== 1 || exits[0].code !== 0 || exits[0].at < writeAt) fail('exit 0 only after the last connection was answered: ' + JSON.stringify(exits));
   await s.app.close();
+
+  // 4. An event stream whose client does not read: its response cannot finish,
+  //    so it stays open until the grace cuts it. It is ended and counted once,
+  //    not again on every tick.
+  const bigEvent = 'data: ' + 'x'.repeat(64 * 1024) + '\n\n';
+  const flood = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const t = setInterval(() => res.write(bigEvent), 3);
+    res.on('close', () => clearInterval(t));
+  });
+  process.env.WALLET_API_URL = 'http://127.0.0.1:' + (await listen(flood));
+  process.env.SHUTDOWN_GRACE_MS = '300';
+  s = await loadFrontApi();
+  shutdown = s.app.get(ShutdownService);
+  exits.length = 0;
+  lines.length = 0;
+  shutdown.exit = (code) => exits.push({ code, at: Date.now() });
+  const port4 = await listen(s.server);
+  const reader = net.connect(port4, '127.0.0.1');
+  await new Promise((resolve) => reader.once('connect', resolve));
+  reader.on('error', () => {});
+  reader.write('GET /v1/wallet/events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n');
+  reader.pause();
+  const walletForward = s.app.get(WalletForwardService);
+  const t4 = Date.now();
+  while (walletForward.streams.size === 0 && Date.now() - t4 < 1000) await sleep(5);
+  if (walletForward.streams.size !== 1) fail('the paused event stream must be open before the signal');
+  // Wait until the socket buffers are full and the response holds back data.
+  const [pausedRes] = walletForward.streams.keys();
+  while (!pausedRes.writableNeedDrain && Date.now() - t4 < 5000) await sleep(10);
+  if (!pausedRes.writableNeedDrain) fail('the paused client must hold back the event stream');
+  shutdown.onSignal('SIGTERM');
+  await sleep(500);
+  if (exits.length !== 1 || exits[0].code !== 0) fail('a paused event stream must end in one exit 0: ' + JSON.stringify(exits));
+  if (!lines.some((l) => l.includes('grace expired, open connections cut') && l.includes(', 1 event stream(s) ended'))) fail('a paused event stream must be counted once: ' + lines.join(' | '));
+  if (walletForward.streams.size !== 0) fail('endStreams must remove the streams it ended');
+  reader.destroy();
+  await s.app.close();
+  flood.closeAllConnections();
+  await new Promise((resolve) => flood.close(resolve));
+
   await new Promise((resolve) => slow.close(resolve));
   slow.closeAllConnections();
   await new Promise((resolve) => wallet.close(resolve));
