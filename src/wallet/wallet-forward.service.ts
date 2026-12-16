@@ -10,6 +10,31 @@ export function isWalletPath(url?: string): boolean {
   return path === '/v1/wallet' || path.startsWith('/v1/wallet/');
 }
 
+export function isEventStream(headers: http.IncomingHttpHeaders): boolean {
+  const type = String(headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  return type === 'text/event-stream';
+}
+
+// A text/event-stream answer is a wait endpoint: its head and every event go
+// to the client at once instead of after the end of the stream. Each stream is
+// logged with its duration when it closes.
+export function streamWallet(req: http.IncomingMessage, res: http.ServerResponse, up: http.IncomingMessage): void {
+  const started = Date.now();
+  const headers = { ...up.headers };
+  delete headers['transfer-encoding'];
+  delete headers['content-length'];
+  res.writeHead(up.statusCode as number, headers);
+  res.flushHeaders();
+  up.pipe(res);
+  // An upstream that breaks off its stream must not leave the client waiting.
+  up.on('close', () => {
+    if (!up.complete) res.destroy();
+  });
+  res.on('close', () => {
+    console.error('wallet stream', req.method, requestPath(req.url), Date.now() - started + 'ms');
+  });
+}
+
 // /v1/wallet and paths under it go to WALLET_API_URL, never to BACKEND_URL.
 // Without a valid WALLET_API_URL they are answered 503 `wallet-api unavailable`.
 @Injectable()
@@ -34,6 +59,10 @@ export class WalletForwardService {
       headers: { ...req.headers, host: target.host },
     };
     const p = http.request(opts, (up) => {
+      if (isEventStream(up.headers)) {
+        streamWallet(req, res, up);
+        return;
+      }
       const chunks: Buffer[] = [];
       up.on('data', (c: Buffer) => chunks.push(c));
       up.on('end', () => {

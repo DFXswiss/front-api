@@ -19,8 +19,10 @@ permissions:
   pull-requests: write
 
 # Control workflow, serialized by design (CONTRIBUTING.md, CI start rule): a
-# cancelled run could stop between `gh pr list` and `gh pr create`, so runs
-# queue instead of cancelling. It builds and tests nothing.
+# cancelled run could stop between `gh pr list` and `gh pr create`, so a run in
+# progress is never cancelled. The group holds one running and one waiting
+# run; a newer run replaces a still waiting one, and the newest run opens the
+# missing release pull requests. It builds and tests nothing.
 concurrency:
   group: auto-release-pr
   cancel-in-progress: false

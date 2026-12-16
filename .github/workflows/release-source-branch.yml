@@ -13,6 +13,14 @@
 # GitHub has no native source-branch restriction; this job is the gate.
 # Do not add a YAML `if:` key (job or step): a skipped required check
 # counts as passing. Steps that apply to one base only decide that in shell.
+# CI start rule (CONTRIBUTING.md, item 5): it starts only on pull requests into
+# staging and main. The release pull requests are the first exception of that
+# rule. Any other pull request into staging or main is forbidden by this
+# repository's rules, and this required check is what rejects it, so it runs
+# there too (fail closed, in its first step, before any checkout) instead of
+# being skipped: the second, narrow exception, a fail-closed exception
+# submitted to the owner for confirmation. An ordinary pull request into
+# develop never starts it.
 
 name: Release source branch
 

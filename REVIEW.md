@@ -23,23 +23,19 @@ catalog check (`test/test-offered-routes.sh`), and the 100ms response
 deadline on known routes. A coverage miss, catalog miss, or a known-route
 helper round-trip over 100ms is a red job, not a review note.
 
-- `skipped` does not count as green unless this repository documents that skip
-  as expected. A skipped `test` on a draft without the label `ci` is the
-  documented expected skip of the CI start rule (CONTRIBUTING.md) and no
-  green evidence: green means a real `success` run of `test` on the head as
-  its newest `test` check, from the label `ci` or from a commit pushed to a
-  pull request that is not a draft. Marking a draft Ready starts no run, so
-  a draft without `ci` that a person marks Ready still has only the skipped
-  run; the guard holds that Ready when the author or the person who marked it
-  has write access. A pull request held Ready whose newest `test` check is skipped must not be merged.
-  It first gets the label `ci` (or a new commit pushed while it is not a
-  draft) and a real `success` run. A commit pushed to a draft without `ci`
-  gives only another skipped run.
-  On a release pull request a skipped run on the head is newer than the push
-  run of the head branch and hides it; the guard's lifecycle does not act on
-  pull requests into `staging` and `main`, so a release pull request marked
-  Ready whose newest `test` check is skipped is not merged either: it first
-  gets the label `ci` and a real `success` run.
+- `skipped` and a missing `test` check do not count as green. By the CI start
+  rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test`
+  run itself until a Review 1 comment names its current head (a draft also needs the
+  label `ci`). Check runs belong to the commit, so its head may already show a
+  `test` check of another run of the same commit; that does not count. Green means a real `success` run of `test` on the head as its
+  newest `test` check, dispatched by the gate `ci after review 1` or started
+  by a person for that head. A `test` that failed in its first step because
+  its branch moved after the gate's check is red, not a defect of the change:
+  that head needs its own Review 1 comment. A pull request held Ready whose newest `test` check is skipped must not be merged.
+  It first gets a Review 1 comment for its head (or a person's dispatch of
+  `test` for that head) and a real `success` run.
+  A release pull request runs `test` on its head once a person approved its
+  held runs; it is not merged before that run is `success`.
 - `cancelled` is not a test failure and also not evidence.
 - Image jobs (`front-api DEV` / `front-api STG` / `front-api PRD`) run on push
   to a branch, not on feature pull requests. They are not a gate for PRs into
@@ -90,8 +86,11 @@ expected rule in `test/routing-matrix.test.js`.
 Green CI without a pin for a behaviour change is fail. Every production `*.ts` file
 in `src/` must report 100% statements, branches, functions and lines; a new
 file under the coverage include that is untested fails CI.
-Feature configuration changes have a pin in `test/features.test.js`, and a
-new feature has tests for both positions of its switch.
+Feature configuration changes (a switch added or removed, its selection) have
+a pin in `test/features.test.js`, and a new feature has tests for both
+positions of its switch. Switching an existing switch on or off needs no pin;
+a new test must not copy the value of a switch per environment
+(CONTRIBUTING.md, Switch changes).
 
 ## 7. Secrets and boot config
 
@@ -122,9 +121,13 @@ keeps its `environment:` (`production` / `staging` / `development`) and its
 
 Only what the pull request claims. No drive-by cleanup that violates
 CONTRIBUTING.md or lands untested. A pull request that activates or
-deactivates a feature changes only `config/features/*.json` and the test pins
-and documents that state the value of that switch, and names the explicit
-order of a person.
+deactivates a feature changes exactly the line of that switch in each
+`config/features/*.json` file the step needs and nothing else, and names the
+explicit order of a person (CONTRIBUTING.md, Switch changes). Review guards
+the value: check each changed line against that order. Until the cleanup of
+existing pins, it may also update a pin its CI would fail on, and nothing
+else; a position statement elsewhere that becomes stale is not a defect of
+that pull request.
 
 ## 10. Outward behaviour of this layer
 

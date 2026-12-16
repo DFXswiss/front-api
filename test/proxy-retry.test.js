@@ -129,8 +129,12 @@ function assertUnavailable(got, label) {
   if (got.headers['access-control-allow-origin'] !== '*') fail(label + ': access-control-allow-origin');
 }
 
+// A proxy error line names method, area route, connection state and time
+// before the error message: `proxy error GET /v1/other reused=false retry=true after=1200ms connect ECONNREFUSED ...`.
+const REFUSED_LINE = /^proxy error [A-Z]+ \/v1\/other reused=false retry=(true|false) after=\d+ms connect ECONNREFUSED /;
+
 function assertOneRefusedLine(label) {
-  if (errorLines.length !== 1 || !errorLines[0].startsWith('proxy error connect ECONNREFUSED')) {
+  if (errorLines.length !== 1 || !REFUSED_LINE.test(errorLines[0])) {
     fail(label + ': expected one refused proxy error line, got ' + JSON.stringify(errorLines));
   }
 }
@@ -191,7 +195,7 @@ async function main() {
   attemptTimes.length = 0;
   let got = await send(port, 'GET');
   assertUnavailable(got, 'upstream error with client connected');
-  if (errorLines.length !== 1 || errorLines[0] !== 'proxy error socket hang up') {
+  if (errorLines.length !== 1 || !/^proxy error GET \/v1\/other reused=false retry=false after=\d+ms socket hang up$/.test(errorLines[0])) {
     fail('upstream error with client connected must log one proxy error line: ' + JSON.stringify(errorLines));
   }
   assertAttempts(attemptTimes, 1, 'upstream error with client connected');
@@ -398,7 +402,7 @@ support.loadFrontApi().then((s)=>s.server.listen(0,'127.0.0.1',()=>{
   if (zero.status !== 503 || zero.body !== UNAVAILABLE_BODY) fail('zero window must answer the unchanged 503: ' + zeroWindow.stdout);
   if (zero.attempts !== 1) fail('zero window must make exactly one attempt, made ' + zero.attempts);
   if (zero.ms > 300) fail('zero window must not retry, answered after ' + zero.ms + 'ms');
-  if (zero.lines.length !== 1 || !zero.lines[0].startsWith('proxy error connect ECONNREFUSED')) {
+  if (zero.lines.length !== 1 || !/^proxy error GET \/v1\/other reused=false retry=false after=0ms connect ECONNREFUSED /.test(zero.lines[0])) {
     fail('zero window must log one refused proxy error line: ' + JSON.stringify(zero.lines));
   }
 
