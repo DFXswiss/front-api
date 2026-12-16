@@ -310,10 +310,11 @@ features_test="$repo_root/test/features.test.js"
 test -f "$features_ts" || fail "feature_config: src/feature/features.ts missing"
 test -f "$feature_service" || fail "feature_config: src/feature/feature.service.ts missing"
 test -f "$features_test" || fail "feature_config: test/features.test.js missing"
-for env in loc dev stg prd; do
+for env in loc dev stg prd test; do
   test -f "$repo_root/config/features/${env}.json" || fail "feature_config: config/features/${env}.json missing"
 done
-grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];" "$features_ts" || fail "feature_config: environment list changed"
+grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];" "$features_ts" || fail "feature_config: environment list changed"
+grep -Fq 'test.json must switch every feature on' "$features_test" || fail "feature_config: the test switch set must turn every feature on"
 grep -Fq 'selectFeatureConfig(process.env.FEATURE_ENV)' "$main_ts" || fail "feature_config: src/main.ts must select the configuration once from FEATURE_ENV"
 [ "$(grep -c 'selectFeatureConfig(' "$main_ts")" -eq 1 ] || fail "feature_config: src/main.ts must select the configuration exactly once"
 [ "$(grep -rl 'selectFeatureConfig(' "$src" | grep -vxF -e "$main_ts" -e "$features_ts" | wc -l)" -eq 0 ] || fail "feature_config: only src/main.ts may select the configuration"

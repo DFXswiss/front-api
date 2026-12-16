@@ -856,7 +856,9 @@ rule set:
 
 - **Files.** `config/features/dev.json`, `config/features/stg.json` and
   `config/features/prd.json`, one per environment, plus
-  `config/features/loc.json` for local runs. They hold only non-secret boolean
+  `config/features/loc.json` for local runs and `config/features/test.json`
+  for test harnesses (E2E stacks; every feature on, never deployed, outside
+  the Staging-equals-Production comparison). They hold only non-secret boolean
   switches. Connection settings and secrets stay environment variables
   (README.md).
 - **Key set.** `FEATURES` in `src/feature/features.ts` is the one list of
@@ -869,7 +871,7 @@ rule set:
   keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
   selected file if it has a missing or extra key or a non-boolean value.
 - **Selection.** The process selects its environment once, at boot, from
-  `FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`). A set value that is not one of
+  `FEATURE_ENV` (`loc`, `dev`, `stg`, `prd` or `test`). A set value that is not one of
   them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
   unset or empty, the process selects the all-off configuration, which equals
   `prd.json` as long as no feature is on in Production, and the boot logs one
@@ -881,8 +883,8 @@ rule set:
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
   of `FeatureService` (`src/feature/feature.service.ts`), never a file
   directly. An unknown name throws.
-- **New features.** A new feature is `true` in `dev.json` and `false` in
-  `stg.json` and `prd.json`, with tests for both positions.
+- **New features.** A new feature is `true` in `dev.json` and `test.json` and
+  `false` in `stg.json` and `prd.json`, with tests for both positions.
 - **Runtime overrides.** One may be added only if it can switch a feature
   off and never on. The one override is `FRONT_API_DB_ROUTES` (README.md,
   Database routes): it names which database routes of `dbMasterData` are

@@ -46,7 +46,7 @@ const {
 } = features;
 
 // The environments and the files that hold them.
-if (!sameJson(FEATURE_ENVIRONMENTS, ['loc', 'dev', 'stg', 'prd'])) fail('environments must be loc, dev, stg, prd');
+if (!sameJson(FEATURE_ENVIRONMENTS, ['loc', 'dev', 'stg', 'prd', 'test'])) fail('environments must be loc, dev, stg, prd, test');
 if (FEATURE_CONFIG_DIR !== path.join(repoRoot, 'config', 'features')) fail('config dir must be config/features');
 if (featureFilePath('prd') !== path.join(repoRoot, 'config', 'features', 'prd.json')) fail('default file path');
 const files = fs.readdirSync(FEATURE_CONFIG_DIR).sort();
@@ -112,6 +112,11 @@ if (new Set(FEATURES).size !== FEATURES.length) fail('FEATURES must not repeat a
 // request of CONTRIBUTING.md, Switch changes, and needs no pin.
 if (!sameJson(FEATURES, ['dbMasterData'])) fail('FEATURES must be dbMasterData');
 
+// test.json is the switch set of test harnesses: every feature is on, so an
+// E2E stack exercises every feature. It is never deployed and is not part
+// of the Staging-equals-Production comparison.
+if (!FEATURES.every((name) => real.test[name] === true)) fail('test.json must switch every feature on');
+
 // The file check: missing key, extra key, non-boolean, not an object.
 const list = ['alpha', 'beta'];
 throwsWith(() => checkFeatureConfig({ alpha: true }, list, 'dev'), 'missing key beta', 'missing key');
@@ -134,8 +139,8 @@ const empty = selectFeatureConfig('', list);
 if (empty.env !== null || !sameJson(empty.config, { alpha: false, beta: false })) fail('empty must select every feature off');
 const defaultUnset = selectFeatureConfig(undefined);
 if (defaultUnset.env !== null || !sameJson(defaultUnset.config, allFeaturesOff(FEATURES))) fail('unset with the real list');
-for (const bad of ['production', 'PRD', 'Prd', ' prd', 'test', 'local', 'staging', 'develop', '0', 'true']) {
-  throwsWith(() => selectFeatureConfig(bad), 'FEATURE_ENV must be one of loc, dev, stg, prd', 'unknown environment ' + JSON.stringify(bad));
+for (const bad of ['production', 'PRD', 'Prd', ' prd', 'TEST', 'tst', 'local', 'staging', 'develop', '0', 'true']) {
+  throwsWith(() => selectFeatureConfig(bad), 'FEATURE_ENV must be one of loc, dev, stg, prd, test', 'unknown environment ' + JSON.stringify(bad));
 }
 for (const env of FEATURE_ENVIRONMENTS) {
   const sel = selectFeatureConfig(env);
@@ -216,7 +221,7 @@ for (const env of FEATURE_ENVIRONMENTS) {
 }
 const bootBad = boot('production');
 if (bootBad.status === 0) fail('boot with an unknown FEATURE_ENV must stop');
-if (!bootBad.stderr.includes('feature config: FEATURE_ENV must be one of loc, dev, stg, prd; got "production"')) {
+if (!bootBad.stderr.includes('feature config: FEATURE_ENV must be one of loc, dev, stg, prd, test; got "production"')) {
   fail('boot with an unknown FEATURE_ENV must say why: ' + bootBad.stderr);
 }
 

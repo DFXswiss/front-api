@@ -22,7 +22,9 @@ export interface FeatureSelection {
 // the database (src/db-read/); FRONT_API_DB_ROUTES names which of them are.
 export const FEATURES: string[] = ['dbMasterData'];
 
-export const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];
+// `test` is the switch set of test harnesses (E2E stacks): every feature on.
+// It is never deployed; Staging equals Production stays the rule for stg/prd.
+export const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];
 // Compiled to dist/feature/, so the repository root is two levels up.
 export const FEATURE_CONFIG_DIR = path.join(__dirname, '..', '..', 'config', 'features');
 
