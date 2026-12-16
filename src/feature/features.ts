@@ -13,8 +13,9 @@ export interface FeatureSelection {
 }
 
 // Every feature switch of this process. A new feature adds its name here and
-// one boolean entry to every file in config/features/: true in dev.json,
-// false in stg.json and prd.json. stg.json always equals prd.json in every
+// one boolean entry to every file in config/features/: true in dev.json and
+// test.json (test.json switches every feature on by definition), false in
+// stg.json and prd.json. stg.json always equals prd.json in every
 // switch, so an activation or deactivation changes both files together;
 // test/features.test.js fails on any difference.
 //

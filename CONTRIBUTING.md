@@ -867,7 +867,8 @@ rule set:
   place of a compile check:
   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) fails
   on a missing or extra key, a non-boolean value, an unknown environment name,
-  and a `stg.json` that differs from `prd.json`; `loc.json` is checked for its
+  a `stg.json` that differs from `prd.json`, and a `test.json` that does not
+  switch every feature on; `loc.json` is checked for its
   keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
   selected file if it has a missing or extra key or a non-boolean value.
 - **Selection.** The process selects its environment once, at boot, from
@@ -925,8 +926,8 @@ rule set:
   value, and fails with the name and both values of each differing switch.
 
 The one feature is `dbMasterData`: `GET`/`HEAD /v1/country` and
-`/v1/language` from the database (README.md, Database routes). It is on in
-`dev.json` and `loc.json` and off in `stg.json` and `prd.json`.
+`/v1/language` from the database (README.md, Database routes). Its value
+per environment is in `config/features/`.
 `WALLET_API_URL` and `SQL_HOST` are connection settings: they say where the
 wallet upstream and the Postgres database are, and the `503` of the wallet
 paths without a valid `WALLET_API_URL` follows from the missing connection.
@@ -1042,10 +1043,16 @@ switch added later.
   in each of those files and nothing else. The explicit order of a person,
   the isolation of the pull request, the emergency exception and the equality
   of `stg.json` and `prd.json` stay as written above.
+- **`test.json` is no switch file.** `config/features/test.json` is the switch
+  set of test harnesses and switches every feature on by definition; it is
+  never switched in a one-line pull request. A new feature adds its `true`
+  line there together with its key. "Every feature on in `test.json`" is a
+  structural rule, not a position of an environment.
 - **No value pins.** Tests do not copy the value of a switch per environment.
   They check structural rules that hold whatever the values are: every key in
   every file, boolean values, an unknown environment refused, and
-  dependencies between files such as `stg.json` equal to `prd.json`. Where a
+  dependencies between files such as `stg.json` equal to `prd.json` and every
+  feature on in `test.json`. Where a
   value must be guarded, review guards it, not a copy in a test. A test that
   needs a switch in a given position sets it itself (for example with fixture
   files) or tests the behaviour in the position the file has; it does not
