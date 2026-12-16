@@ -86,8 +86,11 @@ expected rule in `test/routing-matrix.test.js`.
 Green CI without a pin for a behaviour change is fail. Every production `*.js` file
 must report 100% statements, branches, functions and lines; a new script
 under the coverage include that is untested fails CI.
-Feature configuration changes have a pin in `test/features.test.js`, and a
-new feature has tests for both positions of its switch.
+Feature configuration changes (a switch added or removed, its selection) have
+a pin in `test/features.test.js`, and a new feature has tests for both
+positions of its switch. Switching an existing switch on or off needs no pin;
+a new test must not copy the value of a switch per environment
+(CONTRIBUTING.md, Switch changes).
 
 ## 7. Secrets and boot config
 
@@ -118,9 +121,13 @@ keeps its `environment:` (`production` / `staging` / `development`) and its
 
 Only what the pull request claims. No drive-by cleanup that violates
 CONTRIBUTING.md or lands untested. A pull request that activates or
-deactivates a feature changes only `config/features/*.json` and the test pins
-and documents that state the value of that switch, and names the explicit
-order of a person.
+deactivates a feature changes exactly the line of that switch in each
+`config/features/*.json` file the step needs and nothing else, and names the
+explicit order of a person (CONTRIBUTING.md, Switch changes). Review guards
+the value: check each changed line against that order. Until the cleanup of
+existing pins, it may also update a pin its CI would fail on, and nothing
+else; a position statement elsewhere that becomes stale is not a defect of
+that pull request.
 
 ## 10. Outward behaviour of this layer
 

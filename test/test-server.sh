@@ -7,6 +7,7 @@
 #   listed path with Authorization or a query is forwarded  listed_auth_query_forward
 #   a path outside the allowlist is forwarded        unknown_forward
 #   a client that left logs no proxy error; a refused backend does  client_gone_quiet
+#   a closed reused upstream connection: GET sent again, PUT not  stale_socket_retry
 #   expired GET /v1/asset after TTL → 503            ttl_expire
 #   200 with an empty upstream body is cached        empty_body_cache
 #   /version reports upstreams from background probe  upstream_status
@@ -21,6 +22,7 @@
 #   c8 --all includes every new production .js file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
 #   shared core package suite (test/core-suite.sh)    core_package
+#   wallet text/event-stream answers are streamed, not buffered  wallet_stream
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,7 +54,10 @@ fi
 grep -Fq 'attachRequestTimeout(req, REQUEST_TIMEOUT_MS, () => {' "$server_js" || fail "refresh_timeout: background outbound requests must use attachRequestTimeout"
 [ "$(grep -c 'attachRequestTimeout(' "$server_js")" -eq 2 ] || fail "refresh_timeout: attachRequestTimeout must have one definition and one background call only"
 grep -q 'unknown_forward' "$test_js" || fail "unknown_forward: pin missing"
-grep -Fq "if (!isClientGone) console.error('proxy error', err.message);" "$server_js" || fail "client_gone_quiet: a proxy error must be logged only while the client is still there"
+grep -Fq "if (!isClientGone) console.error('proxy error', req.method, route, detail, err.message);" "$server_js" || fail "client_gone_quiet: a proxy error must be logged only while the client is still there"
+grep -Fq "const RETRY_METHODS = ['GET', 'HEAD', 'OPTIONS'];" "$server_js" || fail "stale_socket_retry: only methods without a body may be sent again"
+grep -Fq 'http.request(isRetry ? { ...opts, agent: false } : opts' "$server_js" || fail "stale_socket_retry: the retry must take a new connection"
+grep -q 'stale_socket_retry' "$test_js" || fail "stale_socket_retry: pin missing"
 grep -Fq 'if (!res.writableEnded) isClientGone = true;' "$server_js" || fail "client_gone_quiet: a response closed before it ended must mark the client gone"
 grep -q 'client_gone_quiet' "$test_js" || fail "client_gone_quiet: pin missing"
 grep -q 'isWalletPath' "$test_js" || fail "wallet_forward: pin missing"
@@ -62,6 +67,12 @@ grep -Fq ", 'wallet'," "$server_js" || fail "wallet_forward: via pin missing"
 grep -q 'function proxyWallet' "$server_js" || fail "wallet_forward: proxy missing"
 grep -Fq "path === '/v1/wallet'" "$server_js" || fail "wallet_forward: path missing"
 grep -Fq "path.startsWith('/v1/wallet/')" "$server_js" || fail "wallet_forward: prefix missing"
+grep -q 'function streamWallet' "$server_js" || fail "wallet_stream: streaming of text/event-stream answers missing"
+grep -Fq "return type === 'text/event-stream';" "$server_js" || fail "wallet_stream: only text/event-stream answers are streamed"
+grep -Fq 'res.flushHeaders();' "$server_js" || fail "wallet_stream: the head must go out at once"
+grep -Fq 'if (!res.writableEnded) p.destroy();' "$server_js" || fail "wallet_stream: a client that left must stop the upstream request"
+grep -Fq "console.error('wallet stream'" "$server_js" || fail "wallet_stream: every stream must be logged with its duration"
+grep -q 'wallet_stream' "$test_js" || fail "wallet_stream: pin missing"
 grep -Fq 'never named' "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must forbid naming unknown routes"
 grep -Fq 'maxMs === undefined ? 100 : maxMs' "$test_js" || fail "known_local: helper 100ms cap is known routes only"
 grep -q 'ttl_expire' "$test_js" || fail "ttl_expire: pin missing"
