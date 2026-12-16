@@ -9,6 +9,8 @@
 #   a path outside the allowlist is forwarded        unknown_forward
 #   a client that left logs no proxy error; a refused backend does  client_gone_quiet
 #   client cancel quiet; bodyless idempotent forward retried  proxy_cancel_retry
+#   a closed reused upstream connection: GET sent again, PUT not  stale_socket_retry
+#   wallet text/event-stream answers are streamed, not buffered  wallet_stream
 #   /v1/wallet is forwarded to WALLET_API_URL        wallet_forward
 #   a client that goes away closes the upstream request  unknown_forward, wallet_forward
 #   expired GET /v1/asset after TTL → 503            ttl_expire
@@ -81,7 +83,17 @@ fi
 grep -Fq 'attachRequestTimeout(req, this.config.requestTimeoutMs, () => {' "$upstream_client" || fail "refresh_timeout: background outbound requests must use attachRequestTimeout"
 [ "$(grep -roF 'attachRequestTimeout(' "$src" | wc -l)" -eq 2 ] || fail "refresh_timeout: attachRequestTimeout must have one definition and one background call only"
 grep -q 'unknown_forward' "$test_js" || fail "unknown_forward: pin missing"
-grep -Fq "if (!isClientGone) console.error('proxy error', err.message);" "$forward_ts" || fail "client_gone_quiet: a proxy error must be logged only while the client is still there"
+grep -Fq "if (!isClientGone) console.error('proxy error', req.method, route, detail, err.message);" "$forward_ts" || fail "client_gone_quiet: a proxy error must be logged only while the client is still there"
+grep -Fq "p = http.request(isNewSocket ? { ...opts, agent: false } : opts" "$forward_ts" || fail "stale_socket_retry: the retry must take a new connection"
+grep -Fq 'if (sent.reusedSocket && !isRetry && isRetryable && !isClientGone && canWrite(res)) {' "$forward_ts" || fail "stale_socket_retry: only a bodyless GET/HEAD/OPTIONS on a reused connection is sent again, once"
+grep -q 'stale_socket_retry' "$test_js" || fail "stale_socket_retry: pin missing"
+grep -Fq 'export function streamWallet(' "$wallet_ts" || fail "wallet_stream: streaming of text/event-stream answers missing"
+grep -Fq "if (!up.complete) res.destroy();" "$wallet_ts" || fail "wallet_stream: an upstream that breaks off must close the client"
+grep -Fq "console.error('wallet stream'," "$wallet_ts" || fail "wallet_stream: each stream must be logged with its duration"
+grep -q 'walletStreamChecks(port)' "$test_js" || fail "wallet_stream: pin missing"
+grep -Fq "return type === 'text/event-stream';" "$wallet_ts" || fail "wallet_stream: only text/event-stream answers are streamed"
+grep -Fq 'res.flushHeaders();' "$wallet_ts" || fail "wallet_stream: the head must go out at once"
+grep -q 'wallet_stream' "$test_js" || fail "wallet_stream: pin missing"
 grep -Fq 'if (!res.writableEnded) isClientGone = true;' "$forward_ts" || fail "client_gone_quiet: a response closed before it ended must mark the client gone"
 awk -v h="req.on('aborted', () => {" 'index($0, h) { inside = 1; next } inside && /^    }\);$/ { exit } inside && /^      isClientGone = true;$/ { found = 1 } END { exit !found }' "$forward_ts" || fail "client_gone_quiet: an aborted request must mark the client gone"
 grep -q 'client_gone_quiet' "$test_js" || fail "client_gone_quiet: pin missing"

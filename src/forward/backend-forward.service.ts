@@ -21,6 +21,12 @@ export function isRetryableForward(req: http.IncomingMessage): boolean {
   return RETRYABLE_METHODS.includes(req.method as string) && !hasRequestBody(req);
 }
 
+// The first two path segments of a forwarded request, for its log line: they
+// tell the upstream area apart and carry no id or secret of the path.
+export function logRoute(path: string): string {
+  return path.split('?')[0].split('/').slice(0, 3).join('/');
+}
+
 // Wait before retry number `attempt` + 1: 100, 200, 400, 800 ms, then 1000 ms.
 export function retryDelayMs(attempt: number): number {
   return Math.min(BACKEND_RETRY_MAX_DELAY_MS, BACKEND_RETRY_FIRST_DELAY_MS * 2 ** attempt);
@@ -44,15 +50,19 @@ export class BackendForwardService {
       headers: { ...req.headers, host: target.host },
     };
     const isRetryable = isRetryableForward(req);
+    const route = logRoute(opts.path);
     const startedAt = Date.now();
     let attempt = 0;
+    let isRetry = false;
     let retryTimer: NodeJS.Timeout | undefined;
     // Set before p.destroy() cuts the upstream request for a client that went
     // away, so the "socket hang up" it then reports is not logged as an error.
     let isClientGone = false;
     let p: http.ClientRequest;
-    const forward = (): http.ClientRequest => {
-      p = http.request(opts, (up) => {
+    // isNewSocket: the stale-socket retry takes a new connection (agent: false),
+    // never another idle one of the pool.
+    const forward = (isNewSocket = false): http.ClientRequest => {
+      p = http.request(isNewSocket ? { ...opts, agent: false } : opts, (up) => {
         const chunks: Buffer[] = [];
         up.on('data', (c: Buffer) => chunks.push(c));
         up.on('end', () => {
@@ -64,7 +74,18 @@ export class BackendForwardService {
           res.end(body);
         });
       });
+      const sent = p;
       p.on('error', (err: NodeJS.ErrnoException) => {
+        // A keep-alive connection the upstream side closed while it was idle
+        // fails the next request on it before any answer ("socket hang up",
+        // ECONNRESET): a request without a body is sent once more, at once,
+        // on a new connection.
+        if (sent.reusedSocket && !isRetry && isRetryable && !isClientGone && canWrite(res)) {
+          console.warn('proxy warn: reused connection closed, sent again', req.method, route, err.message);
+          isRetry = true;
+          forward(true).end();
+          return;
+        }
         // ECONNREFUSED means no byte reached the backend, so a bodyless
         // GET/HEAD/OPTIONS is sent again while the backend restarts.
         const remainingMs = this.config.backendRetryWindowMs - (Date.now() - startedAt);
@@ -72,9 +93,11 @@ export class BackendForwardService {
           retryTimer = setTimeout(() => forward().end(), Math.min(retryDelayMs(attempt), remainingMs));
           retryTimer.unref();
           attempt += 1;
+          isRetry = true;
           return;
         }
-        if (!isClientGone) console.error('proxy error', err.message);
+        const detail = `reused=${sent.reusedSocket} retry=${isRetry} after=${Date.now() - startedAt}ms`;
+        if (!isClientGone) console.error('proxy error', req.method, route, detail, err.message);
         if (!canWrite(res)) return;
         res.writeHead(503, {
           'content-type': 'application/json',

@@ -14,7 +14,9 @@ export interface FeatureSelection {
 
 // Every feature switch of this process. A new feature adds its name here and
 // one boolean entry to every file in config/features/: true in dev.json,
-// false in stg.json and prd.json.
+// false in stg.json and prd.json. stg.json always equals prd.json in every
+// switch, so an activation or deactivation changes both files together;
+// test/features.test.js fails on any difference.
 //
 // dbMasterData: GET/HEAD /v1/country and /v1/language may be answered from
 // the database (src/db-read/); FRONT_API_DB_ROUTES names which of them are.
