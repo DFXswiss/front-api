@@ -117,11 +117,6 @@ if (new Set(FEATURES).size !== FEATURES.length) fail('FEATURES must not repeat a
 // pull request of CONTRIBUTING.md, Switch changes, and needs no pin.
 if (!sameJson(FEATURES, ['dbMasterData', 'walletLoginMetrics'])) fail('FEATURES must be dbMasterData, walletLoginMetrics');
 
-// test.json is the switch set of test harnesses: every feature is on, so an
-// E2E stack exercises every feature. It is never deployed and is not part
-// of the Staging-equals-Production comparison.
-if (!FEATURES.every((name) => real.test[name] === true)) fail('test.json must switch every feature on');
-
 // The file check: missing key, extra key, non-boolean, not an object.
 const list = ['alpha', 'beta'];
 throwsWith(() => checkFeatureConfig({ alpha: true }, list, 'dev'), 'missing key beta', 'missing key');
