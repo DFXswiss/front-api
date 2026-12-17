@@ -28,18 +28,21 @@
 //   makes the cell `PR`, and a condition that skips an event takes that event out of the cell;
 // - a trigger or condition form the checker cannot read: an unknown event, a glob in a branch filter, a path or tag
 //   filter, pull_request types without opened, synchronize or reopened, a condition with `${{`, or a clause that does
-//   not name exactly one event with `github.event_name == '<event>'` (it fails closed and must be extended);
-//   In a push or pull_request clause only plain `==` comparisons are read: a negation (`!`, `!=`), a literal true or
-//   false, a head compared outside a release pair and a nested `||` other than one of plain push refs or release pairs
-//   are refused; so are a negated Review 1 text in a comment clause and a job that needs a job with a condition;
+//   not name exactly one event with `github.event_name == '<event>'` (it fails closed and must be extended). A push
+//   or pull_request clause is read only from an allowlist of operands joined by `&&`: the event, `github.ref ==
+//   'refs/heads/<b>'` (push), the base, the head of a release pair and `head.repo.full_name == github.repository`
+//   (pull_request), and a nested `||` of plain push refs or release pairs; every other operand (another spelling of
+//   a ref, a negation, a literal, any other narrowing) is refused. Any other clause is `github.event_name ==
+//   '<event>'` alone or an issue_comment or workflow_run clause listed in REVIEWED_CLAUSES; a job that needs a job
+//   with a condition is refused too;
 // - a row of one file is not exactly its `name:` linked to its YAML;
-// Limit: further narrowing inside a schedule, issue_comment or workflow_run clause (who comments, which run, which
-// repository) is not read; such a clause counts as a start, as no static check can decide when it holds.
 // - a file or GitHub-managed workflow has no MEASUREMENTS entry, an entry names no workflow, a canceller has a
 //   sample, or a sample is malformed, repeats a run or names an event that is no trigger of its workflow;
 // - the runtime cell is not mm:ss of the mean of the file's samples (rounded to the nearest second, half up), or not
 //   `—` for a file without a sample;
 // - anything but the table is in the file.
+// Limit: the narrowing inside a reviewed issue_comment or workflow_run clause (who comments, which run) is not read;
+// such a clause counts as a start of its kind, and changing it needs a new review (its hash leaves the list).
 //
 // Live settings, no part of the repository, read from the GitHub REST API at the cutoff below:
 // GET /repos/DFXswiss/front-api (default_branch develop) and GET /repos/DFXswiss/front-api/actions/workflows (every
@@ -282,10 +285,25 @@ function closingOf(text) {
   return -1;
 }
 
+// The reviewed issue_comment and workflow_run clauses: the first 16 hex digits of the SHA-256 of the clause text
+// (whitespace collapsed, outer parentheses removed) and what the clause starts. Their narrowing (marker texts,
+// posters, the signalling run) is not read: each was reviewed as a whole, and any change of it fails until it is
+// reviewed again and listed here. `gate`: a Review 1 comment that the gate turns into a dispatch of the light
+// workflow (`PR after Review 1`); `comment`: other comments; `run`: a finished run of another workflow (`CI run`).
+const REVIEWED_CLAUSES = {
+  '3c6aad34dce2acf0': { event: 'issue_comment', kind: 'gate', where: 'ci-after-review-1.yml gate' },
+  d39e36dc8e53b2f6: { event: 'issue_comment', kind: 'comment', where: 'a38-guard.yml guard' },
+  b5961db023944945: { event: 'workflow_run', kind: 'run', where: 'a38-guard.yml guard' },
+};
+
+const clauseHash = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+
 // A job condition as the events it admits: { all } without a condition, { never } for `if: false`, else the clauses
-// of its top-level `||`, each naming exactly one event with `github.event_name == '<event>'`. Any other form is an
-// error: the checker fails closed instead of guessing.
-function jobOf(id, cond) {
+// of its top-level `||`. Only these clause forms are read, everything else fails closed:
+// - `github.event_name == '<event>'` alone, for any trigger the checker reads;
+// - a push or pull_request clause of the operands that refFormError allows;
+// - an issue_comment or workflow_run clause listed in REVIEWED_CLAUSES.
+function jobOf(id, cond, reviewed = REVIEWED_CLAUSES) {
   if (cond === undefined || cond === null || cond === true || cond === 'true') return { all: true };
   if (isFalse(cond)) return { never: true };
   if (typeof cond !== 'string') return { error: `job ${id}: unsupported condition ${JSON.stringify(cond)}` };
@@ -297,9 +315,22 @@ function jobOf(id, cond) {
     if (/github\.event_name\s*!=/.test(text) || new Set(events).size !== 1) {
       return { error: `job ${id}: unsupported condition clause "${text}"; extend the checker` };
     }
-    const refError = refFormError(events[0], text);
-    if (refError) return { error: `job ${id}: ${refError} in "${text}"; extend the checker` };
-    clauses.push({ event: events[0], text });
+    const [event] = events;
+    if (text === `github.event_name == '${event}'`) {
+      clauses.push({ event, text });
+      continue;
+    }
+    if (event === 'push' || event === 'pull_request') {
+      const refError = refFormError(event, text);
+      if (refError) return { error: `job ${id}: ${refError} in "${text}"; extend the checker` };
+      clauses.push({ event, text });
+      continue;
+    }
+    const known = reviewed[clauseHash(text)];
+    if (!known || known.event !== event) {
+      return { error: `job ${id}: the ${event} clause ${clauseHash(text)} is no reviewed form; review it and list it` };
+    }
+    clauses.push({ event, text, kind: known.kind });
   }
   return { clauses };
 }
@@ -309,6 +340,14 @@ const BASE = String.raw`(?:github\.event\.pull_request\.base\.ref|github\.base_r
 const HEAD = String.raw`(?:github\.event\.pull_request\.head\.ref|github\.head_ref)`;
 const PAIR = new RegExp(String.raw`${BASE} == '([^']+)' && ${HEAD} == '([^']+)'`, 'g');
 const PUSH_REF = /^github\.ref == 'refs\/heads\/[^']+'$/;
+
+// The operands of a conjunction, nested parenthesised conjunctions flattened.
+function atomsOf(text) {
+  return splitTop(text, '&&').flatMap((part) => {
+    const inner = unwrap(part);
+    return splitTop(inner, '&&').length > 1 ? atomsOf(inner) : [inner];
+  });
+}
 
 // The parenthesised groups of an expression that hold an `||` of their own.
 function orGroupsOf(text) {
@@ -328,12 +367,26 @@ function orGroupsOf(text) {
 // staging -> main), and a nested `||` other than one of plain push refs or of release pairs are refused.
 function refFormError(event, text) {
   const bare = text.replace(/'[^']*'/g, "''");
-  if (event === 'issue_comment' && /!\s*contains\(\s*github\.event\.comment\.body\s*,\s*'First review with '/.test(text)) {
-    return 'a negated Review 1 text is not read';
-  }
-  if (event !== 'push' && event !== 'pull_request') return null;
   if (new RegExp(`${REF}\\s*!=`).test(text) || /!/.test(bare)) return 'a negation is not read';
   if (/\b(false|true)\b/.test(bare)) return 'a literal true or false is not read';
+  // Only known operands, joined by a top-level &&: the event, a plain branch ref (push) or base, head and head
+  // repository (pull_request), and a nested || of plain refs or release pairs (checked below). Anything else, also
+  // another spelling of a ref (github.ref_name, github.event.ref, startsWith, contains), is not read.
+  const known =
+    event === 'push'
+      ? [/^github\.event_name == '[a-z_]+'$/, PUSH_REF]
+      : [
+          /^github\.event_name == '[a-z_]+'$/,
+          new RegExp(`^${BASE} == '[^']+'$`),
+          new RegExp(`^${HEAD} == '[^']+'$`),
+          /^github\.event\.pull_request\.head\.repo\.full_name == github\.repository$/,
+        ];
+  for (const atom of atomsOf(text)) {
+    if (known.some((re) => re.test(atom))) continue;
+    // A nested || is read only as a list of plain refs or release pairs (orGroupsOf, below).
+    if (splitTop(atom, '||').length > 1) continue;
+    return `the operand "${atom}" is not read`;
+  }
   const pairs = [...text.matchAll(PAIR)];
   if (pairs.some(([, base, head]) => RELEASE_HEAD[base] !== head)) return 'a pair that is no release pair';
   const heads = [...text.matchAll(new RegExp(`${HEAD} ==`, 'g'))].length;
@@ -383,7 +436,7 @@ function clauseAdmits(clause, event, branch) {
 
 // The errors of trigger and condition forms this checker cannot read (none for a manual-only, disabled or skip-only
 // workflow, which starts nothing).
-function unsupportedOf(doc) {
+function unsupportedOf(doc, reviewed) {
   const errors = [];
   const on = eventsOf(doc.on);
   for (const event of Object.keys(on)) {
@@ -406,24 +459,27 @@ function unsupportedOf(doc) {
   }
   const jobs = doc.jobs ?? {};
   for (const [id, job] of Object.entries(jobs)) {
-    const parsed = jobOf(id, job?.if);
+    const parsed = jobOf(id, job?.if, reviewed);
     if (parsed.error) errors.push(parsed.error);
     // A job that needs a job with a condition inherits that condition; the checker does not combine them.
     const needs = [job?.needs ?? []].flat();
-    const conditioned = needs.find((n) => !(n in jobs) || !jobOf(n, jobs[n]?.if).all);
+    const conditioned = needs.find((n) => !(n in jobs) || !jobOf(n, jobs[n]?.if, reviewed).all);
     if (conditioned !== undefined) errors.push(`job ${id} needs job ${conditioned}, which has a condition or no job`);
   }
   return errors;
 }
 
 // The labels the YAML gives each branch cell, by the rules at the top of this file, and the forms it cannot read.
-function analyse(file, doc, disabled = DISABLED) {
+// ctx: { disabled, reviewed }, by default DISABLED and REVIEWED_CLAUSES.
+function analyse(file, doc, ctx = {}) {
+  const disabled = ctx.disabled ?? DISABLED;
+  const reviewed = ctx.reviewed ?? REVIEWED_CLAUSES;
   const labels = Object.fromEntries(BRANCHES.map((b) => [b, new Set()]));
   if (isManualOnly(doc) || disabled.has(file) || isCanceller(doc)) return { labels, errors: [] };
-  const errors = unsupportedOf(doc);
+  const errors = unsupportedOf(doc, reviewed);
   const on = eventsOf(doc.on);
   const jobs = Object.entries(doc.jobs ?? {})
-    .map(([id, job]) => jobOf(id, job?.if))
+    .map(([id, job]) => jobOf(id, job?.if, reviewed))
     .filter((j) => !j.error && !j.never);
   // What the jobs admit together for an event on a branch: a job without a condition admits every run of it; a job
   // with a condition admits what its clauses (those that pass the filter) admit.
@@ -434,7 +490,7 @@ function analyse(file, doc, disabled = DISABLED) {
         return j.clauses.filter(filter).map((c) => clauseAdmits(c, event, branch));
       })
       .filter((a) => a !== null);
-  const gateComment = (c) => c.text.includes('First review with ');
+  const gateComment = (c) => c.kind === 'gate';
   for (const branch of BRANCHES) {
     const cell = labels[branch];
     if ('push' in on && matches(on.push, branch) && admitted('push', branch).length > 0) cell.add('push');
@@ -461,8 +517,8 @@ function analyse(file, doc, disabled = DISABLED) {
 }
 
 // The labels the YAML gives a branch cell (forms the checker cannot read are reported by checkEntry).
-function expectedLabels(file, doc, branch, disabled = DISABLED) {
-  return analyse(file, doc, disabled).labels[branch];
+function expectedLabels(file, doc, branch, ctx = {}) {
+  return analyse(file, doc, ctx).labels[branch];
 }
 
 function parseCell(cell) {
@@ -475,13 +531,13 @@ function parseCell(cell) {
 }
 
 // The errors of a WORKFLOWS entry against its YAML.
-function checkEntry(file, doc, entry, disabled = DISABLED) {
+function checkEntry(file, doc, entry, ctx = {}) {
   const errors = [];
   const actual = digestOf(doc);
   if (entry.digest !== actual) {
     errors.push(`${file}: triggers or job conditions changed (digest ${actual}); review its cells and digest`);
   }
-  const { labels, errors: unsupported } = analyse(file, doc, disabled);
+  const { labels, errors: unsupported } = analyse(file, doc, ctx);
   if (unsupported.length > 0) return [...errors, ...unsupported.map((e) => `${file}: ${e}`)];
   for (const branch of BRANCHES) {
     const cell = parseCell(entry[branch]);
@@ -563,6 +619,7 @@ function checkTable(md, files, opts = {}) {
   const dynamic = opts.dynamic ?? DYNAMIC;
   const workflows = opts.workflows ?? WORKFLOWS;
   const disabled = opts.disabled ?? DISABLED;
+  const reviewed = opts.reviewed ?? REVIEWED_CLAUSES;
   const { rows, errors } = parseTable(md);
   const seen = new Set();
   for (const { line, cells: row } of rows) {
@@ -619,7 +676,7 @@ function checkTable(md, files, opts = {}) {
   }
   for (const file of Object.keys(files)) {
     if (!seen.has(file)) errors.push(`missing row for ${file}`);
-    if (workflows[file]) errors.push(...checkEntry(file, files[file], workflows[file], disabled));
+    if (workflows[file]) errors.push(...checkEntry(file, files[file], workflows[file], { disabled, reviewed }));
   }
   for (const file of Object.keys(dynamic)) if (!seen.has(file)) errors.push(`missing row for ${file}`);
   for (const file of Object.keys(workflows)) if (!(file in files)) errors.push(`WORKFLOWS entry ${file} has no file`);
@@ -645,8 +702,10 @@ module.exports = {
   MAX_SAMPLES,
   MEASUREMENTS,
   WORKFLOWS,
+  REVIEWED_CLAUSES,
   analyse,
   checkEntry,
+  clauseHash,
   checkSamples,
   checkTable,
   digestOf,

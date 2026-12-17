@@ -15,9 +15,11 @@ const {
   HEADER,
   MAX_SAMPLES,
   MEASUREMENTS,
+  REVIEWED_CLAUSES,
   WORKFLOWS,
   analyse,
   checkEntry,
+  clauseHash,
   checkSamples,
   checkTable,
   digestOf,
@@ -95,6 +97,7 @@ const CANCELLER = {
 const RELEASE_INTO_MAIN =
   "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && " +
   "github.event.pull_request.head.ref == 'staging'";
+const GATE_CLAUSE = "github.event_name == 'issue_comment' && contains(github.event.comment.body, 'First review with ')";
 const FILES = {
   'build.yml': {
     name: 'Build',
@@ -113,7 +116,7 @@ const FILES = {
     on: { issue_comment: { types: ['created'] }, schedule: [{ cron: '1 * * * *' }], workflow_dispatch: null },
     jobs: {
       a: {
-        if: "github.event_name == 'schedule' || (github.event_name == 'issue_comment' && contains(github.event.comment.body, 'First review with '))",
+        if: `github.event_name == 'schedule' || (${GATE_CLAUSE})`,
       },
     },
   },
@@ -135,6 +138,7 @@ const CELLS = {
 };
 const OPTS = {
   disabled: new Set(['off.yml']),
+  reviewed: { [clauseHash(GATE_CLAUSE)]: { event: 'issue_comment', kind: 'gate' } },
   measurements: {
     'build.yml': [
       [1, 'push', 59],
@@ -177,7 +181,7 @@ const has = (errors, part) =>
     `${part} in ${JSON.stringify(errors)}`,
   );
 const entry = (file, cells, doc = FILES[file]) =>
-  checkEntry(file, doc, { ...cells, digest: digestOf(doc) }, OPTS.disabled);
+  checkEntry(file, doc, { ...cells, digest: digestOf(doc) }, OPTS);
 const withMeasurements = (measurements) => ({ ...OPTS, measurements: { ...OPTS.measurements, ...measurements } });
 
 test('a correct table passes, also without the closing pipe', () => {
@@ -283,7 +287,7 @@ test('expectedLabels reads pushes, pull requests by target, release conditions a
   // No job, no work.
   assert.deepEqual([...expectedLabels('x.yml', { on: 'push' }, 'main')], []);
   assert.deepEqual([...expectedLabels('x.yml', { on: ['workflow_dispatch'] }, 'develop')], []);
-  assert.deepEqual([...expectedLabels('off.yml', FILES['off.yml'], 'main', OPTS.disabled)], []);
+  assert.deepEqual([...expectedLabels('off.yml', FILES['off.yml'], 'main', OPTS)], []);
   assert.deepEqual([...expectedLabels('c.yml', CANCELLER, 'develop')], []);
   assert.deepEqual([...expectedLabels('x.yml', {}, 'develop')], []);
   // Both spellings of the release condition; the wrong head or a pull request into develop is no release PR.
@@ -330,17 +334,53 @@ test('in a push or pull_request clause only plain == comparisons are read; every
     run("github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.actor == 'x')"),
     'a nested ||',
   );
-  const negatedGate = "github.event_name == 'issue_comment' && !contains(github.event.comment.body, 'First review with ')";
-  has(run(negatedGate, { issue_comment: null }), 'a negated Review 1 text is not read');
-  // Quoted text is no negation, and the narrowing of a comment clause stays allowed.
+  // Other spellings of a ref and any other narrowing are no known operand.
+  for (const operand of [
+    "github.ref_name == 'main'",
+    "github.event.ref == 'refs/heads/main'",
+    "startsWith(github.ref, 'refs/heads/main')",
+    'contains(fromJSON(\'["develop"]\'), github.ref)',
+    "github.actor == 'nobody'",
+    "(github.actor == 'nobody' && github.ref == 'refs/heads/main')",
+  ]) {
+    has(run(`github.event_name == 'push' && ${operand}`), 'is not read');
+  }
+  for (const operand of [
+    'contains(fromJSON(\'["main"]\'), github.base_ref)',
+    "startsWith(github.base_ref, 'stag')",
+    "contains(github.event.pull_request.labels.*.name, 'ci')",
+  ]) {
+    has(run(`github.event_name == 'pull_request' && ${operand}`), 'is not read');
+  }
+});
+
+test('issue_comment and workflow_run clauses are read only when reviewed and listed', () => {
   const comment = "github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot'";
+  const doc = { on: { issue_comment: null }, jobs: { a: { if: comment } } };
+  const cells = { ...NO, develop: 'comment', digest: digestOf(doc) };
+  // Unlisted: fails closed, naming the hash to list after review.
+  has(checkEntry('x.yml', doc, cells), `the issue_comment clause ${clauseHash(comment)} is no reviewed form`);
+  // Listed as a comment it counts as a comment; listed as the gate as PR after Review 1.
+  const asComment = { [clauseHash(comment)]: { event: 'issue_comment', kind: 'comment' } };
+  assert.deepEqual(checkEntry('x.yml', doc, cells, { reviewed: asComment }), []);
+  const asGate = { [clauseHash(comment)]: { event: 'issue_comment', kind: 'gate' } };
+  assert.deepEqual([...expectedLabels('x.yml', doc, 'develop', { reviewed: asGate })], ['PR after Review 1']);
+  // Listed for another event: fails closed.
+  const otherEvent = { [clauseHash(comment)]: { event: 'workflow_run', kind: 'run' } };
+  has(checkEntry('x.yml', doc, cells, { reviewed: otherEvent }), 'is no reviewed form');
+  // A changed clause (a negated gate text) has another hash and fails closed.
+  const gate = "github.event_name == 'issue_comment' && contains(github.event.comment.body, 'First review with ')";
+  const negated = gate.replace('contains(', '!contains(');
+  const reviewed = { [clauseHash(gate)]: { event: 'issue_comment', kind: 'gate' } };
+  const negatedDoc = { on: { issue_comment: null }, jobs: { a: { if: negated } } };
+  has(checkEntry('x.yml', negatedDoc, { ...NO, digest: digestOf(negatedDoc) }, { reviewed }), 'is no reviewed form');
+  // A clause of another event than push and pull_request is read only as the bare event.
+  const narrowed = { on: { schedule: [{ cron: '1 * * * *' }] }, jobs: { a: { if: "github.event_name == 'schedule' && github.repository == 'o/r'" } } };
+  has(checkEntry('x.yml', narrowed, { ...NO, digest: digestOf(narrowed) }), 'the schedule clause');
+  // The real reviewed clauses are the three of the guard and the gate.
   assert.deepEqual(
-    checkEntry('x.yml', { on: { issue_comment: null }, jobs: { a: { if: comment } } }, {
-      ...NO,
-      develop: 'comment',
-      digest: digestOf({ on: { issue_comment: null }, jobs: { a: { if: comment } } }),
-    }),
-    [],
+    Object.values(REVIEWED_CLAUSES).map(({ event, kind }) => `${event} ${kind}`).sort(),
+    ['issue_comment comment', 'issue_comment gate', 'workflow_run run'],
   );
 });
 
@@ -377,7 +417,7 @@ test('each job is read on its own: an unconditioned job beside a release-only jo
   assert.deepEqual([...expectedLabels('x.yml', pushToDevelop, 'develop')], ['push']);
   // An unconditioned job beside the gate job runs on every comment.
   const gatePlus = { ...FILES['gate.yml'], jobs: { ...FILES['gate.yml'].jobs, b: {} } };
-  assert.deepEqual([...expectedLabels('x.yml', gatePlus, 'develop')].sort(), [
+  assert.deepEqual([...expectedLabels('x.yml', gatePlus, 'develop', OPTS)].sort(), [
     'PR after Review 1',
     'comment',
     'schedule',
@@ -405,7 +445,7 @@ test('trigger and condition forms the checker cannot read fail closed', () => {
   has(check(md(), { ...FILES, 'build.yml': glob }), 'build.yml: push branches "**" is a pattern');
   // A canceller, a manual-only and a disabled workflow start nothing, whatever their forms.
   assert.deepEqual(run({ on: { pull_request: { types: ['closed'] } }, jobs: { c: { if: false } } }), []);
-  assert.deepEqual(analyse('off.yml', { on: { push: { tags: ['v*'] } }, jobs: job }, new Set(['off.yml'])).errors, []);
+  assert.deepEqual(analyse('off.yml', { on: { push: { tags: ['v*'] } }, jobs: job }, { disabled: new Set(['off.yml']) }).errors, []);
 });
 
 test('a row of one file is exactly its name linked to its YAML', () => {
