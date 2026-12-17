@@ -701,13 +701,13 @@ repository cannot meet a point today, the deviations after the list name it.
 - Branch flow: feature branch → `develop` → `staging` → `main`. `develop`
   deploys Develop (DEV) only, `staging` deploys Staging (STG) only, and `main`
   is the branch of Production.
-- Deployments to Develop and Staging are automatic today: no manual step and
-  no approval between a merge and the rollout to the environment of that
-  branch. Planned: a two-key gate for all environments, Develop and Staging
-  included (decided by the owner on 2026-12-12). Production is rolled out only
-  after two valid approvals from whitelisted keys (decided by the owner on
-  2026-12-14); a merge into `main` is not the production rollout (Production
-  rollout, below).
+- Deployments to Develop and Staging are automatic: no manual step and no
+  approval between a merge and the rollout to the environment of that branch.
+  There is no two-key gate and no other approval for Develop and Staging, and
+  none is planned (decided by the owner on 2026-12-15). Production is rolled
+  out only after two valid approvals from whitelisted keys (decided by the
+  owner on 2026-12-14); a merge into `main` is not the production rollout
+  (Production rollout, below).
 - The release pull requests `develop` → `staging` and `staging` → `main` are
   opened only by the repository's release automation, never by hand and never
   by an AI agent, also not through the API.
@@ -989,8 +989,8 @@ Every pull request targets `develop`. The release path is `develop` -> `staging`
 Each push to one of these branches publishes the image of its environment
 only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
 with the git SHA) and notifies the deployment environment, with no manual
-step in between. For Develop and Staging that is the whole release today
-(planned: a two-key gate for all environments); for Production it is not
+step in between. For Develop and Staging that is the whole release, with no
+approval (decided by the owner on 2026-12-15); for Production it is not
 (see Production rollout below). Host names of the environments follow
 `<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
 names no host.
@@ -1004,7 +1004,9 @@ Deviations of today's state from this flow, outside this repository's files:
 - Each image workflow notifies the deployment environment only while
   `DISPATCH_TOKEN` and `DISPATCH_REPO` are set; otherwise it ends green with a
   warning. A published tag therefore does not show that an environment runs
-  it, and `/version` reports a fixed `commit` value, not the build. A test on
+  it. The proof is the running process: `/version` reports the build commit
+  as `commit` (from `GIT_COMMIT`, set by the image workflows), and the image
+  carries it as the label `org.opencontainers.image.revision`. A test on
   Develop or Staging counts as passed for a commit only with proof that the
   environment ran that commit.
 - The image workflows can also be started by hand (`workflow_dispatch`); only
@@ -1026,10 +1028,10 @@ whitelisted keys (decided by the owner on 2026-12-14). Nothing requires the
 two approvals to come from two different devices or two different persons. A
 merge into `main` by a person is not the production rollout.
 
-Today Develop and Staging deploy automatically from `develop` and `staging`,
-without an approval. Planned: Develop and Staging also need two key
-approvals; a two-key gate for all environments is designed and built in a
-task of its own (decided by the owner on 2026-12-12).
+Develop and Staging deploy automatically from `develop` and `staging`, without
+an approval; the two approvals apply to Production only (decided by the owner
+on 2026-12-15, replacing the plan of 2026-12-12 for a two-key gate in all
+environments).
 
 - `front-api PRD` (`.github/workflows/front-api-prd.yaml`) only publishes the
   image `:latest` with the git SHA. Publishing `:latest` is no production

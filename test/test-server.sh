@@ -11,6 +11,7 @@
 #   expired GET /v1/asset after TTL → 503            ttl_expire
 #   200 with an empty upstream body is cached        empty_body_cache
 #   /version reports upstreams from background probe  upstream_status
+#   /version and the image label name the build commit  version_commit
 #   default CACHE_TTL_MS is 5 minutes                cache_ttl_default
 #   attachRequestTimeout on background refresh only  refresh_timeout
 #   no in-memory special-case book / stale cache     quotes_gone
@@ -84,6 +85,12 @@ grep -Fq 'orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000)' "$server_js
 grep -Fq "{ name: 'backend', url: BACKEND }," "$server_js" || fail "upstream_status: backend check missing"
 grep -Fq "getUpstreamJson(check.url, '/version')" "$server_js" || fail "upstream_status: probe must read the upstream /version"
 grep -Fq 'setInterval(checkUpstreams, UPSTREAM_CHECK_INTERVAL_MS).unref();' "$server_js" || fail "upstream_status: probe must run in the background"
+grep -Fq 'const COMMIT = commitFrom(process.env.GIT_COMMIT);' "$server_js" || fail "version_commit: /version must report GIT_COMMIT"
+grep -Fq 'return { commit: COMMIT, startedAt: STARTED,' "$server_js" || fail "version_commit: localVersion must report COMMIT and STARTED"
+grep -q 'version_commit' "$test_js" || fail "version_commit: pin missing"
+grep -Fxq 'ARG GIT_COMMIT=""' "$repo_root/Dockerfile" || fail "version_commit: Dockerfile must take the build argument GIT_COMMIT"
+grep -Fxq 'ENV GIT_COMMIT=${GIT_COMMIT}' "$repo_root/Dockerfile" || fail "version_commit: Dockerfile must pass GIT_COMMIT to the process"
+grep -Fxq 'LABEL org.opencontainers.image.revision=${GIT_COMMIT}' "$repo_root/Dockerfile" || fail "version_commit: Dockerfile must label the image with GIT_COMMIT"
 
 c8rc="$repo_root/.c8rc.json"
 [ -f "$c8rc" ] || fail "coverage_100: missing .c8rc.json"

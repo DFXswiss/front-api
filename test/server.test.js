@@ -9,6 +9,7 @@ const { spawn, spawnSync } = require('child_process');
 
 const repoRoot = path.join(__dirname, '..');
 const serverJs = path.join(repoRoot, 'server.js');
+const TEST_COMMIT = '0123456789abcdef0123456789abcdef01234567';
 
 function fail(msg) {
   console.error('FAIL:', msg);
@@ -348,9 +349,12 @@ async function main() {
   delete process.env.CACHE_MAX;
   delete process.env.SQL_HOST;
   delete process.env.QUOTE_BOOK_REFRESH;
+  process.env.GIT_COMMIT = TEST_COMMIT;
 
   const s = require(serverJs);
   const {
+    commitFrom,
+    COMMIT,
     CACHE_MAX,
     CACHE_PREFIXES,
     cache,
@@ -475,7 +479,17 @@ async function main() {
   if (cacheKey({ method: 'GET', url: '/v1/asset?x=1' }) !== 'GET /v1/asset') fail('cacheKey query');
   if (cacheKey({ method: 'GET', url: undefined }) !== 'GET /') fail('cacheKey empty');
 
-  if (localVersion().commit !== 'front-api') fail('localVersion');
+  // version_commit: /version reports the build commit from GIT_COMMIT, and
+  // null for anything that is not a full 40-hex commit.
+  if (COMMIT !== TEST_COMMIT) fail('version_commit: COMMIT must come from GIT_COMMIT');
+  if (localVersion().commit !== TEST_COMMIT) fail('version_commit: localVersion must report the build commit');
+  if (typeof localVersion().startedAt !== 'string' || Number.isNaN(Date.parse(localVersion().startedAt))) {
+    fail('version_commit: startedAt must be the start time');
+  }
+  if (commitFrom(TEST_COMMIT) !== TEST_COMMIT) fail('version_commit: a 40-hex commit is kept');
+  for (const bad of [undefined, null, '', 'front-api', TEST_COMMIT.slice(1), TEST_COMMIT + '0', TEST_COMMIT.toUpperCase(), 42]) {
+    if (commitFrom(bad) !== null) fail('version_commit: ' + String(bad) + ' must give null');
+  }
 
   // upstream_status: /version reports each upstream from the last background
   // probe; the /version request itself never waits on an upstream.
@@ -968,7 +982,7 @@ async function main() {
     }
 
     got = await request(port, 'GET', '/version');
-    if (got.status !== 200 || got.body.indexOf('front-api') < 0) fail('version json');
+    if (got.status !== 200 || JSON.parse(got.body).commit !== TEST_COMMIT) fail('version json');
     if (JSON.parse(got.body).upstreams.backend.commit !== 'backend-sha') fail('upstream_status in version json');
     got = await request(port, 'GET', '/version', undefined, { accept: 'text/html' });
     if (String(got.headers['content-type']).indexOf('text/html') < 0) fail('version html');

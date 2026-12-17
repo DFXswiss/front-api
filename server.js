@@ -44,6 +44,15 @@ function outboundTimeoutMs(raw) {
 }
 const REQUEST_TIMEOUT_MS = outboundTimeoutMs(orFallback(process.env.REQUEST_TIMEOUT_MS, MAX_RESPONSE_MS));
 const STARTED = new Date().toISOString();
+// The commit the image is built from: the image workflows pass github.sha as
+// build argument GIT_COMMIT (Dockerfile). Anything but a full 40-hex commit is
+// reported as null, never as a made-up value.
+const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
+function commitFrom(raw) {
+  if (typeof raw !== 'string' || !COMMIT_PATTERN.test(raw)) return null;
+  return raw;
+}
+const COMMIT = commitFrom(process.env.GIT_COMMIT);
 const UPSTREAM_CHECK_INTERVAL_MS = +(orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000));
 const UPSTREAM_STALE_MS = +(orFallback(process.env.UPSTREAM_STALE_MS, 30000));
 
@@ -166,7 +175,7 @@ function upstreamStatus(now) {
 }
 
 function localVersion() {
-  return { commit: 'front-api', startedAt: STARTED, upstreams: upstreamStatus(Date.now()) };
+  return { commit: COMMIT, startedAt: STARTED, upstreams: upstreamStatus(Date.now()) };
 }
 
 // Absolute deadline from the call, not socket inactivity: an upstream that
@@ -835,6 +844,8 @@ module.exports = {
   getCached,
   highlightJson,
   localVersion,
+  commitFrom,
+  COMMIT,
   upstreamStatus,
   upstreamSeen,
   UPSTREAM_CHECKS,
