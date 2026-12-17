@@ -3,8 +3,9 @@
 // wallet_login_metrics: the intake of the privacy-safe wallet login records
 // (feature walletLoginMetrics). The checks of wallet-login-metrics.js run in
 // this process; the answers of server.js run against a real server process
-// with the feature on (FEATURE_ENV=dev) and off (FEATURE_ENV unset), with a
-// loopback stub as the upstream HTTP backend.
+// with the feature on (the fixture configuration of
+// test/preload-wallet-login-metrics-on.js) and off (FEATURE_ENV unset, every
+// feature off), with a loopback stub as the upstream HTTP backend.
 
 const http = require('http');
 const path = require('path');
@@ -146,13 +147,18 @@ function send(port, method, urlPath, body, headers) {
   });
 }
 
-async function startServer(env, backendPort) {
+async function startServer(isOn, backendPort) {
   const port = await freePort();
   // the server module in a process of its own that leaves through process.exit, so c8 gets its coverage
   const script = "process.on('SIGTERM',()=>process.exit(0));require('./server.js').server.listen(+process.env.PORT,'127.0.0.1');";
-  const child = spawn(process.execPath, ['-e', script], {
+  const preload = isOn ? ['-r', './test/preload-wallet-login-metrics-on.js'] : [];
+  const child = spawn(process.execPath, [...preload, '-e', script], {
     cwd: repoRoot,
-    env: Object.assign({}, process.env, { PORT: String(port), BACKEND_URL: 'http://127.0.0.1:' + backendPort }, env),
+    env: Object.assign({}, process.env, {
+      PORT: String(port),
+      BACKEND_URL: 'http://127.0.0.1:' + backendPort,
+      FEATURE_ENV: '',
+    }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const stderr = [];
@@ -192,7 +198,7 @@ async function serverChecks() {
   const backendPort = backend.address().port;
 
   // feature on
-  const on = await startServer({ FEATURE_ENV: 'dev' }, backendPort);
+  const on = await startServer(true, backendPort);
 
   const preflight = await send(on.port, 'OPTIONS', WALLET_LOGIN_METRICS_PATH);
   assert(preflight.status === 204, 'preflight 204');
@@ -267,7 +273,7 @@ async function serverChecks() {
   await stop(on);
 
   // feature off: the path is not listed and goes to the upstream HTTP backend
-  const off = await startServer({ FEATURE_ENV: '' }, backendPort);
+  const off = await startServer(false, backendPort);
   forwarded.length = 0;
   const offAnswer = await send(off.port, 'POST', WALLET_LOGIN_METRICS_PATH, record());
   const offPreflight = await send(off.port, 'OPTIONS', WALLET_LOGIN_METRICS_PATH);

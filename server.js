@@ -324,7 +324,10 @@ function isLocallyFilledPath(path) {
   return swaggerListsGet(p);
 }
 
+// The one predicate that decides local versus forwarded: the wallet login
+// records (feature walletLoginMetrics) and the GET/HEAD paths this process fills.
 function isKnownLocalRequest(req) {
+  if (isWalletLoginMetricsRequest(req)) return true;
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   if (req.headers.authorization !== undefined) return false;
   const url = req.url ?? '/';
@@ -676,9 +679,10 @@ async function refreshCache() {
   }
 }
 
-// Feature walletLoginMetrics: POST and OPTIONS of exactly this path are answered
-// here (wallet-login-metrics.js). While the feature is off the path is not
-// listed and goes to the upstream HTTP backend like any other.
+// Feature walletLoginMetrics: POST and OPTIONS of exactly this path, with or
+// without Authorization, are answered here (wallet-login-metrics.js); part of
+// isKnownLocalRequest. While the feature is off the path is not listed and goes
+// to the upstream HTTP backend like any other.
 function isWalletLoginMetricsRequest(req) {
   if (!isFeatureEnabled('walletLoginMetrics')) return false;
   if (req.url !== WALLET_LOGIN_METRICS_PATH) return false;
@@ -748,12 +752,12 @@ const server = http.createServer((req, res) => {
     proxyWallet(req, res);
     return;
   }
-  if (isWalletLoginMetricsRequest(req)) {
-    answerWalletLoginMetric(req, res);
-    return;
-  }
   if (!isKnownLocalRequest(req)) {
     proxy(req, res);
+    return;
+  }
+  if (isWalletLoginMetricsRequest(req)) {
+    answerWalletLoginMetric(req, res);
     return;
   }
   attachResponseBudget(req, res);
