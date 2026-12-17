@@ -66,8 +66,9 @@ test('the recorded sample counts and means are the measured ones', () => {
     'release-source-branch.yml': 20,
     'test.yml': 20,
   });
+  const files = repoFiles();
   for (const [file, samples] of Object.entries(MEASUREMENTS)) {
-    assert.deepEqual(checkSamples(file, samples), [], file);
+    assert.deepEqual(checkSamples(file, samples, files[file]), [], file);
     assert.ok(samples.length <= MAX_SAMPLES, file);
   }
   assert.equal(meanOf(MEASUREMENTS['test.yml']), 146.2);
@@ -326,10 +327,15 @@ test('a missing, unknown, stale or invalid measurement fails', () => {
   }
   has(check(md(), FILES, withMeasurements({ 'hand.yaml': { mean: 1, n: 1 } })), 'invalid measurement for hand.yaml');
   const twice = [
-    [9, 'push', 1],
-    [9, 'push', 1],
+    [9, 'workflow_dispatch', 1],
+    [9, 'workflow_dispatch', 1],
   ];
   has(check(md(), FILES, withMeasurements({ 'hand.yaml': twice })), 'run 9 of hand.yaml is sampled twice');
+  // A sample of an event the workflow has no trigger for is stale.
+  has(check(md(), FILES, withMeasurements({ 'hand.yaml': [[10, 'push', 1]] })), 'push is no trigger of it');
+  has(check(md(), FILES, withMeasurements({ 'rare.yml': [[11, 'schedule', 1]] })), 'run 11 of rare.yml: schedule');
+  const prd = withMeasurements({ 'build.yml': [[12, 'pull_request_target', 60]] });
+  has(check(md(), FILES, prd), 'pull_request_target is no trigger of it');
   const many = Array.from({ length: MAX_SAMPLES + 1 }, (_, i) => [100 + i, 'workflow_dispatch', 1]);
   has(check(md(), FILES, withMeasurements({ 'hand.yaml': many })), 'hand.yaml has 21 samples, at most 20');
 });

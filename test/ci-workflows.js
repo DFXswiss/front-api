@@ -25,7 +25,7 @@
 //   cells are reviewed and its digest updated;
 // - the canonical cells contradict the YAML by the rules of the labels above (checkEntry);
 // - a file or GitHub-managed workflow has no MEASUREMENTS entry, an entry names no workflow, a canceller has a
-//   sample, or a sample is malformed;
+//   sample, or a sample is malformed, repeats a run or names an event that is no trigger of its workflow;
 // - the runtime cell is not mm:ss of the mean of the file's samples (rounded to the nearest second, half up), or not
 //   `—` for a file without a sample;
 // - anything but the table is in the file.
@@ -270,8 +270,9 @@ function checkEntry(file, doc, entry, disabled = DISABLED) {
   return errors;
 }
 
-// The errors of the samples of one workflow.
-function checkSamples(file, samples) {
+// The errors of the samples of one workflow; with its parsed YAML (doc), every sample's event must be one of its
+// triggers (a GitHub-managed workflow has no YAML).
+function checkSamples(file, samples, doc) {
   if (!Array.isArray(samples)) return [`invalid measurement for ${file}`];
   const errors = [];
   if (samples.length > MAX_SAMPLES) errors.push(`${file} has ${samples.length} samples, at most ${MAX_SAMPLES}`);
@@ -289,6 +290,7 @@ function checkSamples(file, samples) {
       seconds > 0;
     if (!valid) errors.push(`invalid sample of ${file}: ${JSON.stringify(sample)}`);
     else if (ids.has(id)) errors.push(`run ${id} of ${file} is sampled twice`);
+    else if (doc && !(event in eventsOf(doc.on))) errors.push(`run ${id} of ${file}: ${event} is no trigger of it`);
     else ids.add(id);
   }
   return errors;
@@ -374,7 +376,7 @@ function checkTable(md, files, opts = {}) {
         continue;
       }
       // Malformed samples give no mean; checkSamples reports them below.
-      if (checkSamples(file, samples).length > 0) continue;
+      if (checkSamples(file, samples, files[file]).length > 0) continue;
       const mean = meanOf(samples);
       const want = mean === null ? NONE : formatMean(mean);
       if (meanCell !== want) {
@@ -394,7 +396,7 @@ function checkTable(md, files, opts = {}) {
   }
   for (const [file, samples] of Object.entries(measurements)) {
     if (!(file in files) && !(file in dynamic)) errors.push(`measurement for ${file}, which is no workflow`);
-    errors.push(...checkSamples(file, samples));
+    errors.push(...checkSamples(file, samples, files[file]));
     if (file in files && isCanceller(files[file]) && Array.isArray(samples) && samples.length > 0) {
       errors.push(`measurement for ${file}, whose jobs only skip`);
     }
