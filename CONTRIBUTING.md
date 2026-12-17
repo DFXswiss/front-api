@@ -315,6 +315,16 @@ workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new
 workflow is added to one of its lists in the same pull request.
 
+#### Default CI budget
+
+All automatic CI triggered by one push to a branch or one pull request update must use **at most 10 runner-minutes in
+total**. Sum the running time of all jobs across workflows, including parallel jobs and automatic follow-ups. Queue
+time does not count.
+
+Choose automatic checks by the risk of the change, the value of early feedback and the runner time they cost.
+Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
+manually triggered workflows. Required checks remain required even when run manually.
+
 ### CI runs
 
 Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
@@ -466,7 +476,10 @@ A draft that a person sets stays draft until a person marks the pull request Rea
 The visible summary is an EN/DE block, at most four sentences per language. The
 rest goes in `<details>`. Labels stand alone on their line; leave a blank line
 between the languages; leave a blank line after `</summary>` so GitHub renders
-Markdown inside the details.
+Markdown inside the details. The same rule in the one line the pull request
+text checks read:
+
+Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
 
 ```
 EN:
@@ -578,6 +591,12 @@ Missing any applicable item = changes requested.
   forwarding), and do not cite it as precedent for forwarding a listed route.
 - HEAD on a listed path is listed. It follows the same local body rules as GET
   and sends an empty response body.
+- While the switch `walletLoginMetrics` is on, `POST` and `OPTIONS` of exactly
+  `/v1/telemetry/wallet-login` (no query string, with or without
+  `Authorization`) are listed: a record of
+  [docs/wallet-login-metrics.md](docs/wallet-login-metrics.md), checked and
+  logged locally, never forwarded. It is part of `isKnownLocalRequest`; while
+  the switch is off the path is unlisted.
 - Unlisted requests (everything for which `isKnownLocalRequest` is false)
   are forwarded to `BACKEND_URL`. Those routes are **not** endpoints of this process; they belong to the upstream HTTP backend.
   Forwarding an unknown route does not make it a listed route. Unknown routes are **never named**
@@ -634,7 +653,9 @@ coverage. The coverage gate is the CI job, not a review courtesy.
 `test/routing-matrix.test.js` (arm `routing_matrix` of `test/test-server.sh`)
 crosses every `offered-routes.json` path, an unsupported nested path under every
 prefix row, the method, `Authorization` (absent, empty, set), the query string
-and the swagger snapshot. For each row it asserts `isKnownLocalRequest` and the
+and the swagger snapshot, once with every feature off and once with the switch
+`walletLoginMetrics` on through a test fixture (never through the position of an
+environment file). For each row it asserts `isKnownLocalRequest` and the
 real round-trip: a local answer without a backend call, or exactly one forward.
 `isKnownLocalRequest` is the one predicate that decides local versus forwarded;
 prefix membership or a cache entry alone never makes a request local. A change
@@ -772,7 +793,9 @@ rule set:
 
 - **Files.** `config/features/dev.json`, `config/features/stg.json` and
   `config/features/prd.json`, one per environment, plus
-  `config/features/loc.json` for local runs. They hold only non-secret boolean
+  `config/features/loc.json` for local runs and `config/features/test.json`
+  for test harnesses (E2E stacks such as DFXswiss/app `e2e-stack`), which
+  switches every feature on and is never deployed. They hold only non-secret boolean
   switches. Connection settings and secrets stay environment variables
   (README.md).
 - **Key set.** `FEATURES` in `features.js` is the one list of feature names.
@@ -780,24 +803,21 @@ rule set:
   JavaScript, so a test and a boot check take the place of a compile check:
   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) fails
   on a missing or extra key, a non-boolean value, an unknown environment name,
-  and a `stg.json` that differs from `prd.json`; `loc.json` is checked for its
-  keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
+  a `stg.json` that differs from `prd.json`, and a `test.json` that does not
+  switch every feature on; `loc.json` is checked for its keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
   selected file if it has a missing or extra key or a non-boolean value.
 - **Selection.** The process selects its environment once, at boot, from
-  `FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`). A set value that is not one of
+  `FEATURE_ENV` (`loc`, `dev`, `stg`, `prd` or `test`). A set value that is not one of
   them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
   unset or empty, the process selects the all-off configuration, which equals
   `prd.json` as long as no feature is on in Production, and the boot logs one
-  line (`feature config: FEATURE_ENV unset, every feature off`). No feature
-  exists yet, so an unset `FEATURE_ENV` and each of the four values select
-  the same empty configuration: a deployment that sets none of them runs
-  exactly as before this configuration existed. The
-  all-off selection does not read `prd.json`; it stays all off after an
-  activation in Production.
+  line (`feature config: FEATURE_ENV unset, every feature off`). The switches
+  are listed in `features.js`. The all-off selection does not read
+  `prd.json`; it stays all off after an activation in Production.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
   from `server.js`, never a file directly. An unknown name throws.
-- **New features.** A new feature is `true` in `dev.json` and `false` in
-  `stg.json` and `prd.json`, with tests for both positions.
+- **New features.** A new feature is `true` in `dev.json` and `test.json` and
+  `false` in `stg.json` and `prd.json`, with tests for both positions.
 - **Runtime overrides.** This process has none. One may be added only if it
   can switch a feature off and never on.
 - **Staging equals Production.** Decided by the owner on 2026-12-14, verbatim: "die
@@ -831,9 +851,8 @@ rule set:
   `config/features/prd.json` as a whole, every key of either file and every
   value, and fails with the name and both values of each differing switch.
 
-The feature list is empty today: no existing function of this process is a
-feature in this sense, and the mechanism, files and tests are in place for the
-first one. `WALLET_API_URL` and `SQL_HOST` are connection settings: they say
+The feature list is `FEATURES` in `features.js`; a function that existed
+before the configuration is no feature in this sense. `WALLET_API_URL` and `SQL_HOST` are connection settings: they say
 where the wallet upstream and the Postgres database are, and the `503` of the
 wallet paths without a valid `WALLET_API_URL`, or of a cache miss on
 `/v1/country` and `/v1/language` without `SQL_HOST`, follows from the missing
@@ -947,10 +966,16 @@ switch added later.
   in each of those files and nothing else. The explicit order of a person,
   the isolation of the pull request, the emergency exception and the equality
   of `stg.json` and `prd.json` stay as written above.
+- **`test.json` is no switch file.** `config/features/test.json` is the switch
+  set of test harnesses and switches every feature on by definition; it is
+  never switched in a one-line pull request. A new feature adds its `true`
+  line there together with its key. "Every feature on in `test.json`" is a
+  structural rule, not a position of an environment.
 - **No value pins.** Tests do not copy the value of a switch per environment.
   They check structural rules that hold whatever the values are: every key in
   every file, boolean values, an unknown environment refused, and
-  dependencies between files such as `stg.json` equal to `prd.json`. Where a
+  dependencies between files such as `stg.json` equal to `prd.json` and every
+  feature on in `test.json`. Where a
   value must be guarded, review guards it, not a copy in a test. A test that
   needs a switch in a given position sets it itself (for example with fixture
   files) or tests the behaviour in the position the file has; it does not

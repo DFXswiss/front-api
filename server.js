@@ -4,6 +4,14 @@ const http = require('http');
 const net = require('net');
 const { URL } = require('url');
 const { selectFeatureConfig, createFeatureAccessor } = require('./features');
+const {
+  WALLET_LOGIN_METRICS_PATH,
+  MAX_BODY_BYTES,
+  BODY_TIMEOUT_MS,
+  PREFLIGHT_HEADERS,
+  checkedWalletLoginMetric,
+  createRateLimiter,
+} = require('./wallet-login-metrics');
 
 function orFallback(value, fallback) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -316,7 +324,10 @@ function isLocallyFilledPath(path) {
   return swaggerListsGet(p);
 }
 
+// The one predicate that decides local versus forwarded: the wallet login
+// records (feature walletLoginMetrics) and the GET/HEAD paths this process fills.
 function isKnownLocalRequest(req) {
+  if (isWalletLoginMetricsRequest(req)) return true;
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   if (req.headers.authorization !== undefined) return false;
   const url = req.url ?? '/';
@@ -668,6 +679,74 @@ async function refreshCache() {
   }
 }
 
+// Feature walletLoginMetrics: POST and OPTIONS of exactly this path, with or
+// without Authorization, are answered here (wallet-login-metrics.js); part of
+// isKnownLocalRequest. While the feature is off the path is not listed and goes
+// to the upstream HTTP backend like any other.
+function isWalletLoginMetricsRequest(req) {
+  if (!isFeatureEnabled('walletLoginMetrics')) return false;
+  if (req.url !== WALLET_LOGIN_METRICS_PATH) return false;
+  return req.method === 'POST' || req.method === 'OPTIONS';
+}
+
+const takeWalletLoginMetric = createRateLimiter(20, 100);
+
+// Reads the record (at most MAX_BODY_BYTES, within BODY_TIMEOUT_MS), checks it,
+// logs one line and answers 204. The 100ms of a known answer count from the
+// arrival of the request like for every other listed route: a record that is
+// not complete within BODY_TIMEOUT_MS (below the budget) is answered 408.
+function answerWalletLoginMetric(req, res) {
+  attachResponseBudget(req, res);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, { ...PREFLIGHT_HEADERS, 'x-front-api': 'local' });
+    res.end();
+    return;
+  }
+
+  const chunks = [];
+  let size = 0;
+  let isAnswered = false;
+  // Each way here answers once: the timer is cleared by the answer, the data
+  // listener is removed by the 413, and the end of the record checks isAnswered.
+  const answer = (status, message) => {
+    isAnswered = true;
+    clearTimeout(timer);
+    if (status === 204) {
+      res.writeHead(204, { 'access-control-allow-origin': '*', 'x-front-api': 'local' });
+      res.end();
+      return;
+    }
+    sendJson(res, status, { statusCode: status, message }, 'local', { connection: 'close' });
+  };
+  const timer = setTimeout(() => answer(408, 'request timeout'), BODY_TIMEOUT_MS);
+  timer.unref();
+
+  const onData = (chunk) => {
+    size += chunk.length;
+    if (size <= MAX_BODY_BYTES) {
+      chunks.push(chunk);
+      return;
+    }
+    req.off('data', onData);
+    req.resume();
+    answer(413, 'payload too large');
+  };
+  req.on('data', onData);
+  req.on('end', () => {
+    if (isAnswered) return;
+    let record = null;
+    try {
+      record = checkedWalletLoginMetric(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    } catch {
+      record = null;
+    }
+    if (!record) return answer(400, 'invalid record');
+    if (!takeWalletLoginMetric()) return answer(429, 'too many records');
+    console.error('wallet-login ' + JSON.stringify(record));
+    answer(204);
+  });
+}
+
 const server = http.createServer((req, res) => {
   if (isWalletPath(req.url)) {
     proxyWallet(req, res);
@@ -675,6 +754,10 @@ const server = http.createServer((req, res) => {
   }
   if (!isKnownLocalRequest(req)) {
     proxy(req, res);
+    return;
+  }
+  if (isWalletLoginMetricsRequest(req)) {
+    answerWalletLoginMetric(req, res);
     return;
   }
   attachResponseBudget(req, res);
