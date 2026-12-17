@@ -298,14 +298,38 @@ if printf '%s\n' "$readme_check" | grep -E 'FAIL internal_name:'; then
 fi
 
 # architecture_self_check: each fixture must fail with its arm.
+# expect_violation and expect_built_violation write their fixture and queue the
+# case; run_violation_cases (after the last case) runs the checks in parallel,
+# one node process per case as before, and judges every case in queue order.
+# Run one after another, the ~140 node starts took most of this suite's time.
+violation_cases=()
 expect_violation() {
-  local name=$1 arm=$2 content=$3 out
+  local name=$1 arm=$2 content=$3
   mkdir -p "$fixtures/$name"
   printf '%s\n' "$content" >"$fixtures/$name/file.ts"
-  if out=$(node scripts/check-architecture.js "$fixtures/$name" 2>&1); then
-    fail "architecture_self_check: ${name} must fail, got: ${out}"
-  fi
-  grep -Fq "FAIL ${arm}:" <<<"$out" || fail "architecture_self_check: ${name} must be reported as ${arm}, got: ${out}"
+  violation_cases+=("${name}|FAIL ${arm}:|${arm}|$fixtures/$name")
+}
+run_violation_cases() {
+  local i entry name want arm args out code jobs
+  jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+  mkdir -p "$fixtures/.cases"
+  for i in "${!violation_cases[@]}"; do
+    IFS='|' read -r name want arm args <<<"${violation_cases[$i]}"
+    printf '%s\n' "$args" >"$fixtures/.cases/$i.args"
+  done
+  # Each case: the check with its arguments, its output and its exit code.
+  # shellcheck disable=SC2016
+  seq 0 $((${#violation_cases[@]} - 1)) | xargs -P "$jobs" -I{} bash -c \
+    'read -ra args <"$1/{}.args"; code=0; node scripts/check-architecture.js "${args[@]}" >"$1/{}.out" 2>&1 || code=$?; echo "$code" >"$1/{}.code"' \
+    _ "$fixtures/.cases"
+  for i in "${!violation_cases[@]}"; do
+    IFS='|' read -r name want arm args <<<"${violation_cases[$i]}"
+    out=$(cat "$fixtures/.cases/$i.out")
+    code=$(cat "$fixtures/.cases/$i.code")
+    [ "$code" != 0 ] || fail "architecture_self_check: ${name} must fail, got: ${out}"
+    grep -Fq "$want" <<<"$out" || fail "architecture_self_check: ${name} must be reported as ${arm}, got: ${out}"
+  done
+  rm -rf "$fixtures/.cases"
 }
 expect_violation nest import "import { Injectable } from '@nestjs/common';"
 expect_violation node-builtin import "import fs from 'node:fs';"
@@ -492,13 +516,10 @@ expect_output empty 1 'FAIL: no files to check' "$fixtures/empty"
 # allowed package or a relative path inside dist, require must not appear
 # otherwise, and the syntax tree rules apply; only the exact tsc helpers pass.
 expect_built_violation() {
-  local name=$1 arm=$2 content=$3 out
+  local name=$1 arm=$2 content=$3
   mkdir -p "$fixtures/built-$name"
   printf '%s\n' "$content" >"$fixtures/built-$name/index.js"
-  if out=$(node scripts/check-architecture.js "$fixtures/clean" --built "$fixtures/built-$name" 2>&1); then
-    fail "architecture_self_check: built ${name} must fail, got: ${out}"
-  fi
-  grep -Fq "FAIL ${arm}: $fixtures/built-$name/index.js" <<<"$out" || fail "architecture_self_check: built ${name} must be reported as ${arm}, got: ${out}"
+  violation_cases+=("built ${name}|FAIL ${arm}: $fixtures/built-$name/index.js|${arm}|$fixtures/clean --built $fixtures/built-$name")
 }
 expect_built_violation require-builtin import 'const fs = require("node:fs");'
 expect_built_violation require-no-space import 'const fs=require("node:fs");'
@@ -508,6 +529,7 @@ expect_built_violation require-leave-root import 'const x = require("../../x");'
 expect_built_violation computed-index dynamic_code 'const typeorm_1 = require("typeorm"); const k = "a"; exports.a = typeorm_1[k];'
 expect_built_violation process environment 'exports.env = process.env;'
 expect_built_violation forged-helper dynamic_code 'var __metadata = (this && this.__metadata) || function (k, v) { return Reflect.get(k, v); };'
+run_violation_cases
 mkdir -p "$fixtures/built-clean"
 # The words and internal names apply to the source only, also to its escaped strings.
 printf '%s\n' '"use strict";' 'const typeorm_1 = require("typeorm");' 'const x_1 = require("./x");' 'exports.a = [typeorm_1, x_1, "\x61mlRule"];' >"$fixtures/built-clean/index.js"
