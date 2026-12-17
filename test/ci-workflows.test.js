@@ -316,6 +316,7 @@ test('in a push or pull_request clause only plain == comparisons are read; every
     const doc = { on, jobs: { a: { if: cond } } };
     return checkEntry('x.yml', doc, { ...NO, digest: digestOf(doc) });
   };
+  const pr0 = (cond) => ({ on: { pull_request: null }, jobs: { a: { if: cond } } });
   const pairMain =
     "github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging'";
   has(run(`github.event_name == 'pull_request' && ((${pairMain}) || github.actor == 'someone')`), 'a nested ||');
@@ -334,6 +335,12 @@ test('in a push or pull_request clause only plain == comparisons are read; every
     run("github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.actor == 'x')"),
     'a nested ||',
   );
+  // A release pair with mixed spellings is still the release pair.
+  const mixed = pr0("github.event_name == 'pull_request' && github.base_ref == 'staging' && github.event.pull_request.head.ref == 'develop'");
+  assert.deepEqual([...expectedLabels('x.yml', mixed, 'staging')], ['release PR']);
+  // Two branches joined by && can never both hold: not read.
+  has(run("github.event_name == 'pull_request' && github.base_ref == 'staging' && github.base_ref == 'main'"), 'more than one branch');
+  has(run("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref == 'refs/heads/develop'"), 'more than one branch');
   // Other spellings of a ref and any other narrowing are no known operand.
   for (const operand of [
     "github.ref_name == 'main'",

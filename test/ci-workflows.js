@@ -381,12 +381,16 @@ function refFormError(event, text) {
           new RegExp(`^${HEAD} == '[^']+'$`),
           /^github\.event\.pull_request\.head\.repo\.full_name == github\.repository$/,
         ];
-  for (const atom of atomsOf(text)) {
+  const atoms = atomsOf(text);
+  for (const atom of atoms) {
     if (known.some((re) => re.test(atom))) continue;
     // A nested || is read only as a list of plain refs or release pairs (orGroupsOf, below).
     if (splitTop(atom, '||').length > 1) continue;
     return `the operand "${atom}" is not read`;
   }
+  // One branch per conjunction: two push refs or two bases joined by && are not read.
+  const branchAtom = event === 'push' ? PUSH_REF : new RegExp(`^${BASE} == '[^']+'$`);
+  if (atoms.filter((atom) => branchAtom.test(atom)).length > 1) return 'more than one branch joined by && is not read';
   const pairs = [...text.matchAll(PAIR)];
   if (pairs.some(([, base, head]) => RELEASE_HEAD[base] !== head)) return 'a pair that is no release pair';
   const heads = [...text.matchAll(new RegExp(`${HEAD} ==`, 'g'))].length;
@@ -412,11 +416,8 @@ function refsOf(text, pattern) {
 function isReleaseOnly(text, branch) {
   const head = RELEASE_HEAD[branch];
   if (!head) return false;
-  const forms = [
-    `github.event.pull_request.base.ref == '${branch}' && github.event.pull_request.head.ref == '${head}'`,
-    `github.base_ref == '${branch}' && github.head_ref == '${head}'`,
-  ];
-  return forms.some((form) => text.includes(form));
+  // The same pair pattern the allow-list accepts (either spelling of base and head, also mixed).
+  return [...text.matchAll(PAIR)].some(([, base, pairHead]) => base === branch && pairHead === head);
 }
 
 // What a clause admits for event on branch: null (nothing), true, or for pull_request 'PR' or 'release PR'.
