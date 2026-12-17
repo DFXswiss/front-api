@@ -22,6 +22,7 @@
 #   c8 --all includes every new production .js file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
 #   wallet text/event-stream answers are streamed, not buffered  wallet_stream
+#   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -224,10 +225,10 @@ features_js="$repo_root/features.js"
 features_test="$repo_root/test/features.test.js"
 test -f "$features_js" || fail "feature_config: features.js missing"
 test -f "$features_test" || fail "feature_config: test/features.test.js missing"
-for env in loc dev stg prd; do
+for env in loc dev stg prd test; do
   test -f "$repo_root/config/features/${env}.json" || fail "feature_config: config/features/${env}.json missing"
 done
-grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];" "$features_js" || fail "feature_config: environment list changed"
+grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];" "$features_js" || fail "feature_config: environment list changed"
 grep -Fq 'selectFeatureConfig(process.env.FEATURE_ENV)' "$server_js" || fail "feature_config: server.js must select the configuration once from FEATURE_ENV"
 [ "$(grep -c 'selectFeatureConfig(' "$server_js")" -eq 1 ] || fail "feature_config: server.js must select the configuration exactly once"
 [ "$(grep -c 'createFeatureAccessor(' "$server_js")" -eq 1 ] || fail "feature_config: server.js must create exactly one accessor"
@@ -252,6 +253,11 @@ npx c8 --reporter=text --reporter=text-summary node test/server.test.js || fail 
 bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run failed"
 
 npx c8 --clean=false --reporter=none node test/features.test.js || fail "feature_config: node test/features.test.js failed"
+
+grep -Fq "if (!isFeatureEnabled('walletLoginMetrics')) return false;" "$server_js" || fail "wallet_login_metrics: the route must be answered only while the feature is on"
+grep -Fq "console.error('wallet-login ' + JSON.stringify(record));" "$server_js" || fail "wallet_login_metrics: only the checked record may be logged"
+grep -Fxq 'COPY wallet-login-metrics.js ./' "$repo_root/Dockerfile" || fail "wallet_login_metrics: image must contain wallet-login-metrics.js"
+npx c8 --clean=false --reporter=none node test/wallet-login-metrics.test.js || fail "wallet_login_metrics: node test/wallet-login-metrics.test.js failed"
 
 npm run coverage:report || fail "coverage 100% gate failed"
 
