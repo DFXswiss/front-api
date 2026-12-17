@@ -355,6 +355,16 @@ workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new
 workflow is added to one of its lists in the same pull request.
 
+#### Default CI budget
+
+All automatic CI triggered by one push to a branch or one pull request update must use **at most 10 runner-minutes in
+total**. Sum the running time of all jobs across workflows, including parallel jobs and automatic follow-ups. Queue
+time does not count.
+
+Choose automatic checks by the risk of the change, the value of early feedback and the runner time they cost.
+Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
+manually triggered workflows. Required checks remain required even when run manually.
+
 ### CI runs
 
 Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
@@ -512,7 +522,10 @@ A draft that a person sets stays draft until a person marks the pull request Rea
 The visible summary is an EN/DE block, at most four sentences per language. The
 rest goes in `<details>`. Labels stand alone on their line; leave a blank line
 between the languages; leave a blank line after `</summary>` so GitHub renders
-Markdown inside the details.
+Markdown inside the details. The same rule in the one line the pull request
+text checks read:
+
+Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
 
 ```
 EN:
@@ -635,6 +648,12 @@ Missing any applicable item = changes requested.
   forwarding), and do not cite it as precedent for forwarding a listed route.
 - HEAD on a listed path is listed. It follows the same local body rules as GET
   and sends an empty response body.
+- While the switch `walletLoginMetrics` is on, `POST` and `OPTIONS` of exactly
+  `/v1/telemetry/wallet-login` (no query string, with or without
+  `Authorization`) are listed: a record of
+  [docs/wallet-login-metrics.md](docs/wallet-login-metrics.md), checked and
+  logged locally, never forwarded. It is part of `isKnownLocalRequest`; while
+  the switch is off the path is unlisted.
 - Unlisted requests (everything for which `isKnownLocalRequest` is false)
   are forwarded to `BACKEND_URL`. Those routes are **not** endpoints of this process; they belong to the upstream HTTP backend.
   Forwarding an unknown route does not make it a listed route. Unknown routes are **never named**
@@ -707,7 +726,9 @@ coverage. The coverage gate is the CI job, not a review courtesy.
 `test/routing-matrix.test.js` (arm `routing_matrix` of `test/test-server.sh`)
 crosses every `offered-routes.json` path, an unsupported nested path under every
 prefix row, the method, `Authorization` (absent, empty, whitespace, set), the query string
-and the swagger snapshot. For each row it asserts `isKnownLocalRequest` and the
+and the swagger snapshot, once with every feature off and once with the switch
+`walletLoginMetrics` on through a test fixture (never through the position of an
+environment file). For each row it asserts `isKnownLocalRequest` and the
 real round-trip: a local answer without a backend call, or exactly one forward.
 `isKnownLocalRequest` is the one predicate that decides local versus forwarded;
 prefix membership or a cache entry alone never makes a request local. A change
@@ -857,7 +878,7 @@ rule set:
 - **Files.** `config/features/dev.json`, `config/features/stg.json` and
   `config/features/prd.json`, one per environment, plus
   `config/features/loc.json` for local runs and `config/features/test.json`
-  for test harnesses (E2E stacks; every feature on, never deployed, outside
+  for test harnesses (E2E stacks such as DFXswiss/app `e2e-stack`; every feature on, never deployed, outside
   the Staging-equals-Production comparison). They hold only non-secret boolean
   switches. Connection settings and secrets stay environment variables
   (README.md).
@@ -878,7 +899,8 @@ rule set:
   `prd.json` as long as no feature is on in Production, and the boot logs one
   line (`feature config: FEATURE_ENV unset, every feature off`). A
   deployment that sets no `FEATURE_ENV` keeps every feature off, so it runs
-  as before the features existed. The
+  as before the features existed. The switches are listed in
+  `src/feature/features.ts`. The
   all-off selection does not read `prd.json`; it stays all off after an
   activation in Production.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
@@ -925,9 +947,11 @@ rule set:
   `config/features/prd.json` as a whole, every key of either file and every
   value, and fails with the name and both values of each differing switch.
 
-The one feature is `dbMasterData`: `GET`/`HEAD /v1/country` and
-`/v1/language` from the database (README.md, Database routes). Its value
-per environment is in `config/features/`.
+The features are `dbMasterData`: `GET`/`HEAD /v1/country` and
+`/v1/language` from the database (README.md, Database routes), and
+`walletLoginMetrics`: `POST`/`OPTIONS /v1/telemetry/wallet-login` answered here
+(docs/wallet-login-metrics.md). The list is `FEATURES` in
+`src/feature/features.ts`; their values per environment are in `config/features/`.
 `WALLET_API_URL` and `SQL_HOST` are connection settings: they say where the
 wallet upstream and the Postgres database are, and the `503` of the wallet
 paths without a valid `WALLET_API_URL` follows from the missing connection.

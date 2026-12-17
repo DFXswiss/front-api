@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { UpstreamClient } from '../upstream/upstream-client';
+import { WalletLoginMetricsService } from '../wallet-login-metrics/wallet-login-metrics.service';
 import { CACHE_PREFIXES, DERIVED_GET_PATHS, EXACT_GET_PATHS, isServedPath, RequestLine, requestPath } from './allowlist';
 
 export interface SwaggerSpec {
@@ -13,7 +14,10 @@ export interface SwaggerSpec {
 export class SwaggerAllowlistService {
   swaggerSpec: SwaggerSpec | null = null;
 
-  constructor(private readonly upstream: UpstreamClient) {}
+  constructor(
+    private readonly upstream: UpstreamClient,
+    private readonly walletLoginMetrics: WalletLoginMetricsService,
+  ) {}
 
   swaggerListsGet(path: string): boolean {
     const paths = this.swaggerSpec?.paths;
@@ -36,8 +40,10 @@ export class SwaggerAllowlistService {
     return this.swaggerListsGet(p);
   }
 
-  // The one predicate that decides local versus forwarded.
+  // The one predicate that decides local versus forwarded: the wallet login
+  // records (feature walletLoginMetrics) and the GET/HEAD paths this process fills.
   isKnownLocalRequest(req: RequestLine): boolean {
+    if (this.walletLoginMetrics.isWalletLoginMetricsRequest(req)) return true;
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
     // An empty or whitespace-only Authorization counts as absent (owner
     // decision: the app's SDK sends an empty header for visitors without a

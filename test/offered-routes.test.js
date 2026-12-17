@@ -15,7 +15,12 @@ if (!fs.existsSync(catalogPath)) fail('missing offered-routes.json');
 const catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
 if (!Array.isArray(catalog.routes) || catalog.routes.length === 0) fail('catalog.routes must be a non-empty array');
 
-const { CACHE_PREFIXES, EXACT_GET_PATHS, isServedPath } = require('./support/front-api').dist('listed-route/allowlist.js');
+const { dist } = require('./support/front-api');
+const { CACHE_PREFIXES, EXACT_GET_PATHS, isServedPath } = dist('listed-route/allowlist.js');
+const { WALLET_LOGIN_METRICS_PATH } = dist('wallet-login-metrics/wallet-login-metrics.js');
+
+// The one path this process answers for a POST (feature walletLoginMetrics).
+const POST_PATHS = [WALLET_LOGIN_METRICS_PATH];
 
 const PUBLIC_REPOS = new Set([
   'DFXswiss/app',
@@ -23,7 +28,7 @@ const PUBLIC_REPOS = new Set([
   'DFXswiss/dfx-wallet',
   'RealUnitCH/app',
 ]);
-const METHODS = new Set(['GET']);
+const METHODS = new Set(['GET', 'POST']);
 
 // A pointer names a file in a listed public repository: repo + path on the
 // repository's default branch, repo + branch + path on a branch of that
@@ -107,7 +112,9 @@ for (const row of catalog.routes) {
   if (seen.has(key)) fail('duplicate catalog row: ' + key);
   seen.add(key);
 
-  if (!isServedPath(row.path)) fail('catalog path is not served: ' + row.path);
+  if (row.method === 'POST') {
+    if (row.match !== 'exact' || !POST_PATHS.includes(row.path)) fail('POST row is not an answered POST path: ' + row.path);
+  } else if (!isServedPath(row.path)) fail('catalog path is not served: ' + row.path);
   if (row.match === 'prefix' && !isServedPath(row.path + '/x')) {
     fail('catalog prefix subpath is not served: ' + row.path + '/x');
   }
@@ -142,6 +149,10 @@ for (const p of CACHE_PREFIXES) {
 const expectedKeys = new Set();
 for (const p of CACHE_PREFIXES) expectedKeys.add('GET ' + p);
 for (const p of ['/', '/version']) expectedKeys.add('GET ' + p);
+for (const p of POST_PATHS) {
+  expectedKeys.add('POST ' + p);
+  if (!seen.has('POST ' + p)) fail('answered POST path missing from the catalog: ' + p);
+}
 for (const key of seen) {
   if (!expectedKeys.has(key)) fail('unexpected catalog row: ' + key);
 }

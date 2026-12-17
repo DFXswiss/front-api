@@ -29,6 +29,7 @@
 #   shared core package suite (test/core-suite.sh)    core_package
 #   master data from the database behind dbMasterData and FRONT_API_DB_ROUTES  db_routes
 #   database routes against a real Postgres (heavy suite db-routes-pg.yml)  db_routes_pg
+#   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -419,6 +420,18 @@ else
 fi
 
 npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"
+
+metrics_dir="$src/wallet-login-metrics"
+metrics_service="$metrics_dir/wallet-login-metrics.service.ts"
+metrics_controller="$metrics_dir/wallet-login-metrics.controller.ts"
+for f in "$metrics_dir/wallet-login-metrics.ts" "$metrics_service" "$metrics_controller" "$metrics_dir/wallet-login-metrics.module.ts"; do
+  [ -f "$f" ] || fail "wallet_login_metrics: missing $f"
+done
+grep -Fq "if (!this.features.isFeatureEnabled('walletLoginMetrics')) return false;" "$metrics_service" || fail "wallet_login_metrics: the route must be answered only while the feature is on"
+grep -Fq "console.error('wallet-login ' + JSON.stringify(record));" "$metrics_service" || fail "wallet_login_metrics: only the checked record may be logged"
+grep -Fq 'if (this.walletLoginMetrics.isWalletLoginMetricsRequest(req)) return true;' "$swagger_allowlist" || fail "wallet_login_metrics: the records path must be part of isKnownLocalRequest (budget, never forwarded while on)"
+grep -Fq 'WalletLoginMetricsModule,' "$src/app.module.ts" || fail "wallet_login_metrics: the application must contain the module (the image compiles src/)"
+npx c8 --clean=false --reporter=none node test/wallet-login-metrics.test.js || fail "wallet_login_metrics: node test/wallet-login-metrics.test.js failed"
 
 npm run coverage:report || fail "coverage 100% gate failed"
 

@@ -1,3 +1,4 @@
 {
-  "dbMasterData": false
+  "dbMasterData": false,
+  "walletLoginMetrics": false
 }

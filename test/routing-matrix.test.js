@@ -13,8 +13,16 @@
 //   local  = GET or HEAD, no Authorization header or one that is empty or
 //            whitespace only (it counts as absent), no `?` in the URL,
 //            and the exact path can be filled here (exact path, prefix itself,
-//            derived path, or a GET in the loaded swagger snapshot)
+//            derived path, or a GET in the loaded swagger snapshot);
+//            or, while the feature walletLoginMetrics is on, POST or OPTIONS of
+//            exactly the wallet login records path, no `?`, with or without
+//            Authorization
 //   other  = forwarded to BACKEND_URL
+//
+// The matrix runs twice: in this process with every feature off (FEATURE_ENV
+// unset), and in a child process with walletLoginMetrics on through the fixture
+// of test/preload-wallet-login-metrics-on.js, never through the position of a
+// real environment file.
 //
 // For every combination the test asserts isKnownLocalRequest and the real
 // HTTP round-trip: a local answer never reaches the stub backend and finishes
@@ -25,7 +33,10 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { loadFrontApi } = require('./support/front-api');
+const { spawnSync } = require('child_process');
+const { dist, loadFrontApi } = require('./support/front-api');
+
+const IS_METRICS_ON = process.env.ROUTING_MATRIX_POSITION === 'on';
 
 function fail(msg) {
   console.error('FAIL: routing_matrix:', msg);
@@ -84,12 +95,17 @@ async function main() {
   const stubPort = await listen(stub);
   process.env.BACKEND_URL = 'http://127.0.0.1:' + stubPort;
   delete process.env.SQL_HOST;
+  if (!IS_METRICS_ON) process.env.FEATURE_ENV = '';
   const s = await loadFrontApi();
   const { CACHE_PREFIXES, EXACT_GET_PATHS, DERIVED_GET_PATHS, isKnownLocalRequest, putCache, cache, setSwaggerSpec, server } = s;
+  const { WALLET_LOGIN_METRICS_PATH } = dist('wallet-login-metrics/wallet-login-metrics.js');
 
   // Inventory: the rows of offered-routes.json, not a second hand-written list.
-  const exactRows = catalog.routes.filter((row) => row.match === 'exact').map((row) => row.path);
-  const prefixRows = catalog.routes.filter((row) => row.match === 'prefix').map((row) => row.path);
+  const getRows = catalog.routes.filter((row) => row.method === 'GET');
+  const postRows = catalog.routes.filter((row) => row.method === 'POST').map((row) => row.path);
+  if (JSON.stringify(postRows) !== JSON.stringify([WALLET_LOGIN_METRICS_PATH])) fail('the POST rows must be the wallet login records path');
+  const exactRows = getRows.filter((row) => row.match === 'exact').map((row) => row.path);
+  const prefixRows = getRows.filter((row) => row.match === 'prefix').map((row) => row.path);
   if (prefixRows.length !== CACHE_PREFIXES.length) fail('every CACHE_PREFIXES entry must be a prefix row');
   for (const p of EXACT_GET_PATHS) if (!exactRows.includes(p)) fail('exact path missing from the catalog: ' + p);
 
@@ -114,6 +130,7 @@ async function main() {
     ...prefixRows.map((p) => p + '/unsupported-nested'),
     prefixBoundary,
     '/v1/other',
+    ...postRows,
   ];
   const methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
   const auths = [
@@ -128,7 +145,12 @@ async function main() {
     { name: 'swagger', spec: LOADED_SWAGGER },
   ];
 
+  function isMetricsRequest(method, urlPath, query) {
+    return IS_METRICS_ON && postRows.includes(urlPath) && query === '' && (method === 'POST' || method === 'OPTIONS');
+  }
+
   function expectLocal(method, urlPath, auth, query, snapshot) {
+    if (isMetricsRequest(method, urlPath, query)) return true;
     if (method !== 'GET' && method !== 'HEAD') return false;
     const authorization = auth.headers.authorization;
     if (authorization !== undefined && !/^[ \t]*$/.test(authorization)) return false;
@@ -169,6 +191,14 @@ async function main() {
                 if (upstreamCalls !== 0) fail(label + ': a local request must not reach the backend');
                 if (got.headers['x-stub'] !== undefined) fail(label + ': a local request must not return the backend answer');
                 if (got.ms > 100) fail(label + ': a local request took ' + got.ms + 'ms');
+                if (isMetricsRequest(method, urlPath, query)) {
+                  // a POST without a record is refused locally, the preflight answered
+                  const expected = method === 'OPTIONS' ? 204 : 400;
+                  if (got.status !== expected || got.headers['x-front-api'] !== 'local') {
+                    fail(label + ': the wallet login records path must answer ' + expected + ' locally, got ' + got.status);
+                  }
+                  continue;
+                }
                 if (urlPath === '/') {
                   if (got.status !== 302 || got.headers.location !== 'swagger') fail(label + ': / must 302 to swagger');
                 } else if (urlPath === '/version') {
@@ -218,7 +248,16 @@ async function main() {
   }
 
   if (localRows === 0 || localRows === rows) fail('the matrix must contain local and forwarded rows');
-  console.log('ok routing matrix', rows, 'rows,', localRows, 'local');
+  console.log('ok routing matrix', IS_METRICS_ON ? 'walletLoginMetrics on' : 'every feature off', rows, 'rows,', localRows, 'local');
+
+  if (!IS_METRICS_ON) {
+    const child = spawnSync(process.execPath, ['-r', './test/preload-wallet-login-metrics-on.js', __filename], {
+      cwd: repoRoot,
+      env: { ...process.env, ROUTING_MATRIX_POSITION: 'on', BACKEND_URL: '', FEATURE_ENV: '' },
+      stdio: 'inherit',
+    });
+    if (child.status !== 0) fail('the matrix with walletLoginMetrics on failed');
+  }
 }
 
 main().catch((err) => {

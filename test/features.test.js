@@ -58,8 +58,8 @@ if (!sameJson(files, FEATURE_ENVIRONMENTS.map((env) => env + '.json').sort())) {
 // prd.json are identical in every switch, at every commit of every branch; a
 // difference is a bug. The raw parsed files are compared, not only the keys of
 // FEATURES, so a key in one file only and a switch added later are covered
-// without editing this test. There is no allowlist and no skip. loc.json and
-// dev.json are not compared.
+// without editing this test. There is no allowlist and no skip. loc.json,
+// dev.json and test.json are not compared.
 function featureFileDifferences(stg, prd) {
   const names = [...new Set([...Object.keys(stg), ...Object.keys(prd)])].sort();
   const differences = [];
@@ -104,13 +104,18 @@ const real = {};
 for (const env of FEATURE_ENVIRONMENTS) {
   real[env] = readFeatureConfig(env, FEATURES);
 }
+// test.json is the switch set of test harnesses: every feature is on, so an
+// E2E stack that selects FEATURE_ENV=test exercises every switched path. It is
+// never deployed and is not part of the Staging-equals-Production rule.
+if (!FEATURES.every((name) => real.test[name] === true)) fail('test.json must switch every feature on');
 if (!Array.isArray(FEATURES)) fail('FEATURES must be a list');
 if (new Set(FEATURES).size !== FEATURES.length) fail('FEATURES must not repeat a name');
 
-// The feature list: dbMasterData (database routes, src/db-read/). Its value
-// per environment is not pinned here: switching it is the one-line pull
-// request of CONTRIBUTING.md, Switch changes, and needs no pin.
-if (!sameJson(FEATURES, ['dbMasterData'])) fail('FEATURES must be dbMasterData');
+// The feature list: dbMasterData (database routes, src/db-read/) and
+// walletLoginMetrics (wallet login records, src/wallet-login-metrics/). Their
+// values per environment are not pinned here: switching one is the one-line
+// pull request of CONTRIBUTING.md, Switch changes, and needs no pin.
+if (!sameJson(FEATURES, ['dbMasterData', 'walletLoginMetrics'])) fail('FEATURES must be dbMasterData, walletLoginMetrics');
 
 // test.json is the switch set of test harnesses: every feature is on, so an
 // E2E stack exercises every feature. It is never deployed and is not part
@@ -139,7 +144,7 @@ const empty = selectFeatureConfig('', list);
 if (empty.env !== null || !sameJson(empty.config, { alpha: false, beta: false })) fail('empty must select every feature off');
 const defaultUnset = selectFeatureConfig(undefined);
 if (defaultUnset.env !== null || !sameJson(defaultUnset.config, allFeaturesOff(FEATURES))) fail('unset with the real list');
-for (const bad of ['production', 'PRD', 'Prd', ' prd', 'TEST', 'tst', 'local', 'staging', 'develop', '0', 'true']) {
+for (const bad of ['production', 'PRD', 'Prd', ' prd', 'TEST', 'tst', 'tests', 'local', 'staging', 'develop', '0', 'true']) {
   throwsWith(() => selectFeatureConfig(bad), 'FEATURE_ENV must be one of loc, dev, stg, prd, test', 'unknown environment ' + JSON.stringify(bad));
 }
 for (const env of FEATURE_ENVIRONMENTS) {
