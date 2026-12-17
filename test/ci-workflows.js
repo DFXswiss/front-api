@@ -1,0 +1,425 @@
+'use strict';
+// The CI workflow table (docs/ci-workflows.md) against the workflow files (.github/workflows/*.yml and *.yaml).
+// Its test is test/ci-workflows.test.js (arm ci_workflow_table of test/test-a38-guard.sh).
+//
+// The file is one table and nothing else, of five columns: the workflow (its `name:` linked to its YAML), what starts
+// it automatically for each of the branches main, staging and develop, and its mean active runtime. A branch cell
+// names only automatic starts that do work, as labels joined by ` + `, or is `—`:
+// - `push`: a push to that branch;
+// - `PR`: a pull request into that branch (the target branch); `release PR`: only the release pull request into it
+//   (develop → staging, staging → main), as its job conditions require;
+// - `PR after Review 1`: a pull request into develop once its Review 1 comment exists (the gate ci-after-review-1.yml
+//   starts on the comment and dispatches test.yml by itself, so both count as automatic);
+// - `schedule`, `comment`, `CI run`: schedule, issue_comment and workflow_run, which GitHub takes from the default
+//   branch's file only, so they belong to the develop cell.
+// Every cell of a workflow that starts only by hand (workflow_dispatch), of a workflow disabled on GitHub (DISABLED)
+// and of a canceller (every job skipped on every trigger) is `—`.
+// WORKFLOWS holds the canonical cells of every file and the digest of its full triggers and job conditions; the
+// samples are in MEASUREMENTS. checkTable() fails when
+// - a workflow file is linked by no row or by two, a link names no workflow file, or a row without a link is no
+//   GitHub-managed workflow of DYNAMIC (a one-to-one match); also a file without a WORKFLOWS entry and an entry
+//   without a file;
+// - a branch cell differs from the canonical cell of its file (a swapped or missing branch included);
+// - the digest of a file's `on` and the `if` of each of its jobs (digestOf) differs from WORKFLOWS: any change of an
+//   event, activity type, branch, path, cron, input or job condition, that is of the startup logic, fails until its
+//   cells are reviewed and its digest updated;
+// - the canonical cells contradict the YAML by the rules of the labels above (checkEntry);
+// - a file or GitHub-managed workflow has no MEASUREMENTS entry, an entry names no workflow, a canceller has a
+//   sample, or a sample is malformed;
+// - the runtime cell is not mm:ss of the mean of the file's samples (rounded to the nearest second, half up), or not
+//   `—` for a file without a sample;
+// - anything but the table is in the file.
+//
+// Live settings, no part of the repository, read from the GitHub REST API at the cutoff below:
+// GET /repos/DFXswiss/front-api (default_branch develop) and GET /repos/DFXswiss/front-api/actions/workflows (every
+// registered workflow is `active`, so DISABLED is empty, and no GitHub-managed dynamic workflow is registered, so
+// DYNAMIC is empty). The registration full-stack-e2e.yml has no file in this repository and no successful run in the
+// window; it is not listed.
+const crypto = require('crypto');
+
+const DEFAULT_BRANCH = 'develop';
+const BRANCHES = ['main', 'staging', 'develop'];
+const DISABLED = new Set();
+const DYNAMIC = {};
+const MAX_SAMPLES = 20;
+
+// Measurements: per workflow file the samples [run ID, event, active seconds], newest first.
+// Method: GitHub Actions REST API, cutoff 2026-12-17T22:14:17Z. Per workflow
+// GET /repos/DFXswiss/front-api/actions/workflows/<file>/runs?status=success&per_page=100&created=2026-11-18..<cutoff>;
+// of these only first attempts (run_attempt 1, re-runs excluded), the latest up to 20 whose active time is positive.
+// Per run GET /actions/runs/<id>/jobs?per_page=100; the active time of a run is the length of the union of the
+// start-to-end intervals of its successful jobs, so queue time and gaps between jobs are not counted and parallel
+// jobs are not counted twice. Cancelled, failed and skip-only runs (no runner time) do not count. The mean is the
+// arithmetic mean of the samples; a file without a sample shows `—`.
+// Counts at the cutoff: 20 samples each for a38-guard.yml, a38-pr-event.yml, auto-release-pr.yaml,
+// ci-after-review-1.yml, front-api-dev.yaml, release-source-branch.yml and test.yml; front-api-stg.yaml 4,
+// front-api-prd.yaml 3, cancel-light-test.yml 0 (its only job is always skipped).
+// Reproduce: repeat the queries with the same filters and cutoff; later runs change the sample, so a new measurement
+// replaces a whole entry here and its table cell together. Limits: the samples are small for workflows that run
+// rarely, runner speed varies, and a run's work depends on its event (the guard's schedule sweep reads every open
+// pull request, a comment run one), so the mean is no limit and no estimate of one run.
+const MEASUREMENTS = {
+  'a38-guard.yml': [
+    [50164775578, 'issue_comment', 20], [50164011244, 'issue_comment', 19], [50162681660, 'issue_comment', 38],
+    [50162568158, 'issue_comment', 22], [50162131226, 'issue_comment', 21], [50154105442, 'schedule', 234],
+    [50102620361, 'schedule', 281], [50050334592, 'issue_comment', 22], [50047787756, 'issue_comment', 26],
+    [50032863075, 'issue_comment', 29], [50032820190, 'issue_comment', 24], [50032750744, 'issue_comment', 27],
+    [50032666003, 'issue_comment', 19], [50032071778, 'issue_comment', 31], [50032038752, 'issue_comment', 27],
+    [50031943707, 'issue_comment', 30], [50031853557, 'issue_comment', 23], [50024639137, 'schedule', 176],
+    [49962551149, 'schedule', 228], [49922855026, 'schedule', 191],
+  ],
+  'a38-pr-event.yml': [
+    [49456462415, 'pull_request', 3], [49454847371, 'pull_request', 4], [49453645099, 'pull_request', 4],
+    [49400414380, 'pull_request', 4], [49342715804, 'pull_request', 4], [49341785035, 'pull_request', 4],
+    [49322147623, 'pull_request', 2], [49240116606, 'pull_request', 3], [49011386076, 'pull_request', 4],
+    [49011295076, 'pull_request', 3], [48592354269, 'pull_request', 6], [48592225887, 'pull_request', 6],
+    [48591814578, 'pull_request', 4], [48591500007, 'pull_request', 2], [48591370847, 'pull_request', 5],
+    [48591099216, 'pull_request', 3], [48590926361, 'pull_request', 3], [48588003887, 'pull_request', 3],
+    [48587818516, 'pull_request', 2], [48587475967, 'pull_request', 5],
+  ],
+  'auto-release-pr.yaml': [
+    [49456000812, 'push', 10], [49453636879, 'push', 7], [49436467283, 'push', 6], [49344874977, 'push', 11],
+    [49341772738, 'push', 8], [49322128698, 'push', 6], [49240107292, 'push', 4], [49011380008, 'push', 5],
+    [49011289875, 'push', 6], [48553113812, 'push', 4], [48549787846, 'push', 5], [48548623790, 'push', 6],
+    [48528078216, 'push', 17], [48522399390, 'push', 5], [48501989732, 'push', 5], [48410481363, 'push', 5],
+    [48396981193, 'push', 5], [48376260991, 'push', 6], [48362081102, 'push', 6], [48361972038, 'push', 12],
+  ],
+  'cancel-light-test.yml': [],
+  'ci-after-review-1.yml': [
+    [50164775579, 'issue_comment', 11], [50162568247, 'issue_comment', 5], [50162131344, 'issue_comment', 6],
+    [50047787638, 'issue_comment', 3], [50032071735, 'issue_comment', 4], [50032039004, 'issue_comment', 6],
+    [50031943423, 'issue_comment', 4], [50031853542, 'issue_comment', 7], [49568739127, 'workflow_dispatch', 5],
+    [49557540790, 'workflow_dispatch', 6], [49556917937, 'issue_comment', 7], [49531844294, 'issue_comment', 5],
+    [49446775935, 'issue_comment', 5], [49428550056, 'issue_comment', 4], [49368919546, 'issue_comment', 6],
+    [49336094681, 'issue_comment', 5], [49333753658, 'issue_comment', 6], [49332349230, 'issue_comment', 10],
+    [49330576504, 'issue_comment', 7], [49296930242, 'issue_comment', 10],
+  ],
+  'front-api-dev.yaml': [
+    [50169306974, 'push', 26], [49453636854, 'push', 21], [49436467263, 'push', 20], [49341772798, 'push', 26],
+    [49322128641, 'push', 21], [49240107236, 'push', 26], [49011379899, 'push', 22], [49011289865, 'push', 18],
+    [48553113960, 'push', 20], [48549787980, 'push', 32], [48548623902, 'push', 31], [48528078057, 'push', 25],
+    [48501989733, 'push', 23], [48410481278, 'push', 23], [48396981150, 'push', 38], [48376261092, 'push', 20],
+    [48362081152, 'push', 30], [48359348578, 'push', 28], [48344591490, 'push', 27], [48340889265, 'push', 30],
+  ],
+  'front-api-prd.yaml': [
+    [49456488734, 'push', 21], [49400579244, 'push', 21], [48746868836, 'workflow_dispatch', 21],
+  ],
+  'front-api-stg.yaml': [
+    [49456000888, 'push', 22], [49344874631, 'push', 19], [48522399333, 'push', 21], [48361972344, 'push', 58],
+  ],
+  'release-source-branch.yml': [
+    [49456462691, 'pull_request', 5], [49454847401, 'pull_request', 6], [49453645014, 'pull_request', 7],
+    [49400414467, 'pull_request', 8], [49342715783, 'pull_request', 6], [49341784999, 'pull_request', 5],
+    [49322147436, 'pull_request', 5], [49240116454, 'pull_request', 6], [49011386035, 'pull_request', 12],
+    [49011295053, 'pull_request', 4], [48553123574, 'pull_request', 6], [48549801696, 'pull_request', 7],
+    [48548636362, 'pull_request', 6], [48527910425, 'pull_request', 5], [48522413347, 'pull_request', 8],
+    [48522339908, 'pull_request', 4], [48501998947, 'pull_request', 5], [48410493477, 'pull_request', 11],
+    [48396997666, 'pull_request', 6], [48376284968, 'pull_request', 4],
+  ],
+  'test.yml': [
+    [50169306918, 'push', 157], [50164858144, 'workflow_dispatch', 142], [50162694654, 'workflow_dispatch', 136],
+    [50162484715, 'workflow_dispatch', 163], [49557718727, 'workflow_dispatch', 156],
+    [49556991418, 'workflow_dispatch', 131], [49456488566, 'push', 159], [49456000922, 'push', 131],
+    [49453645037, 'pull_request', 140], [49436467239, 'push', 167], [49400579246, 'push', 125],
+    [49369073022, 'workflow_dispatch', 133], [49344874701, 'push', 139], [49341785008, 'pull_request', 163],
+    [49341772935, 'push', 137], [49336263567, 'workflow_dispatch', 150], [49334168237, 'workflow_dispatch', 130],
+    [49322147396, 'pull_request', 179], [49322128637, 'push', 144], [49261370855, 'workflow_dispatch', 142],
+  ],
+};
+
+const NONE = '—';
+const cells = (main, staging, develop) => ({ main, staging, develop });
+const OFF = cells(NONE, NONE, NONE);
+
+// The canonical branch cells and the digest (digestOf) of every workflow file.
+const WORKFLOWS = {
+  'a38-guard.yml': { ...cells(NONE, NONE, 'schedule + comment + CI run'), digest: '1131e53106147548' },
+  'a38-pr-event.yml': { ...cells('release PR', 'release PR', NONE), digest: '26610fd9badc5b61' },
+  'auto-release-pr.yaml': { ...cells(NONE, 'push', 'push'), digest: '1752b9f8c6e0f52b' },
+  'cancel-light-test.yml': { ...OFF, digest: '752eae41d2d750b1' },
+  'ci-after-review-1.yml': { ...cells(NONE, NONE, 'PR after Review 1'), digest: '6880b1a2a8ed116a' },
+  'front-api-dev.yaml': { ...cells(NONE, NONE, 'push'), digest: 'aba857a275ec6ea6' },
+  'front-api-prd.yaml': { ...cells('push', NONE, NONE), digest: '987ee577799b4daf' },
+  'front-api-stg.yaml': { ...cells(NONE, 'push', NONE), digest: '3f0d30757a60e44d' },
+  // No job condition: every pull request into staging or main starts it (the fail-closed source check).
+  'release-source-branch.yml': { ...cells('PR', 'PR', NONE), digest: '7faec80eaa52e92e' },
+  'test.yml': {
+    ...cells('push + release PR', 'push + release PR', 'push + PR after Review 1'),
+    digest: 'fc0ec56ee2198339',
+  },
+};
+
+const HEADER = ['Workflow', ...BRANCHES, 'Ø mm:ss'];
+const LABELS = ['push', 'PR', 'release PR', 'PR after Review 1', 'schedule', 'comment', 'CI run'];
+// The head that makes a pull request into a branch its release pull request.
+const RELEASE_HEAD = { main: 'staging', staging: 'develop' };
+
+function formatMean(seconds) {
+  const s = Math.round(seconds);
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// The arithmetic mean of the active seconds of samples, or null without a sample.
+function meanOf(samples) {
+  if (samples.length === 0) return null;
+  return samples.reduce((sum, [, , seconds]) => sum + seconds, 0) / samples.length;
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((k) => [k, canonical(value[k])]),
+    );
+  }
+  return value ?? null;
+}
+
+// SHA-256 (first 16 hex digits) of the canonical JSON of `on` and the `if` of every job (null without one).
+function digestOf(doc) {
+  const ifs = Object.fromEntries(Object.entries(doc.jobs ?? {}).map(([id, j]) => [id, j.if ?? null]));
+  const text = JSON.stringify(canonical({ on: doc.on, ifs }));
+  return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+function eventsOf(on) {
+  if (typeof on === 'string') return { [on]: null };
+  if (Array.isArray(on)) return Object.fromEntries(on.map((e) => [e, null]));
+  return on ?? {};
+}
+
+const conditionsOf = (doc) => Object.values(doc.jobs ?? {}).map((j) => String(j.if));
+
+// Every job skipped on every trigger (`if: false`): no runner time.
+function isCanceller(doc) {
+  const conds = conditionsOf(doc);
+  return conds.length > 0 && conds.every((c) => c === 'false');
+}
+
+function isManualOnly(doc) {
+  const events = Object.keys(eventsOf(doc.on));
+  return events.length > 0 && events.every((e) => e === 'workflow_dispatch');
+}
+
+// Whether a push or pull_request filter of a trigger matches a branch.
+function matches(cfg, branch) {
+  if (cfg?.branches) return cfg.branches.includes(branch);
+  return !(cfg?.['branches-ignore'] ?? []).includes(branch);
+}
+
+// Whether the job conditions limit a pull request into branch to its release pull request.
+function isReleaseOnly(ifs, branch) {
+  const head = RELEASE_HEAD[branch];
+  if (!head) return false;
+  const forms = [
+    `github.event.pull_request.base.ref == '${branch}' && github.event.pull_request.head.ref == '${head}'`,
+    `github.base_ref == '${branch}' && github.head_ref == '${head}'`,
+  ];
+  return forms.some((form) => ifs.includes(form));
+}
+
+// The labels the YAML gives a branch cell, by the rules at the top of this file: none for a workflow that starts only
+// by hand, is disabled on GitHub or only skips.
+function expectedLabels(file, doc, branch, disabled = DISABLED) {
+  const on = eventsOf(doc.on);
+  const ifs = conditionsOf(doc).join('\n');
+  const labels = new Set();
+  if (isManualOnly(doc) || disabled.has(file) || isCanceller(doc)) return labels;
+  if ('push' in on && matches(on.push, branch)) labels.add('push');
+  if ('pull_request' in on && matches(on.pull_request, branch)) {
+    labels.add(isReleaseOnly(ifs, branch) ? 'release PR' : 'PR');
+  }
+  if (branch === DEFAULT_BRANCH) {
+    const gate = ifs.includes('First review with ') || 'head' in (on.workflow_dispatch?.inputs ?? {});
+    if (gate) labels.add('PR after Review 1');
+    if ('schedule' in on) labels.add('schedule');
+    if ('issue_comment' in on && !gate) labels.add('comment');
+    if ('workflow_run' in on) labels.add('CI run');
+  }
+  return labels;
+}
+
+function parseCell(cell) {
+  if (cell === NONE) return { labels: new Set() };
+  const parts = cell.split(' + ');
+  const bad = parts.find((p) => !LABELS.includes(p));
+  if (bad !== undefined) return { error: `unknown label "${bad}" (allowed: ${LABELS.join(', ')}, ${NONE})` };
+  if (new Set(parts).size !== parts.length) return { error: `a label repeats in "${cell}"` };
+  return { labels: new Set(parts) };
+}
+
+// The errors of a WORKFLOWS entry against its YAML.
+function checkEntry(file, doc, entry, disabled = DISABLED) {
+  const errors = [];
+  const actual = digestOf(doc);
+  if (entry.digest !== actual) {
+    errors.push(`${file}: triggers or job conditions changed (digest ${actual}); review its cells and digest`);
+  }
+  for (const branch of BRANCHES) {
+    const cell = parseCell(entry[branch]);
+    if (cell.error) {
+      errors.push(`${file} ${branch}: ${cell.error}`);
+      continue;
+    }
+    const want = [...expectedLabels(file, doc, branch, disabled)].sort().join(' + ');
+    const got = [...cell.labels].sort().join(' + ');
+    if (want !== got) errors.push(`${file} ${branch}: the YAML gives "${want || NONE}", the cell "${entry[branch]}"`);
+  }
+  return errors;
+}
+
+// The errors of the samples of one workflow.
+function checkSamples(file, samples) {
+  if (!Array.isArray(samples)) return [`invalid measurement for ${file}`];
+  const errors = [];
+  if (samples.length > MAX_SAMPLES) errors.push(`${file} has ${samples.length} samples, at most ${MAX_SAMPLES}`);
+  const ids = new Set();
+  for (const sample of samples) {
+    const [id, event, seconds] = Array.isArray(sample) ? sample : [];
+    const valid =
+      Array.isArray(sample) &&
+      sample.length === 3 &&
+      Number.isSafeInteger(id) &&
+      id > 0 &&
+      typeof event === 'string' &&
+      /^[a-z_]+$/.test(event) &&
+      Number.isSafeInteger(seconds) &&
+      seconds > 0;
+    if (!valid) errors.push(`invalid sample of ${file}: ${JSON.stringify(sample)}`);
+    else if (ids.has(id)) errors.push(`run ${id} of ${file} is sampled twice`);
+    else ids.add(id);
+  }
+  return errors;
+}
+
+// The rows of the table; the file holds nothing else.
+function parseTable(md) {
+  const errors = [];
+  const rows = [];
+  let header = null;
+  md.split('\n').forEach((line, i) => {
+    if (line.trim() === '') return;
+    if (!line.startsWith('|')) {
+      errors.push(`line ${i + 1}: the file holds only the table: ${line}`);
+      return;
+    }
+    const parts = line
+      .slice(1, line.endsWith('|') ? -1 : undefined)
+      .split('|')
+      .map((c) => c.trim());
+    if (!header) header = parts;
+    else if (parts.every((c) => /^:?-+:?$/.test(c))) return;
+    else rows.push({ line: i + 1, cells: parts });
+  });
+  if (!header || header.join('|') !== HEADER.join('|')) errors.push(`the table header must be: ${HEADER.join(' | ')}`);
+  return { rows, errors };
+}
+
+// The files a workflow cell links, or the GitHub-managed workflow it names.
+function filesOf(cell, dynamic) {
+  const links = [...cell.matchAll(/\[[^\]]+\]\(([^)]*)\)/g)].map((m) => m[1]);
+  if (links.length === 0) {
+    const file = Object.keys(dynamic).find((f) => dynamic[f].name === cell);
+    return file ? { files: [file] } : { error: `"${cell}" links no workflow file and is no GitHub-managed workflow` };
+  }
+  const bad = links.find((l) => !/^\.\.\/\.github\/workflows\/[^/]+\.ya?ml$/.test(l));
+  if (bad) return { error: `link ${bad} is not ../.github/workflows/<file>.yml or .yaml` };
+  return { files: links.map((l) => l.slice('../.github/workflows/'.length)) };
+}
+
+// files: { '<file name>': <parsed YAML> } of every *.yml and *.yaml under .github/workflows.
+function checkTable(md, files, opts = {}) {
+  const measurements = opts.measurements ?? MEASUREMENTS;
+  const dynamic = opts.dynamic ?? DYNAMIC;
+  const workflows = opts.workflows ?? WORKFLOWS;
+  const disabled = opts.disabled ?? DISABLED;
+  const { rows, errors } = parseTable(md);
+  const seen = new Set();
+  for (const { line, cells: row } of rows) {
+    const at = `line ${line}`;
+    if (row.length !== HEADER.length) {
+      errors.push(`${at}: ${row.length} cells, expected ${HEADER.length}`);
+      continue;
+    }
+    const [wfCell, ...rest] = row;
+    const meanCell = rest[BRANCHES.length];
+    const linked = filesOf(wfCell, dynamic);
+    if (linked.error) {
+      errors.push(`${at}: ${linked.error}`);
+      continue;
+    }
+    for (const file of linked.files) {
+      if (seen.has(file)) {
+        errors.push(`${at}: ${file} is in two rows`);
+        continue;
+      }
+      seen.add(file);
+      const isDynamic = file in dynamic;
+      if (!isDynamic && !files[file]) {
+        errors.push(`${at}: ${file} is no file under .github/workflows`);
+        continue;
+      }
+      const entry = isDynamic ? dynamic[file] : workflows[file];
+      if (!entry) errors.push(`${at}: WORKFLOWS has no entry for ${file}`);
+      else {
+        BRANCHES.forEach((branch, i) => {
+          if (rest[i] !== entry[branch]) errors.push(`${at}: ${branch} of ${file} must be: ${entry[branch]}`);
+        });
+      }
+      const samples = measurements[file];
+      if (!samples) {
+        errors.push(`${at}: no measurement for ${file}`);
+        continue;
+      }
+      // Malformed samples give no mean; checkSamples reports them below.
+      if (checkSamples(file, samples).length > 0) continue;
+      const mean = meanOf(samples);
+      const want = mean === null ? NONE : formatMean(mean);
+      if (meanCell !== want) {
+        const why = mean === null ? 'without a sample' : `as measured (n ${samples.length})`;
+        errors.push(`${at}: ${file} must show ${want} ${why}, not ${meanCell}`);
+      }
+    }
+  }
+  for (const file of Object.keys(files)) {
+    if (!seen.has(file)) errors.push(`missing row for ${file}`);
+    if (workflows[file]) errors.push(...checkEntry(file, files[file], workflows[file], disabled));
+  }
+  for (const file of Object.keys(dynamic)) if (!seen.has(file)) errors.push(`missing row for ${file}`);
+  for (const file of Object.keys(workflows)) if (!(file in files)) errors.push(`WORKFLOWS entry ${file} has no file`);
+  for (const file of [...Object.keys(files), ...Object.keys(dynamic)]) {
+    if (!(file in measurements)) errors.push(`no measurement for ${file}`);
+  }
+  for (const [file, samples] of Object.entries(measurements)) {
+    if (!(file in files) && !(file in dynamic)) errors.push(`measurement for ${file}, which is no workflow`);
+    errors.push(...checkSamples(file, samples));
+    if (file in files && isCanceller(files[file]) && Array.isArray(samples) && samples.length > 0) {
+      errors.push(`measurement for ${file}, whose jobs only skip`);
+    }
+  }
+  return [...new Set(errors)];
+}
+
+module.exports = {
+  BRANCHES,
+  DEFAULT_BRANCH,
+  DISABLED,
+  DYNAMIC,
+  HEADER,
+  MAX_SAMPLES,
+  MEASUREMENTS,
+  WORKFLOWS,
+  checkEntry,
+  checkSamples,
+  checkTable,
+  digestOf,
+  expectedLabels,
+  formatMean,
+  isCanceller,
+  isManualOnly,
+  meanOf,
+  parseCell,
+  parseTable,
+};
