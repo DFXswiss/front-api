@@ -8,11 +8,21 @@ const fs = require('fs');
 const path = require('path');
 
 // Every feature switch of this process. A new feature adds its name here and
-// one boolean entry to every file in config/features/: true in dev.json,
-// false in stg.json and prd.json. No feature exists yet.
-const FEATURES = [];
+// one boolean entry to every file in config/features/: true in dev.json and
+// test.json (test.json switches every feature on by definition), false in
+// stg.json and prd.json. stg.json always equals prd.json in every
+// switch, so an activation or deactivation changes both files together;
+// test/features.test.js fails on any difference.
+const FEATURES = [
+  // POST /v1/telemetry/wallet-login answered here: one privacy-safe outcome
+  // record per browser wallet login attempt of the app, logged for the
+  // aggregate monitoring (wallet-login-metrics.js); off means not listed
+  'walletLoginMetrics',
+];
 
-const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];
+// `test` is the switch set of test harnesses (E2E stacks): every feature on.
+// It is never deployed; Staging equals Production stays the rule for stg/prd.
+const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];
 const FEATURE_CONFIG_DIR = path.join(__dirname, 'config', 'features');
 
 function featureFilePath(env, dir) {

@@ -4,6 +4,14 @@ const http = require('http');
 const net = require('net');
 const { URL } = require('url');
 const { selectFeatureConfig, createFeatureAccessor } = require('./features');
+const {
+  WALLET_LOGIN_METRICS_PATH,
+  MAX_BODY_BYTES,
+  BODY_TIMEOUT_MS,
+  PREFLIGHT_HEADERS,
+  checkedWalletLoginMetric,
+  createRateLimiter,
+} = require('./wallet-login-metrics');
 
 function orFallback(value, fallback) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -316,7 +324,10 @@ function isLocallyFilledPath(path) {
   return swaggerListsGet(p);
 }
 
+// The one predicate that decides local versus forwarded: the wallet login
+// records (feature walletLoginMetrics) and the GET/HEAD paths this process fills.
 function isKnownLocalRequest(req) {
+  if (isWalletLoginMetricsRequest(req)) return true;
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   if (req.headers.authorization !== undefined) return false;
   const url = req.url ?? '/';
@@ -459,6 +470,21 @@ function rejectUnserved(res) {
   });
 }
 
+// Methods a forwarded request may be sent with a second time: without a body
+// there is nothing to replay, and the upstream did not act on a request whose
+// connection it closed before any answer.
+const RETRY_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+
+function hasRequestBody(headers) {
+  return headers['transfer-encoding'] !== undefined || +(headers['content-length'] ?? 0) > 0;
+}
+
+// The first two path segments of a forwarded request, for its log line: they
+// tell the upstream area apart and carry no id or secret of the path.
+function logRoute(path) {
+  return path.split('?')[0].split('/').slice(0, 3).join('/');
+}
+
 function proxy(req, res) {
   if (!canWrite(res)) return;
   const target = new URL(BACKEND);
@@ -469,44 +495,64 @@ function proxy(req, res) {
     method: req.method,
     headers: { ...req.headers, host: target.host },
   };
-  const p = http.request(opts, (up) => {
-    const chunks = [];
-    up.on('data', (c) => chunks.push(c));
-    up.on('end', () => {
-      if (!canWrite(res)) return;
-      const body = Buffer.concat(chunks);
-      const headers = { ...up.headers };
-      delete headers['transfer-encoding'];
-      res.writeHead(up.statusCode, headers);
-      res.end(body);
-    });
-  });
-  // Set before p.destroy() cuts the upstream request for a client that went
-  // away, so the "socket hang up" it then reports is not logged as an error.
+  const startedAt = Date.now();
+  // Set before upstream.destroy() cuts the upstream request for a client that
+  // went away, so the "socket hang up" it then reports is not logged as an error.
   let isClientGone = false;
-  p.on('error', (err) => {
-    if (!isClientGone) console.error('proxy error', err.message);
-    if (!canWrite(res)) return;
-    res.writeHead(503, {
-      'content-type': 'application/json',
-      'retry-after': '30',
-      'access-control-allow-origin': '*',
+  let upstream;
+  function send(isRetry) {
+    // The retry takes a new connection (agent: false), never another idle one.
+    const p = http.request(isRetry ? { ...opts, agent: false } : opts, (up) => {
+      const chunks = [];
+      up.on('data', (c) => chunks.push(c));
+      up.on('end', () => {
+        if (!canWrite(res)) return;
+        const body = Buffer.concat(chunks);
+        const headers = { ...up.headers };
+        delete headers['transfer-encoding'];
+        res.writeHead(up.statusCode, headers);
+        res.end(body);
+      });
     });
-    res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
-  });
-  res.on('finish', () => p.destroy());
+    upstream = p;
+    p.on('error', (err) => {
+      // A keep-alive connection the upstream side closed while it was idle
+      // fails the next request on it before any answer ("socket hang up",
+      // ECONNRESET): a request without a body is sent once more.
+      const route = logRoute(opts.path);
+      const isStaleSocket =
+        p.reusedSocket && !isRetry && RETRY_METHODS.includes(req.method) && !hasRequestBody(opts.headers);
+      if (isStaleSocket && !isClientGone) {
+        console.warn('proxy warn: reused connection closed, sent again', req.method, route, err.message);
+        send(true).end();
+        return;
+      }
+      const detail = `reused=${p.reusedSocket} retry=${isRetry} after=${Date.now() - startedAt}ms`;
+      if (!isClientGone) console.error('proxy error', req.method, route, detail, err.message);
+      if (!canWrite(res)) return;
+      res.writeHead(503, {
+        'content-type': 'application/json',
+        'retry-after': '30',
+        'access-control-allow-origin': '*',
+      });
+      res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
+    });
+    return p;
+  }
+  const first = send(false);
+  res.on('finish', () => upstream.destroy());
   res.on('close', () => {
     // A response closed before it ended: the client went away.
     if (!res.writableEnded) isClientGone = true;
-    p.destroy();
+    upstream.destroy();
   });
   // An aborted request also closes its response; the flag is set here too so
   // the result does not depend on the order of the two events.
   req.on('aborted', () => {
     isClientGone = true;
-    p.destroy();
+    upstream.destroy();
   });
-  req.pipe(p);
+  req.pipe(first);
 }
 
 function isWalletPath(url) {
@@ -534,6 +580,10 @@ function proxyWallet(req, res) {
     headers: { ...req.headers, host: target.host },
   };
   const p = http.request(opts, (up) => {
+    if (isEventStream(up.headers)) {
+      streamWallet(req, res, up);
+      return;
+    }
     const chunks = [];
     up.on('data', (c) => chunks.push(c));
     up.on('end', () => {
@@ -551,7 +601,37 @@ function proxyWallet(req, res) {
       'retry-after': '30',
     });
   });
+  // A client that went away before its answer ended: stop the upstream
+  // request too, so a stream to wallet-api does not stay open for nobody.
+  res.on('close', () => {
+    if (!res.writableEnded) p.destroy();
+  });
   req.pipe(p);
+}
+
+function isEventStream(headers) {
+  const type = String(headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  return type === 'text/event-stream';
+}
+
+// A text/event-stream answer is a wait endpoint: its head and every event go
+// to the client at once instead of after the end of the stream. Each stream is
+// logged with its duration when it closes.
+function streamWallet(req, res, up) {
+  const started = Date.now();
+  const headers = { ...up.headers };
+  delete headers['transfer-encoding'];
+  delete headers['content-length'];
+  res.writeHead(up.statusCode, headers);
+  res.flushHeaders();
+  up.pipe(res);
+  // An upstream that breaks off its stream must not leave the client waiting.
+  up.on('close', () => {
+    if (!up.complete) res.destroy();
+  });
+  res.on('close', () => {
+    console.error('wallet stream', req.method, req.url.split('?')[0], Date.now() - started + 'ms');
+  });
 }
 
 async function checkUpstream(check) {
@@ -599,6 +679,74 @@ async function refreshCache() {
   }
 }
 
+// Feature walletLoginMetrics: POST and OPTIONS of exactly this path, with or
+// without Authorization, are answered here (wallet-login-metrics.js); part of
+// isKnownLocalRequest. While the feature is off the path is not listed and goes
+// to the upstream HTTP backend like any other.
+function isWalletLoginMetricsRequest(req) {
+  if (!isFeatureEnabled('walletLoginMetrics')) return false;
+  if (req.url !== WALLET_LOGIN_METRICS_PATH) return false;
+  return req.method === 'POST' || req.method === 'OPTIONS';
+}
+
+const takeWalletLoginMetric = createRateLimiter(20, 100);
+
+// Reads the record (at most MAX_BODY_BYTES, within BODY_TIMEOUT_MS), checks it,
+// logs one line and answers 204. The 100ms of a known answer count from the
+// arrival of the request like for every other listed route: a record that is
+// not complete within BODY_TIMEOUT_MS (below the budget) is answered 408.
+function answerWalletLoginMetric(req, res) {
+  attachResponseBudget(req, res);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, { ...PREFLIGHT_HEADERS, 'x-front-api': 'local' });
+    res.end();
+    return;
+  }
+
+  const chunks = [];
+  let size = 0;
+  let isAnswered = false;
+  // Each way here answers once: the timer is cleared by the answer, the data
+  // listener is removed by the 413, and the end of the record checks isAnswered.
+  const answer = (status, message) => {
+    isAnswered = true;
+    clearTimeout(timer);
+    if (status === 204) {
+      res.writeHead(204, { 'access-control-allow-origin': '*', 'x-front-api': 'local' });
+      res.end();
+      return;
+    }
+    sendJson(res, status, { statusCode: status, message }, 'local', { connection: 'close' });
+  };
+  const timer = setTimeout(() => answer(408, 'request timeout'), BODY_TIMEOUT_MS);
+  timer.unref();
+
+  const onData = (chunk) => {
+    size += chunk.length;
+    if (size <= MAX_BODY_BYTES) {
+      chunks.push(chunk);
+      return;
+    }
+    req.off('data', onData);
+    req.resume();
+    answer(413, 'payload too large');
+  };
+  req.on('data', onData);
+  req.on('end', () => {
+    if (isAnswered) return;
+    let record = null;
+    try {
+      record = checkedWalletLoginMetric(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    } catch {
+      record = null;
+    }
+    if (!record) return answer(400, 'invalid record');
+    if (!takeWalletLoginMetric()) return answer(429, 'too many records');
+    console.error('wallet-login ' + JSON.stringify(record));
+    answer(204);
+  });
+}
+
 const server = http.createServer((req, res) => {
   if (isWalletPath(req.url)) {
     proxyWallet(req, res);
@@ -606,6 +754,10 @@ const server = http.createServer((req, res) => {
   }
   if (!isKnownLocalRequest(req)) {
     proxy(req, res);
+    return;
+  }
+  if (isWalletLoginMetricsRequest(req)) {
+    answerWalletLoginMetric(req, res);
     return;
   }
   attachResponseBudget(req, res);
@@ -758,6 +910,7 @@ module.exports = {
   proxy,
   isWalletPath,
   proxyWallet,
+  isEventStream,
   countryDto,
   languageDto,
   tryDbRead,

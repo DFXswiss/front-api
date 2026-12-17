@@ -315,6 +315,16 @@ workflows, must fail the check or a gate case
 (`CI_START_RULE_MATRIX=1 node test/ci-start-rule.test.js` prints it). A new
 workflow is added to one of its lists in the same pull request.
 
+#### Default CI budget
+
+All automatic CI triggered by one push to a branch or one pull request update must use **at most 10 runner-minutes in
+total**. Sum the running time of all jobs across workflows, including parallel jobs and automatic follow-ups. Queue
+time does not count.
+
+Choose automatic checks by the risk of the change, the value of early feedback and the runner time they cost.
+Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
+manually triggered workflows. Required checks remain required even when run manually.
+
 ### CI runs
 
 Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
@@ -466,7 +476,10 @@ A draft that a person sets stays draft until a person marks the pull request Rea
 The visible summary is an EN/DE block, at most four sentences per language. The
 rest goes in `<details>`. Labels stand alone on their line; leave a blank line
 between the languages; leave a blank line after `</summary>` so GitHub renders
-Markdown inside the details.
+Markdown inside the details. The same rule in the one line the pull request
+text checks read:
+
+Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
 
 ```
 EN:
@@ -578,6 +591,12 @@ Missing any applicable item = changes requested.
   forwarding), and do not cite it as precedent for forwarding a listed route.
 - HEAD on a listed path is listed. It follows the same local body rules as GET
   and sends an empty response body.
+- While the switch `walletLoginMetrics` is on, `POST` and `OPTIONS` of exactly
+  `/v1/telemetry/wallet-login` (no query string, with or without
+  `Authorization`) are listed: a record of
+  [docs/wallet-login-metrics.md](docs/wallet-login-metrics.md), checked and
+  logged locally, never forwarded. It is part of `isKnownLocalRequest`; while
+  the switch is off the path is unlisted.
 - Unlisted requests (everything for which `isKnownLocalRequest` is false)
   are forwarded to `BACKEND_URL`. Those routes are **not** endpoints of this process; they belong to the upstream HTTP backend.
   Forwarding an unknown route does not make it a listed route. Unknown routes are **never named**
@@ -634,7 +653,9 @@ coverage. The coverage gate is the CI job, not a review courtesy.
 `test/routing-matrix.test.js` (arm `routing_matrix` of `test/test-server.sh`)
 crosses every `offered-routes.json` path, an unsupported nested path under every
 prefix row, the method, `Authorization` (absent, empty, set), the query string
-and the swagger snapshot. For each row it asserts `isKnownLocalRequest` and the
+and the swagger snapshot, once with every feature off and once with the switch
+`walletLoginMetrics` on through a test fixture (never through the position of an
+environment file). For each row it asserts `isKnownLocalRequest` and the
 real round-trip: a local answer without a backend call, or exactly one forward.
 `isKnownLocalRequest` is the one predicate that decides local versus forwarded;
 prefix membership or a cache entry alone never makes a request local. A change
@@ -671,7 +692,9 @@ E2E exists (any branch of the named public repo).
 
 `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) pins
 the versioned feature configuration: one file per environment, exactly the
-keys of `FEATURES` with boolean values, `stg.json` equal to `prd.json`, the
+keys of `FEATURES` with boolean values, `stg.json` equal to `prd.json` (the
+raw files compared in every key and value, each differing switch named, no
+allowlist; Feature configuration, Staging equals Production), the
 refusal of an unknown `FEATURE_ENV`, every feature off while it is unset, and
 the accessor. These checks hold whatever the current values are. Tests do not
 copy the value of a switch per environment (no value pins); where a value must
@@ -702,9 +725,9 @@ repository cannot meet a point today, the deviations after the list name it.
 - Every new feature is defined explicitly in the versioned feature
   configuration of the repository (Feature configuration, below), for every
   environment: on in Develop, off in Staging and Production. A missing entry is
-  not allowed. Staging and Production carry the same feature configuration,
-  except for a temporary difference during an explicitly ordered release, to
-  test the coming change on Staging.
+  not allowed. Staging and Production always carry the same feature
+  configuration, without exception (Feature configuration, Staging equals
+  Production).
 - A feature is safe to merge and deploy while it is off, in frontend, backend,
   API and background processes. Existing behaviour does not change
   unintentionally. A feature that is off is off everywhere: its entry points
@@ -770,7 +793,9 @@ rule set:
 
 - **Files.** `config/features/dev.json`, `config/features/stg.json` and
   `config/features/prd.json`, one per environment, plus
-  `config/features/loc.json` for local runs. They hold only non-secret boolean
+  `config/features/loc.json` for local runs and `config/features/test.json`
+  for test harnesses (E2E stacks such as DFXswiss/app `e2e-stack`), which
+  switches every feature on and is never deployed. They hold only non-secret boolean
   switches. Connection settings and secrets stay environment variables
   (README.md).
 - **Key set.** `FEATURES` in `features.js` is the one list of feature names.
@@ -778,29 +803,55 @@ rule set:
   JavaScript, so a test and a boot check take the place of a compile check:
   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) fails
   on a missing or extra key, a non-boolean value, an unknown environment name,
-  and a `stg.json` that differs from `prd.json`; `loc.json` is checked for its
-  keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
+  a `stg.json` that differs from `prd.json`, and a `test.json` that does not
+  switch every feature on; `loc.json` is checked for its keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
   selected file if it has a missing or extra key or a non-boolean value.
 - **Selection.** The process selects its environment once, at boot, from
-  `FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`). A set value that is not one of
+  `FEATURE_ENV` (`loc`, `dev`, `stg`, `prd` or `test`). A set value that is not one of
   them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
   unset or empty, the process selects the all-off configuration, and the boot logs one
-  line (`feature config: FEATURE_ENV unset, every feature off`). No feature
-  exists yet, so an unset `FEATURE_ENV` and each of the four values select
-  the same empty configuration: a deployment that sets none of them runs
-  exactly as before this configuration existed. The
-  all-off selection does not read any file; it stays all off whatever
-  `config/features/` holds.
+  line (`feature config: FEATURE_ENV unset, every feature off`). The switches
+  are listed in `features.js`. The all-off selection does not read any file;
+  it stays all off whatever `config/features/` holds.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
   from `server.js`, never a file directly. An unknown name throws.
-- **New features.** A new feature is `true` in `dev.json` and `false` in
-  `stg.json` and `prd.json`, with tests for both positions.
+- **New features.** A new feature is `true` in `dev.json` and `test.json` and
+  `false` in `stg.json` and `prd.json`, with tests for both positions.
 - **Runtime overrides.** This process has none. One may be added only if it
   can switch a feature off and never on.
+- **Staging equals Production.** Decided by the owner on 2026-12-14, verbatim: "die
+  Feature Schalter müssen zwischen PRD und STG immer identsich sein, wenn es
+  nicht identisch ist, ist es ein bug! bitte sicherstellen dass das als Regel
+  definiert und korrekt umgesetzt ist" (the feature switches of PRD and STG
+  must always be identical; a difference is a bug). There is no exception: no
+  allowlist, no test exception, no second file, no override that switches a
+  feature on and no environment variable that sets a feature switch (apart
+  from the emergency off-switch of Development and release workflow,
+  Emergency exception, which can only switch off and stays as written; its
+  follow-up configuration pull request changes `stg.json` and `prd.json`
+  together).
+  Interpretation (by the session that implemented the rule; the owner may
+  correct it): the rule applies to the versioned files at every commit of
+  every branch, so `stg.json` equals `prd.json` in every switch, key set and
+  value. An activation or deactivation pull request therefore changes the line
+  of that switch in `stg.json` and in `prd.json` together, and the only
+  difference left is one in time: for the versioned files between the
+  deployment of `staging` and the merge into `main`, for the running
+  Production until its rollout (Production rollout, below), and for an
+  emergency switch-off until its follow-up configuration pull request. A
+  difference between `stg.json` and `prd.json` themselves is a bug and is
+  fixed in a pull request of its own: because Production is live, the fix
+  normally sets the Staging value to the Production value; where that would
+  switch a feature on or off that no person ordered, or where the Production
+  value is the mistaken one, a person decides which value is right.
+  Enforced by `test/features.test.js` (arm `feature_config` of
+  `test/test-server.sh`, job `test` of `.github/workflows/test.yml`): it
+  compares the parsed `config/features/stg.json` and
+  `config/features/prd.json` as a whole, every key of either file and every
+  value, and fails with the name and both values of each differing switch.
 
-The feature list is empty today: no existing function of this process is a
-feature in this sense, and the mechanism, files and tests are in place for the
-first one. `WALLET_API_URL` and `SQL_HOST` are connection settings: they say
+The feature list is `FEATURES` in `features.js`; a function that existed
+before the configuration is no feature in this sense. `WALLET_API_URL` and `SQL_HOST` are connection settings: they say
 where the wallet upstream and the Postgres database are, and the `503` of the
 wallet paths without a valid `WALLET_API_URL`, or of a cache miss on
 `/v1/country` and `/v1/language` without `SQL_HOST`, follows from the missing
@@ -821,11 +872,83 @@ Deviations of today's state from the model and the rule:
   need those values and could change behaviour in a running deployment.
   Which nested GET paths under a listed prefix this process answers itself
   follows the upstream's swagger snapshot, outside this repository.
-- The rule allows Staging and Production to differ for a while during an
-  ordered release. Here `stg.json` and `prd.json` stay equal in every commit,
-  and the test enforces that: the activation pull request changes both files,
-  and the difference arises only while `staging` already holds that commit and
-  `main` does not yet. Recommendation: keep it that way.
+
+### External providers: mocks on Develop and Staging
+
+Decided by the owner on 2026-12-14, verbatim, in two statements: "[...]
+Externe Anbieter wie Banken und Mails müssen mittels Mocks abgedeckt werden, so
+dass man alles vollständig simulieren kann." and "[...] Das sollte klar als
+Regel definiert sein, dass es auf Staging und Develop mit Mocks abgedeckt wird.
+Alles, was wir mit Tests abdecken können, wird mit Tests abgedeckt. Externe
+Anbieter wie Banken, die werden mit Mocks abgedeckt." (first statement:
+external providers such as banks and mail must be covered by mocks, so that
+everything can be simulated completely; second statement: it should be defined
+clearly as a rule that it is covered with mocks on Staging and Develop;
+whatever can be covered by tests is covered by tests; external providers such
+as banks are covered with mocks). The test-suite part
+of this rule stands in the public app repository (DFXswiss/app,
+CONTRIBUTING.md, "What 100 % means").
+
+- On Staging and Develop, external providers are covered by mocks, so that
+  everything can be simulated completely.
+- Whatever can be covered by tests is covered by tests.
+
+Interpretation (by the session that wrote this rule; the owner may correct it):
+
+- **Upstreams of the same environment.** The upstream HTTP backend
+  (`BACKEND_URL`, the DFX API), the wallet upstream (`WALLET_API_URL`) and the
+  Postgres database (`SQL_*`) of a deployment are internal services of the same
+  environment, not external providers: where this process uses one of them on
+  Develop or Staging, it is that environment's instance, never a mock of it and
+  never another environment's. The external providers behind those services,
+  such as banks, exchanges, mail, KYC, screening and chains, must be covered by
+  those services under the same rule.
+- **External providers of this process.** An outbound integration of this
+  process that is not such an upstream of the same environment is an external
+  provider. On Develop and Staging it must be covered by a mock or a
+  simulator, so that every flow can be simulated completely, and no listed
+  route, forwarded path or background refresh may be off there because an
+  external provider is absent.
+- **Tests.** In the test suites, too, every external provider is replaced by a
+  mock (the test-suite rule named above); this repository's suites also
+  replace the upstreams with loopback HTTP backends and fake Postgres pools. A
+  simulator counts as a mock. "The provider is switched off in the test
+  environment" is not a mock; a disabled provider leaves the function
+  untested.
+- **No real effect outside Production.** A non-production host (Develop,
+  Staging, a local run or a test) must never reach a real external provider
+  with real effect, and never a mainnet. Production must never reach a mock or
+  a simulator.
+- **Test networks and sandboxes.** Whether a public test network or a
+  provider's sandbox counts as a simulator or as a real provider is not decided
+  here; the owner decides that.
+- **Staging equals Production.** A feature switch never differs between
+  `stg.json` and `prd.json` for want of a provider (Feature configuration,
+  Staging equals Production): a provider that is absent on Develop or Staging
+  is covered by its mock or simulator, never by a switch that differs; Staging
+  must reach the mock where Production reaches the real provider.
+
+This process has no external provider of its own today: `server.js` reaches
+only `BACKEND_URL`, `WALLET_API_URL` and Postgres. Deviations of today's state
+from this rule (their fixes are follow-up work in the deployment environment,
+outside this repository, unless an entry names a change here):
+
+- A Develop or Staging deployment that leaves `WALLET_API_URL` (or gives it no
+  valid URL) or `SQL_HOST` unset where Production's is set answers `503` on
+  the paths of that upstream (`/v1/wallet` and the paths under it;
+  `/v1/country` and `/v1/language` on a cache miss), so those paths cannot be
+  simulated there, against the owner's aim that everything can be simulated
+  completely (decision above). The values per deployment are not in this
+  repository, so it cannot show whether a Develop or Staging deployment does
+  so.
+- Nothing in the code checks that `BACKEND_URL`, `WALLET_API_URL` and
+  `SQL_HOST` of a Develop or Staging deployment name that environment's
+  services and not another environment's, and while no deployment sets
+  `FEATURE_ENV` the process does not know its environment. Recommendation: a
+  check of the upstreams per environment in the deployment configuration; a
+  check at boot,
+  once every deployment sets `FEATURE_ENV`, must not bring host names into this
+  repository (Public repository hygiene).
 
 ### Switch changes
 
@@ -846,11 +969,17 @@ switch added later.
   stay equal. The explicit order of a person, the isolation of the pull
   request, the emergency exception and the equality of `stg.json` and
   `prd.json` stay as written above.
+- **`test.json` is no switch file.** `config/features/test.json` is the switch
+  set of test harnesses and switches every feature on by definition; it is
+  never switched in a one-line pull request. A new feature adds its `true`
+  line there together with its key. "Every feature on in `test.json`" is a
+  structural rule, not a position of an environment.
 - **Mechanism tests, no value pins.** Tests check the mechanism of the
   switches, never the shipped value of a real switch. They check structural
   rules that hold whatever the values are: every key in every file, boolean
   values, an unknown environment refused, and dependencies between files such
-  as `stg.json` equal to `prd.json`. Where a value must be guarded, review
+  as `stg.json` equal to `prd.json` and every feature on in `test.json`.
+  Where a value must be guarded, review
   guards it, not a copy in a test. A test that needs a switch in a given
   position sets it itself (for example with fixture files) or reads the value
   from the configuration file; it does not assert the position of an
