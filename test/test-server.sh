@@ -26,6 +26,7 @@
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production source file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
+#   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -299,10 +300,10 @@ features_test="$repo_root/test/features.test.js"
 test -f "$features_ts" || fail "feature_config: src/feature/features.ts missing"
 test -f "$feature_service" || fail "feature_config: src/feature/feature.service.ts missing"
 test -f "$features_test" || fail "feature_config: test/features.test.js missing"
-for env in loc dev stg prd; do
+for env in loc dev stg prd test; do
   test -f "$repo_root/config/features/${env}.json" || fail "feature_config: config/features/${env}.json missing"
 done
-grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];" "$features_ts" || fail "feature_config: environment list changed"
+grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];" "$features_ts" || fail "feature_config: environment list changed"
 grep -Fq 'selectFeatureConfig(process.env.FEATURE_ENV)' "$main_ts" || fail "feature_config: src/main.ts must select the configuration once from FEATURE_ENV"
 [ "$(grep -c 'selectFeatureConfig(' "$main_ts")" -eq 1 ] || fail "feature_config: src/main.ts must select the configuration exactly once"
 [ "$(grep -rl 'selectFeatureConfig(' "$src" | grep -vxF -e "$main_ts" -e "$features_ts" | wc -l)" -eq 0 ] || fail "feature_config: only src/main.ts may select the configuration"
@@ -334,6 +335,18 @@ bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run f
 npx c8 --clean=false --reporter=none node test/features.test.js || fail "feature_config: node test/features.test.js failed"
 
 npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"
+
+metrics_dir="$src/wallet-login-metrics"
+metrics_service="$metrics_dir/wallet-login-metrics.service.ts"
+metrics_controller="$metrics_dir/wallet-login-metrics.controller.ts"
+for f in "$metrics_dir/wallet-login-metrics.ts" "$metrics_service" "$metrics_controller" "$metrics_dir/wallet-login-metrics.module.ts"; do
+  [ -f "$f" ] || fail "wallet_login_metrics: missing $f"
+done
+grep -Fq "if (!this.features.isFeatureEnabled('walletLoginMetrics')) return false;" "$metrics_service" || fail "wallet_login_metrics: the route must be answered only while the feature is on"
+grep -Fq "console.error('wallet-login ' + JSON.stringify(record));" "$metrics_service" || fail "wallet_login_metrics: only the checked record may be logged"
+grep -Fq 'if (this.walletLoginMetrics.isWalletLoginMetricsRequest(req)) return true;' "$swagger_allowlist" || fail "wallet_login_metrics: the records path must be part of isKnownLocalRequest (budget, never forwarded while on)"
+grep -Fq 'WalletLoginMetricsModule,' "$src/app.module.ts" || fail "wallet_login_metrics: the application must contain the module (the image compiles src/)"
+npx c8 --clean=false --reporter=none node test/wallet-login-metrics.test.js || fail "wallet_login_metrics: node test/wallet-login-metrics.test.js failed"
 
 npm run coverage:report || fail "coverage 100% gate failed"
 

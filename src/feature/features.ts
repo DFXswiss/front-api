@@ -13,13 +13,21 @@ export interface FeatureSelection {
 }
 
 // Every feature switch of this process. A new feature adds its name here and
-// one boolean entry to every file in config/features/: true in dev.json,
-// false in stg.json and prd.json. stg.json always equals prd.json in every
+// one boolean entry to every file in config/features/: true in dev.json and
+// test.json (test.json switches every feature on by definition), false in
+// stg.json and prd.json. stg.json always equals prd.json in every
 // switch, so an activation or deactivation changes both files together;
-// test/features.test.js fails on any difference. No feature exists yet.
-export const FEATURES: string[] = [];
+// test/features.test.js fails on any difference.
+export const FEATURES: string[] = [
+  // POST /v1/telemetry/wallet-login answered here: one privacy-safe outcome
+  // record per browser wallet login attempt of the app, logged for the
+  // aggregate monitoring (src/wallet-login-metrics/); off means not listed
+  'walletLoginMetrics',
+];
 
-export const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];
+// `test` is the switch set of test harnesses (E2E stacks): every feature on.
+// It is never deployed; Staging equals Production stays the rule for stg/prd.
+export const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];
 // Compiled to dist/feature/, so the repository root is two levels up.
 export const FEATURE_CONFIG_DIR = path.join(__dirname, '..', '..', 'config', 'features');
 
