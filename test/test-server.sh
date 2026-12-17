@@ -27,6 +27,7 @@
 #   c8 --all includes every new production source file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
 #   SIGTERM/SIGINT drain: keep serving with Connection: close, exit after a quiet window or the grace  graceful_shutdown
+#   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -300,10 +301,10 @@ features_test="$repo_root/test/features.test.js"
 test -f "$features_ts" || fail "feature_config: src/feature/features.ts missing"
 test -f "$feature_service" || fail "feature_config: src/feature/feature.service.ts missing"
 test -f "$features_test" || fail "feature_config: test/features.test.js missing"
-for env in loc dev stg prd; do
+for env in loc dev stg prd test; do
   test -f "$repo_root/config/features/${env}.json" || fail "feature_config: config/features/${env}.json missing"
 done
-grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];" "$features_ts" || fail "feature_config: environment list changed"
+grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];" "$features_ts" || fail "feature_config: environment list changed"
 grep -Fq 'selectFeatureConfig(process.env.FEATURE_ENV)' "$main_ts" || fail "feature_config: src/main.ts must select the configuration once from FEATURE_ENV"
 [ "$(grep -c 'selectFeatureConfig(' "$main_ts")" -eq 1 ] || fail "feature_config: src/main.ts must select the configuration exactly once"
 [ "$(grep -rl 'selectFeatureConfig(' "$src" | grep -vxF -e "$main_ts" -e "$features_ts" | wc -l)" -eq 0 ] || fail "feature_config: only src/main.ts may select the configuration"
@@ -333,6 +334,7 @@ if grep -Eq 'server\.close\(|server\.closeIdleConnections\(' "$shutdown_ts"; the
 fi
 grep -Fq 'setImmediate(() => NetServer.prototype.close.call(this.server));' "$front_server" || fail "graceful_shutdown: the listener must close without destroying connections"
 grep -Fq 'if (state.active === 0 && state.bytesAtIdle === socket.bytesRead) socket.destroy();' "$front_server" || fail "graceful_shutdown: only a connection that served a request and received nothing since is idle"
+grep -Fq "fail('a wallet login ' + method + ' during the drain must be answered locally with Connection: close: '" "$shutdown_test" || fail "graceful_shutdown: local answers of the wallet login records must carry Connection: close during the drain"
 grep -Fq 'export const SHUTDOWN_QUIET_MS = 100;' "$shutdown_ts" || fail "graceful_shutdown: quiet window of 100 ms missing"
 grep -Fq 'if (!closing && front.inFlight === 0 && Date.now() - front.lastActivityAt >= SHUTDOWN_QUIET_MS) {' "$shutdown_ts" || fail "graceful_shutdown: a single instance keeps listening until the quiet window"
 grep -Fq 'if (this.draining) closeConnectionAfter(res);' "$front_server" || fail "graceful_shutdown: responses during the drain must carry Connection: close"
@@ -359,6 +361,17 @@ npx c8 --clean=false --reporter=none node test/features.test.js || fail "feature
 npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"
 
 npx c8 --clean=false --reporter=none node "$shutdown_test" || fail "graceful_shutdown: node test/shutdown.test.js failed"
+metrics_dir="$src/wallet-login-metrics"
+metrics_service="$metrics_dir/wallet-login-metrics.service.ts"
+metrics_controller="$metrics_dir/wallet-login-metrics.controller.ts"
+for f in "$metrics_dir/wallet-login-metrics.ts" "$metrics_service" "$metrics_controller" "$metrics_dir/wallet-login-metrics.module.ts"; do
+  [ -f "$f" ] || fail "wallet_login_metrics: missing $f"
+done
+grep -Fq "if (!this.features.isFeatureEnabled('walletLoginMetrics')) return false;" "$metrics_service" || fail "wallet_login_metrics: the route must be answered only while the feature is on"
+grep -Fq "console.error('wallet-login ' + JSON.stringify(record));" "$metrics_service" || fail "wallet_login_metrics: only the checked record may be logged"
+grep -Fq 'if (this.walletLoginMetrics.isWalletLoginMetricsRequest(req)) return true;' "$swagger_allowlist" || fail "wallet_login_metrics: the records path must be part of isKnownLocalRequest (budget, never forwarded while on)"
+grep -Fq 'WalletLoginMetricsModule,' "$src/app.module.ts" || fail "wallet_login_metrics: the application must contain the module (the image compiles src/)"
+npx c8 --clean=false --reporter=none node test/wallet-login-metrics.test.js || fail "wallet_login_metrics: node test/wallet-login-metrics.test.js failed"
 
 npm run coverage:report || fail "coverage 100% gate failed"
 

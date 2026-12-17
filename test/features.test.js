@@ -46,7 +46,7 @@ const {
 } = features;
 
 // The environments and the files that hold them.
-if (!sameJson(FEATURE_ENVIRONMENTS, ['loc', 'dev', 'stg', 'prd'])) fail('environments must be loc, dev, stg, prd');
+if (!sameJson(FEATURE_ENVIRONMENTS, ['loc', 'dev', 'stg', 'prd', 'test'])) fail('environments must be loc, dev, stg, prd, test');
 if (FEATURE_CONFIG_DIR !== path.join(repoRoot, 'config', 'features')) fail('config dir must be config/features');
 if (featureFilePath('prd') !== path.join(repoRoot, 'config', 'features', 'prd.json')) fail('default file path');
 const files = fs.readdirSync(FEATURE_CONFIG_DIR).sort();
@@ -58,8 +58,8 @@ if (!sameJson(files, FEATURE_ENVIRONMENTS.map((env) => env + '.json').sort())) {
 // prd.json are identical in every switch, at every commit of every branch; a
 // difference is a bug. The raw parsed files are compared, not only the keys of
 // FEATURES, so a key in one file only and a switch added later are covered
-// without editing this test. There is no allowlist and no skip. loc.json and
-// dev.json are not compared.
+// without editing this test. There is no allowlist and no skip. loc.json,
+// dev.json and test.json are not compared.
 function featureFileDifferences(stg, prd) {
   const names = [...new Set([...Object.keys(stg), ...Object.keys(prd)])].sort();
   const differences = [];
@@ -104,6 +104,10 @@ const real = {};
 for (const env of FEATURE_ENVIRONMENTS) {
   real[env] = readFeatureConfig(env, FEATURES);
 }
+// test.json is the switch set of test harnesses: every feature is on, so an
+// E2E stack that selects FEATURE_ENV=test exercises every switched path. It is
+// never deployed and is not part of the Staging-equals-Production rule.
+if (!FEATURES.every((name) => real.test[name] === true)) fail('test.json must switch every feature on');
 if (!Array.isArray(FEATURES)) fail('FEATURES must be a list');
 if (new Set(FEATURES).size !== FEATURES.length) fail('FEATURES must not repeat a name');
 
@@ -129,8 +133,8 @@ const empty = selectFeatureConfig('', list);
 if (empty.env !== null || !sameJson(empty.config, { alpha: false, beta: false })) fail('empty must select every feature off');
 const defaultUnset = selectFeatureConfig(undefined);
 if (defaultUnset.env !== null || !sameJson(defaultUnset.config, allFeaturesOff(FEATURES))) fail('unset with the real list');
-for (const bad of ['production', 'PRD', 'Prd', ' prd', 'test', 'local', 'staging', 'develop', '0', 'true']) {
-  throwsWith(() => selectFeatureConfig(bad), 'FEATURE_ENV must be one of loc, dev, stg, prd', 'unknown environment ' + JSON.stringify(bad));
+for (const bad of ['production', 'PRD', 'Prd', ' prd', 'TEST', 'tests', 'local', 'staging', 'develop', '0', 'true']) {
+  throwsWith(() => selectFeatureConfig(bad), 'FEATURE_ENV must be one of loc, dev, stg, prd, test','unknown environment ' + JSON.stringify(bad));
 }
 for (const env of FEATURE_ENVIRONMENTS) {
   const sel = selectFeatureConfig(env);
@@ -211,7 +215,7 @@ for (const env of FEATURE_ENVIRONMENTS) {
 }
 const bootBad = boot('production');
 if (bootBad.status === 0) fail('boot with an unknown FEATURE_ENV must stop');
-if (!bootBad.stderr.includes('feature config: FEATURE_ENV must be one of loc, dev, stg, prd; got "production"')) {
+if (!bootBad.stderr.includes('feature config: FEATURE_ENV must be one of loc, dev, stg, prd, test; got "production"')) {
   fail('boot with an unknown FEATURE_ENV must say why: ' + bootBad.stderr);
 }
 

@@ -82,6 +82,37 @@ function get(port, path, agent) {
   });
 }
 
+// A wallet login record (feature walletLoginMetrics) or its preflight, with
+// the status and Connection header of the answer.
+function sendRecord(port, method) {
+  return new Promise((resolve) => {
+    const body = method === 'POST' ? Buffer.from(JSON.stringify(WALLET_LOGIN_RECORD)) : null;
+    const headers = body ? { 'content-type': 'application/json', 'content-length': body.length } : {};
+    const req = http.request({ hostname: '127.0.0.1', port, path: '/v1/telemetry/wallet-login', method, headers, agent: false }, (res) => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode, connection: res.headers.connection, via: res.headers['x-front-api'] }));
+    });
+    req.on('error', (err) => resolve({ error: err.code ?? err.message }));
+    req.end(body ?? undefined);
+  });
+}
+
+const WALLET_LOGIN_RECORD = {
+  v: 1,
+  attemptId: '0123456789abcdef',
+  outcome: 'success',
+  phase: 'session',
+  timings: { discovery: 400, session: 30 },
+  walletFamily: 'rabby',
+  walletSource: 'eip6963',
+  walletCount: 1,
+  browserFamily: 'chrome',
+  browserVersion: 131,
+  mobile: false,
+  flow: 'login',
+  retry: 0,
+};
+
 // A request with its status, Connection header, completeness and duration.
 function getHead(port, path) {
   return new Promise((resolve) => {
@@ -109,7 +140,8 @@ async function inProcess() {
 
   // 1. Graceful: an in-flight slow forward completes, the event stream ends
   //    cleanly, an idle keep-alive connection is closed, timers stop, exit 0.
-  let s = await loadFrontApi();
+  //    The wallet login records are on, so their local answers are drained too.
+  let s = await loadFrontApi({ featureSelection: { env: 'fixture', config: { walletLoginMetrics: true } } });
   if (s.config.shutdownGraceMs !== 3000) fail('SHUTDOWN_GRACE_MS env');
   let shutdown = s.app.get(ShutdownService);
   const refresh = s.app.get(CacheRefreshService);
@@ -145,6 +177,12 @@ async function inProcess() {
   if (local.status !== 200 || local.connection !== 'close') fail('a listed request during the drain must be served with Connection: close: ' + JSON.stringify(local));
   const forwarded = await getHead(port, '/v1/fast');
   if (forwarded.status !== 200 || forwarded.connection !== 'close') fail('a forwarded request during the drain must be served with Connection: close: ' + JSON.stringify(forwarded));
+  for (const method of ['POST', 'OPTIONS']) {
+    const record = await sendRecord(port, method);
+    if (record.status !== 204 || record.via !== 'local' || record.connection !== 'close') {
+      fail('a wallet login ' + method + ' during the drain must be answered locally with Connection: close: ' + JSON.stringify(record));
+    }
+  }
   const streamEnd = await stream;
   if (!streamEnd.complete || !streamEnd.body.startsWith('data: {"n":0}')) fail('event stream must end cleanly: ' + JSON.stringify(streamEnd));
   if (streamEnd.at - signalAt > 200) fail('event stream ended only after ' + (streamEnd.at - signalAt) + 'ms');
