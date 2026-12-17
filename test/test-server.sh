@@ -22,6 +22,7 @@
 #   c8 --all includes every new production .js file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
 #   wallet text/event-stream answers are streamed, not buffered  wallet_stream
+#   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -252,6 +253,11 @@ npx c8 --reporter=text --reporter=text-summary node test/server.test.js || fail 
 bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run failed"
 
 npx c8 --clean=false --reporter=none node test/features.test.js || fail "feature_config: node test/features.test.js failed"
+
+grep -Fq "if (!isFeatureEnabled('walletLoginMetrics')) return false;" "$server_js" || fail "wallet_login_metrics: the route must be answered only while the feature is on"
+grep -Fq "console.error('wallet-login ' + JSON.stringify(record));" "$server_js" || fail "wallet_login_metrics: only the checked record may be logged"
+grep -Fxq 'COPY wallet-login-metrics.js ./' "$repo_root/Dockerfile" || fail "wallet_login_metrics: image must contain wallet-login-metrics.js"
+npx c8 --clean=false --reporter=none node test/wallet-login-metrics.test.js || fail "wallet_login_metrics: node test/wallet-login-metrics.test.js failed"
 
 npm run coverage:report || fail "coverage 100% gate failed"
 

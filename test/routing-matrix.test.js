@@ -85,8 +85,10 @@ async function main() {
   const { CACHE_PREFIXES, EXACT_GET_PATHS, DERIVED_GET_PATHS, isKnownLocalRequest, putCache, cache, setSwaggerSpec, server } = s;
 
   // Inventory: the rows of offered-routes.json, not a second hand-written list.
-  const exactRows = catalog.routes.filter((row) => row.match === 'exact').map((row) => row.path);
-  const prefixRows = catalog.routes.filter((row) => row.match === 'prefix').map((row) => row.path);
+  // GET rows only: the POST row of the wallet login records has its own matrix (wallet-login-metrics.test.js).
+  const getRows = catalog.routes.filter((row) => row.method === 'GET');
+  const exactRows = getRows.filter((row) => row.match === 'exact').map((row) => row.path);
+  const prefixRows = getRows.filter((row) => row.match === 'prefix').map((row) => row.path);
   if (prefixRows.length !== CACHE_PREFIXES.length) fail('every CACHE_PREFIXES entry must be a prefix row');
   for (const p of EXACT_GET_PATHS) if (!exactRows.includes(p)) fail('exact path missing from the catalog: ' + p);
 

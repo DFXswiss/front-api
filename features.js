@@ -11,8 +11,13 @@ const path = require('path');
 // one boolean entry to every file in config/features/: true in dev.json,
 // false in stg.json and prd.json. stg.json always equals prd.json in every
 // switch, so an activation or deactivation changes both files together;
-// test/features.test.js fails on any difference. No feature exists yet.
-const FEATURES = [];
+// test/features.test.js fails on any difference.
+const FEATURES = [
+  // POST /v1/telemetry/wallet-login answered here: one privacy-safe outcome
+  // record per browser wallet login attempt of the app, logged for the
+  // aggregate monitoring (wallet-login-metrics.js); off means not listed
+  'walletLoginMetrics',
+];
 
 const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd'];
 const FEATURE_CONFIG_DIR = path.join(__dirname, 'config', 'features');
