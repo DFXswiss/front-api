@@ -32,7 +32,8 @@
 //   or pull_request clause is read only from an allowlist of operands joined by `&&`: the event, `github.ref ==
 //   'refs/heads/<b>'` (push), the base, the head of a release pair and `head.repo.full_name == github.repository`
 //   (pull_request), and a nested `||` of plain push refs or release pairs; every other operand (another spelling of
-//   a ref, a negation, a literal, any other narrowing) is refused. Any other clause is `github.event_name ==
+//   a ref, a negation, a literal, any other narrowing, more than one branch constraint, a branch other than exactly
+//   main, staging or develop) is refused. Any other clause is `github.event_name ==
 //   '<event>'` alone or an issue_comment or workflow_run clause listed in REVIEWED_CLAUSES; a job that needs a job
 //   with a condition is refused too;
 // - a row of one file is not exactly its `name:` linked to its YAML;
@@ -167,6 +168,8 @@ const HEADER = ['Workflow', ...BRANCHES, 'Ø mm:ss'];
 const LABELS = ['push', 'PR', 'release PR', 'PR after Review 1', 'schedule', 'comment', 'CI run'];
 // The head that makes a pull request into a branch its release pull request.
 const RELEASE_HEAD = { main: 'staging', staging: 'develop' };
+// The light workflows the gate dispatches (LIGHT_WORKFLOWS of ci-after-review-1.yml; the test compares them).
+const GATE_DISPATCHES = new Set(['test.yml']);
 
 function formatMean(seconds) {
   const s = Math.round(seconds);
@@ -388,9 +391,18 @@ function refFormError(event, text) {
     if (splitTop(atom, '||').length > 1) continue;
     return `the operand "${atom}" is not read`;
   }
-  // One branch per conjunction: two push refs or two bases joined by && are not read.
+  // One branch constraint per clause (one ref or base, one release pair or one || group): several joined by && are
+  // not read.
   const branchAtom = event === 'push' ? PUSH_REF : new RegExp(`^${BASE} == '[^']+'$`);
-  if (atoms.filter((atom) => branchAtom.test(atom)).length > 1) return 'more than one branch joined by && is not read';
+  const constraints = atoms.filter((atom) => branchAtom.test(atom) || splitTop(atom, '||').length > 1);
+  if (constraints.length > 1) return 'more than one branch constraint joined by && is not read';
+  // Branch names exactly as GitHub has them: expressions compare strings without case, so `Main` would match main.
+  const names = [
+    ...[...text.matchAll(/github\.ref == 'refs\/heads\/([^']*)'/g)].map((m) => m[1]),
+    ...[...text.matchAll(new RegExp(`(?:${BASE}|${HEAD}) == '([^']*)'`, 'g'))].map((m) => m[1]),
+  ];
+  const other = names.find((name) => !BRANCHES.includes(name));
+  if (other !== undefined) return `the branch "${other}" is not one of ${BRANCHES.join(', ')}`;
   const pairs = [...text.matchAll(PAIR)];
   if (pairs.some(([, base, head]) => RELEASE_HEAD[base] !== head)) return 'a pair that is no release pair';
   const heads = [...text.matchAll(new RegExp(`${HEAD} ==`, 'g'))].length;
@@ -471,10 +483,11 @@ function unsupportedOf(doc, reviewed) {
 }
 
 // The labels the YAML gives each branch cell, by the rules at the top of this file, and the forms it cannot read.
-// ctx: { disabled, reviewed }, by default DISABLED and REVIEWED_CLAUSES.
+// ctx: { disabled, reviewed, dispatched }, by default DISABLED, REVIEWED_CLAUSES and GATE_DISPATCHES.
 function analyse(file, doc, ctx = {}) {
   const disabled = ctx.disabled ?? DISABLED;
   const reviewed = ctx.reviewed ?? REVIEWED_CLAUSES;
+  const dispatched = ctx.dispatched ?? GATE_DISPATCHES;
   const labels = Object.fromEntries(BRANCHES.map((b) => [b, new Set()]));
   if (isManualOnly(doc) || disabled.has(file) || isCanceller(doc)) return { labels, errors: [] };
   const errors = unsupportedOf(doc, reviewed);
@@ -504,7 +517,7 @@ function analyse(file, doc, ctx = {}) {
     // The gate: a job limited to a Review 1 comment, or a dispatch with the head input that the gate sends.
     const viaComment =
       'issue_comment' in on && admitted('issue_comment', branch, { filter: gateComment, unconditioned: false }).length;
-    const viaDispatch = 'head' in (on.workflow_dispatch?.inputs ?? {}) && admitted('workflow_dispatch', branch).length;
+    const viaDispatch = dispatched.has(file) && 'head' in (on.workflow_dispatch?.inputs ?? {}) && admitted('workflow_dispatch', branch).length;
     if (viaComment || viaDispatch) cell.add('PR after Review 1');
     if ('schedule' in on && admitted('schedule', branch).length > 0) cell.add('schedule');
     // Any other comment that starts a job.
@@ -548,7 +561,8 @@ function checkEntry(file, doc, entry, ctx = {}) {
     }
     const want = [...labels[branch]].sort().join(' + ');
     const got = [...cell.labels].sort().join(' + ');
-    if (want !== got) errors.push(`${file} ${branch}: the YAML gives "${want || NONE}", the cell "${entry[branch]}"`);
+    const shown = want === '' ? NONE : want;
+    if (want !== got) errors.push(`${file} ${branch}: the YAML gives "${shown}", the cell "${entry[branch]}"`);
   }
   return errors;
 }
@@ -677,7 +691,7 @@ function checkTable(md, files, opts = {}) {
   }
   for (const file of Object.keys(files)) {
     if (!seen.has(file)) errors.push(`missing row for ${file}`);
-    if (workflows[file]) errors.push(...checkEntry(file, files[file], workflows[file], { disabled, reviewed }));
+    if (workflows[file]) errors.push(...checkEntry(file, files[file], workflows[file], { ...opts, disabled, reviewed }));
   }
   for (const file of Object.keys(dynamic)) if (!seen.has(file)) errors.push(`missing row for ${file}`);
   for (const file of Object.keys(workflows)) if (!(file in files)) errors.push(`WORKFLOWS entry ${file} has no file`);
@@ -698,6 +712,7 @@ module.exports = {
   BRANCHES,
   DEFAULT_BRANCH,
   DISABLED,
+  GATE_DISPATCHES,
   DYNAMIC,
   HEADER,
   MAX_SAMPLES,

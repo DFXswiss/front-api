@@ -12,6 +12,7 @@ const {
   DEFAULT_BRANCH,
   DISABLED,
   DYNAMIC,
+  GATE_DISPATCHES,
   HEADER,
   MAX_SAMPLES,
   MEASUREMENTS,
@@ -53,6 +54,15 @@ test('docs/ci-workflows.md matches every workflow file of the repository', () =>
   for (const [file, { digest }] of Object.entries(WORKFLOWS)) assert.match(digest, /^[0-9a-f]{16}$/, file);
   assert.deepEqual(BRANCHES, ['main', 'staging', 'develop']);
   assert.equal(DEFAULT_BRANCH, 'develop');
+  // GATE_DISPATCHES is the gate's list of light workflows.
+  const gateStep = files['ci-after-review-1.yml'].jobs.gate.steps.find((s) => s.env?.LIGHT_WORKFLOWS);
+  assert.deepEqual([...GATE_DISPATCHES].sort(), gateStep.env.LIGHT_WORKFLOWS.split(/\s+/).filter(Boolean).sort());
+});
+
+test('only a workflow the gate dispatches counts its head input as PR after Review 1', () => {
+  const build = FILES['build.yml'];
+  assert.deepEqual([...expectedLabels('build.yml', build, 'develop', OPTS)], ['push', 'PR after Review 1']);
+  assert.deepEqual([...expectedLabels('build.yml', build, 'develop', { ...OPTS, dispatched: new Set() })], ['push']);
 });
 
 test('the recorded sample counts and means are the measured ones', () => {
@@ -138,6 +148,7 @@ const CELLS = {
 };
 const OPTS = {
   disabled: new Set(['off.yml']),
+  dispatched: new Set(['build.yml']),
   reviewed: { [clauseHash(GATE_CLAUSE)]: { event: 'issue_comment', kind: 'gate' } },
   measurements: {
     'build.yml': [
@@ -341,6 +352,14 @@ test('in a push or pull_request clause only plain == comparisons are read; every
   // Two branches joined by && can never both hold: not read.
   has(run("github.event_name == 'pull_request' && github.base_ref == 'staging' && github.base_ref == 'main'"), 'more than one branch');
   has(run("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref == 'refs/heads/develop'"), 'more than one branch');
+  const mainOrDevelop = "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')";
+  has(run(`github.event_name == 'push' && github.ref == 'refs/heads/main' && ${mainOrDevelop}`), 'more than one branch');
+  has(run(`github.event_name == 'pull_request' && github.base_ref == 'main' && ${pairMain}`), 'more than one branch');
+  has(run(`github.event_name == 'pull_request' && github.base_ref == 'main' && ((${pairMain}) || (${pairMain}))`), 'more than one branch');
+  // Branch names exactly: GitHub compares without case, and other branches are not read.
+  has(run("github.event_name == 'push' && github.ref == 'refs/heads/Main'"), 'the branch "Main" is not one of');
+  has(run("github.event_name == 'push' && github.ref == 'refs/heads/feature'"), 'the branch "feature"');
+  has(run("github.event_name == 'pull_request' && github.base_ref == 'Staging'"), 'the branch "Staging"');
   // Other spellings of a ref and any other narrowing are no known operand.
   for (const operand of [
     "github.ref_name == 'main'",
