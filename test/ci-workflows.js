@@ -23,7 +23,13 @@
 // - the digest of a file's `on` and the `if` of each of its jobs (digestOf) differs from WORKFLOWS: any change of an
 //   event, activity type, branch, path, cron, input or job condition, that is of the startup logic, fails until its
 //   cells are reviewed and its digest updated;
-// - the canonical cells contradict the YAML by the rules of the labels above (checkEntry);
+// - the canonical cells contradict the YAML by the rules of the labels above (checkEntry): each job's condition is
+//   read on its own, clause by clause of its top-level `||`, so one job without a condition beside a release-only job
+//   makes the cell `PR`, and a condition that skips an event takes that event out of the cell;
+// - a trigger or condition form the checker cannot read: an unknown event, a glob in a branch filter, a path or tag
+//   filter, pull_request types without opened, synchronize or reopened, a condition with `${{`, or a clause that does
+//   not name exactly one event with `github.event_name == '<event>'` (it fails closed and must be extended);
+// - a row of one file is not exactly its `name:` linked to its YAML;
 // - a file or GitHub-managed workflow has no MEASUREMENTS entry, an entry names no workflow, a canceller has a
 //   sample, or a sample is malformed, repeats a run or names an event that is no trigger of its workflow;
 // - the runtime cell is not mm:ss of the mean of the file's samples (rounded to the nearest second, half up), or not
@@ -190,12 +196,12 @@ function eventsOf(on) {
   return on ?? {};
 }
 
-const conditionsOf = (doc) => Object.values(doc.jobs ?? {}).map((j) => String(j.if));
+const isFalse = (cond) => cond === false || cond === 'false';
 
 // Every job skipped on every trigger (`if: false`): no runner time.
 function isCanceller(doc) {
-  const conds = conditionsOf(doc);
-  return conds.length > 0 && conds.every((c) => c === 'false');
+  const conds = Object.values(doc.jobs ?? {}).map((j) => j?.if);
+  return conds.length > 0 && conds.every(isFalse);
 }
 
 function isManualOnly(doc) {
@@ -203,42 +209,197 @@ function isManualOnly(doc) {
   return events.length > 0 && events.every((e) => e === 'workflow_dispatch');
 }
 
-// Whether a push or pull_request filter of a trigger matches a branch.
+// The events this checker reads. workflow_call starts nothing by itself.
+const KNOWN_EVENTS = [
+  'push',
+  'pull_request',
+  'workflow_dispatch',
+  'workflow_call',
+  'schedule',
+  'issue_comment',
+  'workflow_run',
+];
+// The pull request activity types that start a run for new work on the pull request.
+const WORK_TYPES = ['opened', 'synchronize', 'reopened'];
+
+// Whether a push or pull_request filter of a trigger matches a branch (exact names; globs are refused).
 function matches(cfg, branch) {
   if (cfg?.branches) return cfg.branches.includes(branch);
   return !(cfg?.['branches-ignore'] ?? []).includes(branch);
 }
 
-// Whether the job conditions limit a pull request into branch to its release pull request.
-function isReleaseOnly(ifs, branch) {
+// The parts of an expression split at a top-level operator (outside parentheses and quoted strings).
+function splitTop(text, op) {
+  const parts = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === "'") quoted = !quoted;
+    else if (!quoted && c === '(') depth += 1;
+    else if (!quoted && c === ')') depth -= 1;
+    else if (!quoted && depth === 0 && text.startsWith(op, i)) {
+      parts.push(text.slice(start, i).trim());
+      start = i + op.length;
+      i += op.length - 1;
+    }
+  }
+  parts.push(text.slice(start).trim());
+  return parts;
+}
+
+// The expression without parentheses that enclose all of it.
+function unwrap(text) {
+  let t = text.trim();
+  while (t.startsWith('(') && closingOf(t) === t.length - 1) t = t.slice(1, -1).trim();
+  return t;
+}
+
+// The index of the parenthesis that closes the one at index 0, or -1.
+function closingOf(text) {
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "'") quoted = !quoted;
+    else if (!quoted && text[i] === '(') depth += 1;
+    else if (!quoted && text[i] === ')') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+// A job condition as the events it admits: { all } without a condition, { never } for `if: false`, else the clauses
+// of its top-level `||`, each naming exactly one event with `github.event_name == '<event>'`. Any other form is an
+// error: the checker fails closed instead of guessing.
+function jobOf(id, cond) {
+  if (cond === undefined || cond === null || cond === true || cond === 'true') return { all: true };
+  if (isFalse(cond)) return { never: true };
+  if (typeof cond !== 'string') return { error: `job ${id}: unsupported condition ${JSON.stringify(cond)}` };
+  if (cond.includes('${{')) return { error: `job ${id}: a condition with \${{ is not read; write it bare` };
+  const clauses = [];
+  for (const part of splitTop(cond.replace(/\s+/g, ' '), '||')) {
+    const text = unwrap(part);
+    const events = [...text.matchAll(/github\.event_name == '([a-z_]+)'/g)].map((m) => m[1]);
+    if (/github\.event_name\s*!=/.test(text) || new Set(events).size !== 1) {
+      return { error: `job ${id}: unsupported condition clause "${text}"; extend the checker` };
+    }
+    clauses.push({ event: events[0], text });
+  }
+  return { clauses };
+}
+
+// The branches a clause compares a ref with, or null without such a comparison.
+function refsOf(text, pattern) {
+  const refs = [...text.matchAll(pattern)].map((m) => m[1]);
+  return refs.length > 0 ? refs : null;
+}
+
+// Whether the clause limits a pull request into branch to its release pull request.
+function isReleaseOnly(text, branch) {
   const head = RELEASE_HEAD[branch];
   if (!head) return false;
   const forms = [
     `github.event.pull_request.base.ref == '${branch}' && github.event.pull_request.head.ref == '${head}'`,
     `github.base_ref == '${branch}' && github.head_ref == '${head}'`,
   ];
-  return forms.some((form) => ifs.includes(form));
+  return forms.some((form) => text.includes(form));
 }
 
-// The labels the YAML gives a branch cell, by the rules at the top of this file: none for a workflow that starts only
-// by hand, is disabled on GitHub or only skips.
-function expectedLabels(file, doc, branch, disabled = DISABLED) {
+// What a clause admits for event on branch: null (nothing), true, or for pull_request 'PR' or 'release PR'.
+function clauseAdmits(clause, event, branch) {
+  if (clause.event !== event) return null;
+  if (event === 'push') {
+    const refs = refsOf(clause.text, /github\.ref == 'refs\/heads\/([^']+)'/g);
+    return refs === null || refs.includes(branch) ? true : null;
+  }
+  if (event === 'pull_request') {
+    const bases = refsOf(clause.text, /(?:github\.event\.pull_request\.base\.ref|github\.base_ref) == '([^']+)'/g);
+    if (bases !== null && !bases.includes(branch)) return null;
+    return isReleaseOnly(clause.text, branch) ? 'release PR' : 'PR';
+  }
+  return true;
+}
+
+// The errors of trigger and condition forms this checker cannot read (none for a manual-only, disabled or skip-only
+// workflow, which starts nothing).
+function unsupportedOf(doc) {
+  const errors = [];
   const on = eventsOf(doc.on);
-  const ifs = conditionsOf(doc).join('\n');
-  const labels = new Set();
-  if (isManualOnly(doc) || disabled.has(file) || isCanceller(doc)) return labels;
-  if ('push' in on && matches(on.push, branch)) labels.add('push');
-  if ('pull_request' in on && matches(on.pull_request, branch)) {
-    labels.add(isReleaseOnly(ifs, branch) ? 'release PR' : 'PR');
+  for (const event of Object.keys(on)) {
+    if (!KNOWN_EVENTS.includes(event)) errors.push(`unsupported trigger ${event}; extend the checker`);
   }
-  if (branch === DEFAULT_BRANCH) {
-    const gate = ifs.includes('First review with ') || 'head' in (on.workflow_dispatch?.inputs ?? {});
-    if (gate) labels.add('PR after Review 1');
-    if ('schedule' in on) labels.add('schedule');
-    if ('issue_comment' in on && !gate) labels.add('comment');
-    if ('workflow_run' in on) labels.add('CI run');
+  for (const event of ['push', 'pull_request']) {
+    const cfg = on[event];
+    if (!cfg || typeof cfg !== 'object') continue;
+    for (const key of ['paths', 'paths-ignore', 'tags', 'tags-ignore']) {
+      if (key in cfg) errors.push(`${event} filter ${key} is not read; extend the checker`);
+    }
+    for (const key of ['branches', 'branches-ignore']) {
+      const glob = (cfg[key] ?? []).find((b) => /[*?[\]!+]/.test(String(b)));
+      if (glob !== undefined) errors.push(`${event} ${key} "${glob}" is a pattern; extend the checker`);
+    }
   }
-  return labels;
+  const types = on.pull_request?.types;
+  if (types && !types.some((t) => WORK_TYPES.includes(t))) {
+    errors.push(`pull_request types ${types.join(', ')} start no run for new work; extend the checker`);
+  }
+  for (const [id, job] of Object.entries(doc.jobs ?? {})) {
+    const parsed = jobOf(id, job?.if);
+    if (parsed.error) errors.push(parsed.error);
+  }
+  return errors;
+}
+
+// The labels the YAML gives each branch cell, by the rules at the top of this file, and the forms it cannot read.
+function analyse(file, doc, disabled = DISABLED) {
+  const labels = Object.fromEntries(BRANCHES.map((b) => [b, new Set()]));
+  if (isManualOnly(doc) || disabled.has(file) || isCanceller(doc)) return { labels, errors: [] };
+  const errors = unsupportedOf(doc);
+  const on = eventsOf(doc.on);
+  const jobs = Object.entries(doc.jobs ?? {})
+    .map(([id, job]) => jobOf(id, job?.if))
+    .filter((j) => !j.error && !j.never);
+  // What the jobs admit together for an event on a branch: a job without a condition admits every run of it; a job
+  // with a condition admits what its clauses (those that pass the filter) admit.
+  const admitted = (event, branch, { filter = () => true, unconditioned = true } = {}) =>
+    jobs
+      .flatMap((j) => {
+        if (j.all) return unconditioned ? [event === 'pull_request' ? 'PR' : true] : [];
+        return j.clauses.filter(filter).map((c) => clauseAdmits(c, event, branch));
+      })
+      .filter((a) => a !== null);
+  const gateComment = (c) => c.text.includes('First review with ');
+  for (const branch of BRANCHES) {
+    const cell = labels[branch];
+    if ('push' in on && matches(on.push, branch) && admitted('push', branch).length > 0) cell.add('push');
+    if ('pull_request' in on && matches(on.pull_request, branch)) {
+      const kinds = admitted('pull_request', branch);
+      if (kinds.includes('PR')) cell.add('PR');
+      else if (kinds.includes('release PR')) cell.add('release PR');
+    }
+    if (branch !== DEFAULT_BRANCH) continue;
+    // The gate: a job limited to a Review 1 comment, or a dispatch with the head input that the gate sends.
+    const viaComment =
+      'issue_comment' in on && admitted('issue_comment', branch, { filter: gateComment, unconditioned: false }).length;
+    const viaDispatch = 'head' in (on.workflow_dispatch?.inputs ?? {}) && admitted('workflow_dispatch', branch).length;
+    if (viaComment || viaDispatch) cell.add('PR after Review 1');
+    if ('schedule' in on && admitted('schedule', branch).length > 0) cell.add('schedule');
+    // Any other comment that starts a job.
+    const otherComment = (c) => !gateComment(c);
+    if ('issue_comment' in on && admitted('issue_comment', branch, { filter: otherComment }).length > 0) {
+      cell.add('comment');
+    }
+    if ('workflow_run' in on && admitted('workflow_run', branch).length > 0) cell.add('CI run');
+  }
+  return { labels, errors };
+}
+
+// The labels the YAML gives a branch cell (forms the checker cannot read are reported by checkEntry).
+function expectedLabels(file, doc, branch, disabled = DISABLED) {
+  return analyse(file, doc, disabled).labels[branch];
 }
 
 function parseCell(cell) {
@@ -257,13 +418,15 @@ function checkEntry(file, doc, entry, disabled = DISABLED) {
   if (entry.digest !== actual) {
     errors.push(`${file}: triggers or job conditions changed (digest ${actual}); review its cells and digest`);
   }
+  const { labels, errors: unsupported } = analyse(file, doc, disabled);
+  if (unsupported.length > 0) return [...errors, ...unsupported.map((e) => `${file}: ${e}`)];
   for (const branch of BRANCHES) {
     const cell = parseCell(entry[branch]);
     if (cell.error) {
       errors.push(`${file} ${branch}: ${cell.error}`);
       continue;
     }
-    const want = [...expectedLabels(file, doc, branch, disabled)].sort().join(' + ');
+    const want = [...labels[branch]].sort().join(' + ');
     const got = [...cell.labels].sort().join(' + ');
     if (want !== got) errors.push(`${file} ${branch}: the YAML gives "${want || NONE}", the cell "${entry[branch]}"`);
   }
@@ -352,6 +515,12 @@ function checkTable(md, files, opts = {}) {
       errors.push(`${at}: ${linked.error}`);
       continue;
     }
+    // A row of one file is exactly its `name:` linked to its YAML (rows that share their cells may name a group).
+    const [only] = linked.files;
+    if (linked.files.length === 1 && files[only]) {
+      const want = `[${files[only].name ?? only}](../.github/workflows/${only})`;
+      if (wfCell !== want) errors.push(`${at}: the workflow cell must be ${want}`);
+    }
     for (const file of linked.files) {
       if (seen.has(file)) {
         errors.push(`${at}: ${file} is in two rows`);
@@ -413,6 +582,7 @@ module.exports = {
   MAX_SAMPLES,
   MEASUREMENTS,
   WORKFLOWS,
+  analyse,
   checkEntry,
   checkSamples,
   checkTable,

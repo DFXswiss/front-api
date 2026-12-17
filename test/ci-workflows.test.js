@@ -16,6 +16,7 @@ const {
   MAX_SAMPLES,
   MEASUREMENTS,
   WORKFLOWS,
+  analyse,
   checkEntry,
   checkSamples,
   checkTable,
@@ -91,27 +92,36 @@ const CANCELLER = {
   on: { push: { 'branches-ignore': ['develop'] }, pull_request: { types: ['closed'] } },
   jobs: { cancel: { if: false } },
 };
+const RELEASE_INTO_MAIN =
+  "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && " +
+  "github.event.pull_request.head.ref == 'staging'";
 const FILES = {
   'build.yml': {
+    name: 'Build',
     on: {
       push: { branches: ['develop', 'main'] },
       pull_request: { branches: ['main'] },
       workflow_dispatch: { inputs: { head: { type: 'string' } } },
     },
     jobs: {
-      a: { if: "github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging'" },
-      b: {},
+      a: { if: RELEASE_INTO_MAIN },
+      b: { if: "github.event_name == 'push' || github.event_name == 'workflow_dispatch'" },
     },
   },
   'gate.yml': {
+    name: 'Gate',
     on: { issue_comment: { types: ['created'] }, schedule: [{ cron: '1 * * * *' }], workflow_dispatch: null },
-    jobs: { a: { if: "contains(github.event.comment.body, 'First review with ')" } },
+    jobs: {
+      a: {
+        if: "github.event_name == 'schedule' || (github.event_name == 'issue_comment' && contains(github.event.comment.body, 'First review with '))",
+      },
+    },
   },
-  'hand.yaml': { on: { workflow_dispatch: { inputs: { x: { type: 'string' } } } }, jobs: { a: {} } },
+  'hand.yaml': { name: 'Hand', on: { workflow_dispatch: { inputs: { x: { type: 'string' } } } }, jobs: { a: {} } },
   'cancel-a.yml': CANCELLER,
   'cancel-b.yml': CANCELLER,
-  'off.yml': { on: { push: { branches: ['main'] } }, jobs: { d: {} } },
-  'rare.yml': { on: { pull_request: { branches: ['staging'] } }, jobs: { r: {} } },
+  'off.yml': { name: 'Off', on: { push: { branches: ['main'] } }, jobs: { d: {} } },
+  'rare.yml': { name: 'Rare', on: { pull_request: { branches: ['staging'] } }, jobs: { r: {} } },
 };
 const NO = { main: '—', staging: '—', develop: '—' };
 const CELLS = {
@@ -269,19 +279,86 @@ test('expectedLabels reads pushes, pull requests by target, release conditions a
   assert.deepEqual([...expectedLabels('x.yml', doc, 'main')], ['PR']);
   assert.deepEqual([...expectedLabels('x.yml', doc, 'staging')], ['push', 'PR']);
   assert.deepEqual([...expectedLabels('x.yml', doc, 'develop')], ['push', 'PR', 'comment', 'CI run']);
-  assert.deepEqual([...expectedLabels('x.yml', { on: 'push' }, 'main')], ['push']);
+  assert.deepEqual([...expectedLabels('x.yml', { on: 'push', jobs: { a: {} } }, 'main')], ['push']);
+  // No job, no work.
+  assert.deepEqual([...expectedLabels('x.yml', { on: 'push' }, 'main')], []);
   assert.deepEqual([...expectedLabels('x.yml', { on: ['workflow_dispatch'] }, 'develop')], []);
   assert.deepEqual([...expectedLabels('off.yml', FILES['off.yml'], 'main', OPTS.disabled)], []);
   assert.deepEqual([...expectedLabels('c.yml', CANCELLER, 'develop')], []);
   assert.deepEqual([...expectedLabels('x.yml', {}, 'develop')], []);
   // Both spellings of the release condition; the wrong head or a pull request into develop is no release PR.
   const pr = (cond) => ({ on: { pull_request: null }, jobs: { a: { if: cond } } });
-  const short = pr("github.base_ref == 'staging' && github.head_ref == 'develop'");
+  const short = pr("github.event_name == 'pull_request' && github.base_ref == 'staging' && github.head_ref == 'develop'");
   assert.deepEqual([...expectedLabels('x.yml', short, 'staging')], ['release PR']);
-  assert.deepEqual([...expectedLabels('x.yml', short, 'main')], ['PR']);
-  const wrong = pr("github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'develop'");
+  // The clause compares the base with staging only: no run into main or develop.
+  assert.deepEqual([...expectedLabels('x.yml', short, 'main')], []);
+  assert.deepEqual([...expectedLabels('x.yml', short, 'develop')], []);
+  const wrong = pr(
+    "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && " +
+      "github.event.pull_request.head.ref == 'develop'",
+  );
   assert.deepEqual([...expectedLabels('x.yml', wrong, 'main')], ['PR']);
-  assert.deepEqual([...expectedLabels('x.yml', short, 'develop')], ['PR']);
+  const anyBase = pr("github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false");
+  assert.deepEqual([...expectedLabels('x.yml', anyBase, 'develop')], ['PR']);
+});
+
+test('each job is read on its own: an unconditioned job beside a release-only job makes the cell PR', () => {
+  const both = { on: { pull_request: { branches: ['main'] } }, jobs: { a: { if: RELEASE_INTO_MAIN }, b: {} } };
+  assert.deepEqual([...expectedLabels('x.yml', both, 'main')], ['PR']);
+  has(checkEntry('x.yml', both, { ...NO, main: 'release PR', digest: digestOf(both) }), 'the YAML gives "PR"');
+  assert.deepEqual(checkEntry('x.yml', both, { ...NO, main: 'PR', digest: digestOf(both) }), []);
+  const onlyRelease = { ...both, jobs: { a: { if: RELEASE_INTO_MAIN } } };
+  assert.deepEqual([...expectedLabels('x.yml', onlyRelease, 'main')], ['release PR']);
+  // A job condition that admits no push takes push out of the cell.
+  const noPush = {
+    on: { push: { branches: ['main'] }, workflow_dispatch: null },
+    jobs: { a: { if: "github.event_name == 'workflow_dispatch'" } },
+  };
+  assert.deepEqual([...expectedLabels('x.yml', noPush, 'main')], []);
+  const pushToDevelop = {
+    on: { push: { branches: ['main', 'develop'] } },
+    jobs: { a: { if: "github.event_name == 'push' && github.ref == 'refs/heads/develop'" } },
+  };
+  assert.deepEqual([...expectedLabels('x.yml', pushToDevelop, 'main')], []);
+  assert.deepEqual([...expectedLabels('x.yml', pushToDevelop, 'develop')], ['push']);
+  // An unconditioned job beside the gate job runs on every comment.
+  const gatePlus = { ...FILES['gate.yml'], jobs: { ...FILES['gate.yml'].jobs, b: {} } };
+  assert.deepEqual([...expectedLabels('x.yml', gatePlus, 'develop')].sort(), [
+    'PR after Review 1',
+    'comment',
+    'schedule',
+  ]);
+});
+
+test('trigger and condition forms the checker cannot read fail closed', () => {
+  const run = (doc) => checkEntry('x.yml', doc, { ...NO, digest: digestOf(doc) });
+  const job = { a: {} };
+  has(run({ on: { push: { branches: ['**'] } }, jobs: job }), 'push branches "**" is a pattern');
+  has(run({ on: { push: { 'branches-ignore': ['feature/*'] } }, jobs: job }), 'branches-ignore "feature/*"');
+  has(run({ on: { push: { branches: ['main'], paths: ['src/**'] } }, jobs: job }), 'push filter paths is not read');
+  has(run({ on: { push: { tags: ['v*'] } }, jobs: job }), 'push filter tags is not read');
+  has(run({ on: { pull_request: { types: ['closed'] } }, jobs: job }), 'pull_request types closed start no run');
+  has(run({ on: { pull_request_target: null }, jobs: job }), 'unsupported trigger pull_request_target');
+  has(run({ on: { repository_dispatch: null }, jobs: job }), 'unsupported trigger repository_dispatch');
+  has(run({ on: { push: null }, jobs: { a: { if: '${{ false }}' } } }), 'job a: a condition with ${{ is not read');
+  has(run({ on: { push: null }, jobs: { a: { if: "github.event_name != 'push'" } } }), 'unsupported condition clause');
+  has(run({ on: { push: null }, jobs: { a: { if: "github.ref == 'refs/heads/main'" } } }), 'unsupported condition');
+  const mixed = "github.event_name == 'push' && github.event_name == 'schedule'";
+  has(run({ on: { push: null }, jobs: { a: { if: mixed } } }), 'unsupported condition clause');
+  has(run({ on: { push: null }, jobs: { a: { if: 1 } } }), 'job a: unsupported condition 1');
+  // In the table check too, and the cells are then not judged.
+  const glob = { ...FILES['build.yml'], on: { ...FILES['build.yml'].on, push: { branches: ['**'] } } };
+  has(check(md(), { ...FILES, 'build.yml': glob }), 'build.yml: push branches "**" is a pattern');
+  // A canceller, a manual-only and a disabled workflow start nothing, whatever their forms.
+  assert.deepEqual(run({ on: { pull_request: { types: ['closed'] } }, jobs: { c: { if: false } } }), []);
+  assert.deepEqual(analyse('off.yml', { on: { push: { tags: ['v*'] } }, jobs: job }, new Set(['off.yml'])).errors, []);
+});
+
+test('a row of one file is exactly its name linked to its YAML', () => {
+  has(check(replaced('build', '[Build]', '[Builder]')), 'the workflow cell must be [Build](../.github/workflows/build.yml)');
+  has(check(replaced('build', '(../.github/workflows/build.yml)', '(../.github/workflows/build.yml) (light)')), 'must be');
+  const unnamed = { ...FILES, 'rare.yml': { ...FILES['rare.yml'], name: undefined } };
+  has(check(md(), unnamed), 'must be [rare.yml](../.github/workflows/rare.yml)');
 });
 
 test('parseCell reads labels or —', () => {
