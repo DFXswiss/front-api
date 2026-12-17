@@ -48,7 +48,7 @@ Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `C
 - A `200` with an empty upstream body is cached and served as an empty `200`.
 - Optional Postgres reads for `GET`/`HEAD /v1/country` and `GET`/`HEAD /v1/language` when `SQL_HOST` is set
 - A GET/HEAD with `Authorization` or a query string is not listed and is forwarded to `BACKEND_URL`.
-- `POST`/`OPTIONS /v1/telemetry/wallet-login` while the switch `walletLoginMetrics` is on: one privacy-safe outcome record of a browser wallet login attempt, checked against a closed allowlist, logged as one `wallet-login {…}` line and answered `204` (`400` for any other record, `413` above 2 KiB, `408` when the record is not complete within 2 s, `429` above 20 records per second with a burst of 100 per process). The 100ms count from the end of the record. While the switch is off the path is not listed and is forwarded like any other. See [docs/wallet-login-metrics.md](docs/wallet-login-metrics.md).
+- `POST`/`OPTIONS /v1/telemetry/wallet-login` while the switch `walletLoginMetrics` is on: one privacy-safe outcome record of a browser wallet login attempt, checked against a closed allowlist, logged as one `wallet-login {…}` line and answered `204` (`400` for any other record, `413` above 2 KiB, `408` when the record is not complete within 80 ms, `429` above 20 records per second with a burst of 100 per process). Like every known answer it is due within 100ms of the request's arrival. While the switch is off the path is not listed and is forwarded like any other. See [docs/wallet-login-metrics.md](docs/wallet-login-metrics.md).
 
 Only fresh cache hits are served for known GETs. The cache is filled in the
 background, not during a client request. After the TTL the next known GET

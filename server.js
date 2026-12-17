@@ -693,10 +693,11 @@ const takeWalletLoginMetric = createRateLimiter(20, 100);
 
 // Reads the record (at most MAX_BODY_BYTES, within BODY_TIMEOUT_MS), checks it,
 // logs one line and answers 204. The 100ms of a known answer count from the
-// end of the record: how fast a client uploads is not this process's answer.
+// arrival of the request like for every other listed route: a record that is
+// not complete within BODY_TIMEOUT_MS (below the budget) is answered 408.
 function answerWalletLoginMetric(req, res) {
+  attachResponseBudget(req, res);
   if (req.method === 'OPTIONS') {
-    attachResponseBudget(req, res);
     res.writeHead(204, { ...PREFLIGHT_HEADERS, 'x-front-api': 'local' });
     res.end();
     return;
@@ -733,7 +734,6 @@ function answerWalletLoginMetric(req, res) {
   req.on('data', onData);
   req.on('end', () => {
     if (isAnswered) return;
-    attachResponseBudget(req, res);
     let record = null;
     try {
       record = checkedWalletLoginMetric(JSON.parse(Buffer.concat(chunks).toString('utf8')));

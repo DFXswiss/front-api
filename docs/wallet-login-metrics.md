@@ -39,12 +39,11 @@ The app's record carries no wallet version: an EIP-1193 wallet does not report o
 | `204`  | the record is valid; one line is logged                                 |
 | `204`  | `OPTIONS` (the CORS preflight of the app's `POST`)                      |
 | `400`  | anything that is not exactly such a record; nothing is logged           |
-| `408`  | the record is not complete within 2 s                                   |
+| `408`  | the record is not complete within 80 ms                                 |
 | `413`  | the body is larger than 2 KiB                                           |
 | `429`  | more than 20 records per second (burst 100) in this process; not logged |
 
-The 100ms of a known answer count from the end of the record, so a slow upload does not raise the response deadline
-error.
+Like every known answer, this one is due within 100ms of the request's arrival; the 408 comes before that budget ends.
 
 ## The log line
 

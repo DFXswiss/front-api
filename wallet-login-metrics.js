@@ -12,8 +12,9 @@ const WALLET_LOGIN_METRICS_PATH = '/v1/telemetry/wallet-login';
 
 // The largest record the app sends is well below 1 KiB.
 const MAX_BODY_BYTES = 2048;
-// A client that does not finish sending its record in this time is answered 408.
-const BODY_TIMEOUT_MS = 2000;
+// A client that does not finish sending its record in this time is answered
+// 408, below the 100ms budget of every known answer (counted from arrival).
+const BODY_TIMEOUT_MS = 80;
 
 const PHASES = [
   'discovery',

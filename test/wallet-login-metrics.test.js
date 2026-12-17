@@ -148,8 +148,8 @@ function send(port, method, urlPath, body, headers) {
 }
 
 // isOn true: the fixture configuration (feature on); false: FEATURE_ENV unset;
-// a string: that versioned switch set of config/features/, as a deployment or
-// the app's E2E stack selects it.
+// a string: that versioned switch set of config/features/ (only `test`, as the
+// app's E2E stack selects it).
 async function startServer(isOn, backendPort) {
   const port = await freePort();
   // the server module in a process of its own that leaves through process.exit, so c8 gets its coverage
@@ -289,8 +289,9 @@ async function serverChecks() {
   // runs this process with FEATURE_ENV test): the browser's preflight and the
   // record exactly as the app sends them (connect-injected.tsx through
   // wallet-login-metrics.ts, from the app's origin) are answered here, without
-  // an address in the logged line. The versioned production switch sets keep
-  // the path unlisted: stg and prd forward it to the upstream HTTP backend.
+  // an address in the logged line. ("Every feature on in test.json" is a
+  // structural rule; the positions of the deployed environments are pinned by
+  // no test, see CONTRIBUTING.md "No value pins".)
   const harness = await startServer('test', backendPort);
   forwarded.length = 0;
   const appOrigin = { origin: 'http://localhost:3001' };
@@ -313,17 +314,8 @@ async function serverChecks() {
   assert(forwarded.length === 0, 'test: nothing forwarded');
   await stop(harness);
 
-  for (const env of ['stg', 'prd']) {
-    const deployed = await startServer(env, backendPort);
-    forwarded.length = 0;
-    const answer = await send(deployed.port, 'POST', WALLET_LOGIN_METRICS_PATH, record(), appOrigin);
-    assert(answer.status === 404 && forwarded.length === 1, env + ': the path is forwarded to the upstream');
-    assert(!deployed.stderr.join('').includes('wallet-login '), env + ': nothing logged');
-    await stop(deployed);
-  }
-
   await new Promise((resolve) => backend.close(resolve));
-  assert(BODY_TIMEOUT_MS === 2000 && MAX_BODY_BYTES === 2048, 'limits as documented');
+  assert(BODY_TIMEOUT_MS === 80 && MAX_BODY_BYTES === 2048, 'limits as documented');
 }
 
 checks();
