@@ -34,14 +34,14 @@ The app's record carries no wallet version: an EIP-1193 wallet does not report o
 
 ## Answers
 
-| Status | When                                                                     |
-| ------ | ------------------------------------------------------------------------ |
-| `204`  | the record is valid; one line is logged                                  |
-| `204`  | `OPTIONS` (the CORS preflight of the app's `POST`)                       |
-| `400`  | anything that is not exactly such a record; nothing is logged            |
-| `408`  | the record is not complete within 2 s                                    |
-| `413`  | the body is larger than 2 KiB                                            |
-| `429`  | more than 20 records per second (burst 100) in this process; not logged  |
+| Status | When                                                                    |
+| ------ | ----------------------------------------------------------------------- |
+| `204`  | the record is valid; one line is logged                                 |
+| `204`  | `OPTIONS` (the CORS preflight of the app's `POST`)                      |
+| `400`  | anything that is not exactly such a record; nothing is logged           |
+| `408`  | the record is not complete within 2 s                                   |
+| `413`  | the body is larger than 2 KiB                                           |
+| `429`  | more than 20 records per second (burst 100) in this process; not logged |
 
 The 100ms of a known answer count from the end of the record, so a slow upload does not raise the response deadline
 error.
@@ -77,47 +77,19 @@ quantile_over_time(0.95, <stream> |= "wallet-login " | regexp "wallet-login (?P<
 
 ## Alert rules
 
-Rules in the format of Grafana alerting provisioning, for the instance that reads this process's logs. Each one
-fires on an aggregate only and names no attempt.
+The rules for the Grafana instance that reads this process's logs, each a LogQL expression with the condition that
+fires it, evaluated every minute. Each fires on an aggregate only and names no attempt. `R` stands for the record
+stage `<stream> |= "wallet-login " | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json`.
 
-```yaml
-apiVersion: 1
-groups:
-  - orgId: 1
-    name: wallet-login
-    folder: front-api
-    interval: 1m
-    rules:
-      - uid: wallet-login-failure-share
-        title: Wallet login failure share above 30 %
-        condition: C
-        for: 15m
-        # A: failed attempts (cancelled excluded), B: all attempts, C: A / B > 0.3 with at least 20 attempts
-        annotations:
-          summary: More than 30 % of browser wallet logins failed for 15 minutes (cancels excluded).
-      - uid: wallet-login-timeout-phase
-        title: Wallet login timeouts in one phase
-        condition: C
-        for: 10m
-        # A: outcome="timeout" by phase over 10m, C: A > 10 in any phase
-        annotations:
-          summary: More than 10 browser wallet logins timed out in the same phase within 10 minutes.
-      - uid: wallet-login-api-errors
-        title: Wallet login API errors
-        condition: C
-        for: 10m
-        # A: outcome="api" or outcome="offline" over 10m, C: A > 20
-        annotations:
-          summary: More than 20 browser wallet logins ended with a DFX API error or offline within 10 minutes.
-      - uid: wallet-login-silence
-        title: No wallet login records
-        condition: C
-        for: 60m
-        noDataState: Alerting
-        # A: count of all records over 60m, C: A == 0; applies only while the switch is on in the environment
-        annotations:
-          summary: No browser wallet login record for an hour although the switch is on.
-```
+| Rule                         | Expression                                                                                                                                                 | Fires when                  | Pending |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------- |
+| `wallet-login-failure-share` | `sum(count_over_time(R \| outcome!="success" \| outcome!="cancelled" [15m])) / sum(count_over_time(R [15m])) and on() sum(count_over_time(R [15m])) >= 20` | the value is above `0.3`    | 15m     |
+| `wallet-login-timeout-phase` | `max(sum by (phase) (count_over_time(R \| outcome="timeout" [10m])))`                                                                                      | the value is above `10`     | 10m     |
+| `wallet-login-api-errors`    | `sum(count_over_time(R \| outcome=~"api\|offline" [10m]))`                                                                                                 | the value is above `20`     | 10m     |
+| `wallet-login-silence`       | `sum(count_over_time(<stream> \|= "wallet-login " [60m]))`                                                                                                 | no data or the value is `0` | 60m     |
+
+`wallet-login-silence` applies only to an environment whose file has the switch on. The thresholds are starting points
+for the volume of production logins: a person adjusts them in the rule, not here.
 
 ## Switching it off
 
