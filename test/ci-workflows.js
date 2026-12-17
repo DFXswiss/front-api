@@ -29,7 +29,12 @@
 // - a trigger or condition form the checker cannot read: an unknown event, a glob in a branch filter, a path or tag
 //   filter, pull_request types without opened, synchronize or reopened, a condition with `${{`, or a clause that does
 //   not name exactly one event with `github.event_name == '<event>'` (it fails closed and must be extended);
+//   In a push or pull_request clause only plain `==` comparisons are read: a negation (`!`, `!=`), a literal true or
+//   false, a head compared outside a release pair and a nested `||` other than one of plain push refs or release pairs
+//   are refused; so are a negated Review 1 text in a comment clause and a job that needs a job with a condition;
 // - a row of one file is not exactly its `name:` linked to its YAML;
+// Limit: further narrowing inside a schedule, issue_comment or workflow_run clause (who comments, which run, which
+// repository) is not read; such a clause counts as a start, as no static check can decide when it holds.
 // - a file or GitHub-managed workflow has no MEASUREMENTS entry, an entry names no workflow, a canceller has a
 //   sample, or a sample is malformed, repeats a run or names an event that is no trigger of its workflow;
 // - the runtime cell is not mm:ss of the mean of the file's samples (rounded to the nearest second, half up), or not
@@ -183,10 +188,16 @@ function canonical(value) {
   return value ?? null;
 }
 
-// SHA-256 (first 16 hex digits) of the canonical JSON of `on` and the `if` of every job (null without one).
+// SHA-256 (first 16 hex digits) of the canonical JSON of `on`, the `if` of every job (null without one) and, when a
+// job has one, the `needs` of every job (a job is skipped when a job it needs is skipped).
 function digestOf(doc) {
-  const ifs = Object.fromEntries(Object.entries(doc.jobs ?? {}).map(([id, j]) => [id, j.if ?? null]));
-  const text = JSON.stringify(canonical({ on: doc.on, ifs }));
+  const jobs = Object.entries(doc.jobs ?? {});
+  const ifs = Object.fromEntries(jobs.map(([id, j]) => [id, j?.if ?? null]));
+  const startup = { on: doc.on, ifs };
+  if (jobs.some(([, j]) => j?.needs !== undefined)) {
+    startup.needs = Object.fromEntries(jobs.map(([id, j]) => [id, j?.needs ?? null]));
+  }
+  const text = JSON.stringify(canonical(startup));
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
@@ -286,9 +297,56 @@ function jobOf(id, cond) {
     if (/github\.event_name\s*!=/.test(text) || new Set(events).size !== 1) {
       return { error: `job ${id}: unsupported condition clause "${text}"; extend the checker` };
     }
+    const refError = refFormError(events[0], text);
+    if (refError) return { error: `job ${id}: ${refError} in "${text}"; extend the checker` };
     clauses.push({ event: events[0], text });
   }
   return { clauses };
+}
+
+const REF = String.raw`(?:github\.ref|github\.base_ref|github\.head_ref|github\.event\.pull_request\.(?:base|head)\.ref)`;
+const BASE = String.raw`(?:github\.event\.pull_request\.base\.ref|github\.base_ref)`;
+const HEAD = String.raw`(?:github\.event\.pull_request\.head\.ref|github\.head_ref)`;
+const PAIR = new RegExp(String.raw`${BASE} == '([^']+)' && ${HEAD} == '([^']+)'`, 'g');
+const PUSH_REF = /^github\.ref == 'refs\/heads\/[^']+'$/;
+
+// The parenthesised groups of an expression that hold an `||` of their own.
+function orGroupsOf(text) {
+  const groups = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] !== '(') continue;
+    const end = closingOf(text.slice(i));
+    if (end < 0) continue;
+    const inner = text.slice(i + 1, i + end);
+    if (splitTop(inner, '||').length > 1) groups.push(inner);
+  }
+  return groups;
+}
+
+// Why the ref comparisons of a push or pull_request clause cannot be read, or null. Only plain `==` comparisons
+// count: a negated ref (`!=`, `!`), a head compared outside a release pair (base and head of develop -> staging or
+// staging -> main), and a nested `||` other than one of plain push refs or of release pairs are refused.
+function refFormError(event, text) {
+  const bare = text.replace(/'[^']*'/g, "''");
+  if (event === 'issue_comment' && /!\s*contains\(\s*github\.event\.comment\.body\s*,\s*'First review with '/.test(text)) {
+    return 'a negated Review 1 text is not read';
+  }
+  if (event !== 'push' && event !== 'pull_request') return null;
+  if (new RegExp(`${REF}\\s*!=`).test(text) || /!/.test(bare)) return 'a negation is not read';
+  if (/\b(false|true)\b/.test(bare)) return 'a literal true or false is not read';
+  const pairs = [...text.matchAll(PAIR)];
+  if (pairs.some(([, base, head]) => RELEASE_HEAD[base] !== head)) return 'a pair that is no release pair';
+  const heads = [...text.matchAll(new RegExp(`${HEAD} ==`, 'g'))].length;
+  if (heads !== pairs.length) return 'a head compared outside a release pair';
+  for (const group of orGroupsOf(text)) {
+    const parts = splitTop(group, '||').map(unwrap);
+    const plain =
+      event === 'push'
+        ? parts.every((p) => PUSH_REF.test(p))
+        : parts.every((p) => new RegExp(`^${PAIR.source}$`).test(p));
+    if (!plain) return 'a nested || that is not a list of plain refs or release pairs';
+  }
+  return null;
 }
 
 // The branches a clause compares a ref with, or null without such a comparison.
@@ -346,9 +404,14 @@ function unsupportedOf(doc) {
   if (types && !types.some((t) => WORK_TYPES.includes(t))) {
     errors.push(`pull_request types ${types.join(', ')} start no run for new work; extend the checker`);
   }
-  for (const [id, job] of Object.entries(doc.jobs ?? {})) {
+  const jobs = doc.jobs ?? {};
+  for (const [id, job] of Object.entries(jobs)) {
     const parsed = jobOf(id, job?.if);
     if (parsed.error) errors.push(parsed.error);
+    // A job that needs a job with a condition inherits that condition; the checker does not combine them.
+    const needs = [job?.needs ?? []].flat();
+    const conditioned = needs.find((n) => !(n in jobs) || !jobOf(n, jobs[n]?.if).all);
+    if (conditioned !== undefined) errors.push(`job ${id} needs job ${conditioned}, which has a condition or no job`);
   }
   return errors;
 }

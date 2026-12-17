@@ -293,13 +293,67 @@ test('expectedLabels reads pushes, pull requests by target, release conditions a
   // The clause compares the base with staging only: no run into main or develop.
   assert.deepEqual([...expectedLabels('x.yml', short, 'main')], []);
   assert.deepEqual([...expectedLabels('x.yml', short, 'develop')], []);
-  const wrong = pr(
-    "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && " +
-      "github.event.pull_request.head.ref == 'develop'",
+  const anyBase = pr(
+    "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository",
   );
-  assert.deepEqual([...expectedLabels('x.yml', wrong, 'main')], ['PR']);
-  const anyBase = pr("github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false");
   assert.deepEqual([...expectedLabels('x.yml', anyBase, 'develop')], ['PR']);
+  // Both release pairs in one nested ||, as in test.yml.
+  const pairs = pr(
+    "github.event_name == 'pull_request' && ((github.event.pull_request.base.ref == 'staging' && " +
+      "github.event.pull_request.head.ref == 'develop') || (github.event.pull_request.base.ref == 'main' && " +
+      "github.event.pull_request.head.ref == 'staging'))",
+  );
+  for (const branch of ['main', 'staging']) assert.deepEqual([...expectedLabels('x.yml', pairs, branch)], ['release PR']);
+  assert.deepEqual([...expectedLabels('x.yml', pairs, 'develop')], []);
+});
+
+test('in a push or pull_request clause only plain == comparisons are read; every other form fails closed', () => {
+  const run = (cond, on = { push: { branches: ['main', 'develop'] }, pull_request: null }) => {
+    const doc = { on, jobs: { a: { if: cond } } };
+    return checkEntry('x.yml', doc, { ...NO, digest: digestOf(doc) });
+  };
+  const pairMain =
+    "github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging'";
+  has(run(`github.event_name == 'pull_request' && ((${pairMain}) || github.actor == 'someone')`), 'a nested ||');
+  has(run(`github.event_name == 'pull_request' && ((${pairMain}) || true)`), 'a literal true or false');
+  has(run("github.event_name == 'push' && github.ref != 'refs/heads/main'"), 'a negation is not read');
+  has(run("github.event_name == 'push' && !(github.ref == 'refs/heads/main')"), 'a negation is not read');
+  has(run(`github.event_name == 'pull_request' && !(${pairMain})`), 'a negation is not read');
+  has(run("github.event_name == 'pull_request' && github.base_ref != 'main'"), 'a negation is not read');
+  has(run("github.event_name == 'push' && false"), 'a literal true or false is not read');
+  has(
+    run("github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop'"),
+    'a pair that is no release pair',
+  );
+  has(run("github.event_name == 'pull_request' && github.head_ref == 'staging'"), 'a head compared outside');
+  has(
+    run("github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.actor == 'x')"),
+    'a nested ||',
+  );
+  const negatedGate = "github.event_name == 'issue_comment' && !contains(github.event.comment.body, 'First review with ')";
+  has(run(negatedGate, { issue_comment: null }), 'a negated Review 1 text is not read');
+  // Quoted text is no negation, and the narrowing of a comment clause stays allowed.
+  const comment = "github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot'";
+  assert.deepEqual(
+    checkEntry('x.yml', { on: { issue_comment: null }, jobs: { a: { if: comment } } }, {
+      ...NO,
+      develop: 'comment',
+      digest: digestOf({ on: { issue_comment: null }, jobs: { a: { if: comment } } }),
+    }),
+    [],
+  );
+});
+
+test('a job that needs a job with a condition fails closed, and needs is part of the digest', () => {
+  const on = { pull_request: { branches: ['main'] } };
+  const doc = { on, jobs: { a: { if: RELEASE_INTO_MAIN }, b: { needs: 'a' } } };
+  has(checkEntry('x.yml', doc, { ...NO, main: 'release PR', digest: digestOf(doc) }), 'job b needs job a');
+  const list = { on, jobs: { a: {}, b: { needs: ['a', 'gone'] } } };
+  has(checkEntry('x.yml', list, { ...NO, main: 'PR', digest: digestOf(list) }), 'job b needs job gone');
+  const plain = { on, jobs: { a: {}, b: { needs: 'a' } } };
+  assert.deepEqual(checkEntry('x.yml', plain, { ...NO, main: 'PR', digest: digestOf(plain) }), []);
+  assert.notEqual(digestOf(plain), digestOf({ on, jobs: { a: {}, b: {} } }));
+  assert.equal(digestOf({ on, jobs: { a: {}, b: {} } }), digestOf({ on, jobs: { a: { steps: [1] }, b: {} } }));
 });
 
 test('each job is read on its own: an unconditioned job beside a release-only job makes the cell PR', () => {
