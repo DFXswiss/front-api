@@ -464,13 +464,12 @@ A draft that a person sets stays draft until a person marks the pull request Rea
 ## PR description form
 
 The visible summary is an EN/DE block, at most four sentences per language. The
-rest goes in `<details>`. The same rule in the one line the pull request text
-checks read:
+rest goes in `<details>`. Labels stand alone on their line; leave a blank line
+between the languages; leave a blank line after `</summary>` so GitHub renders
+Markdown inside the details. The same rule in the one line the pull request
+text checks read:
 
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
- Labels stand alone on their line; leave a blank line
-between the languages; leave a blank line after `</summary>` so GitHub renders
-Markdown inside the details.
 
 ```
 EN:
