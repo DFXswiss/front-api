@@ -38,7 +38,7 @@ Direct `node server.js` continues to default `BIND` to `0.0.0.0`; the loopback b
 
 Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (capped at 100; default 100), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
 
-`FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`) selects the versioned feature configuration in `config/features/` once at boot; any other set value stops the boot. While it is unset or empty, every feature is off and the boot logs one line saying so. Feature switches live only in those files; connection settings and secrets such as `BACKEND_URL`, `WALLET_API_URL` and `SQL_*` stay environment variables. No feature exists yet. See [CONTRIBUTING.md](CONTRIBUTING.md), Development and release workflow.
+`FEATURE_ENV` (`loc`, `dev`, `stg`, `prd` or `test`) selects the versioned feature configuration in `config/features/` once at boot; any other set value stops the boot. `test` (`config/features/test.json`, every feature on) is the switch set for test harnesses such as E2E stacks only; it is never deployed, and the rule that Staging equals Production is unaffected. While it is unset or empty, every feature is off and the boot logs one line saying so. Feature switches live only in those files; connection settings and secrets such as `BACKEND_URL`, `WALLET_API_URL` and `SQL_*` stay environment variables. The switches are listed in `features.js`. See [CONTRIBUTING.md](CONTRIBUTING.md), Development and release workflow.
 
 ## Local answers
 
@@ -49,6 +49,7 @@ Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `C
 - Optional Postgres reads for `GET`/`HEAD /v1/country` and
   `GET`/`HEAD /v1/language` when `SQL_HOST` is set
 - A GET/HEAD with `Authorization` or a query string is not listed and is forwarded to `BACKEND_URL`.
+- `POST`/`OPTIONS /v1/telemetry/wallet-login` while the switch `walletLoginMetrics` is on: one privacy-safe outcome record of a browser wallet login attempt, checked against a closed allowlist, logged as one `wallet-login {…}` line and answered `204` (`400` for any other record, `413` above 2 KiB, `408` when the record is not complete within 80 ms, `429` above 20 records per second with a burst of 100 per process). Like every known answer it is due within 100ms of the request's arrival. While the switch is off the path is not listed and is forwarded like any other. See [docs/wallet-login-metrics.md](docs/wallet-login-metrics.md).
 
 Only fresh cache hits are served for known GETs. The cache is filled in the
 background, not during a client request. After the TTL the next known GET

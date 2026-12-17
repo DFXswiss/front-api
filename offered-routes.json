@@ -207,6 +207,25 @@
           "note": "No frontend E2E named that GETs /v1/bank live through the UI. Required before changing this list root."
         }
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/telemetry/wallet-login",
+      "match": "exact",
+      "usedIn": [
+        {
+          "repo": "DFXswiss/app",
+          "path": "src/components/home/wallet/connect-injected.tsx",
+          "note": "One privacy-safe outcome record per browser wallet login attempt (app switches walletLoginResilience and walletLoginMetrics). Answered here only while this process's switch walletLoginMetrics is on (POST and its OPTIONS preflight, exact path, no query); otherwise not listed and forwarded to the upstream HTTP backend."
+        }
+      ],
+      "e2e": [
+        {
+          "repo": "DFXswiss/app",
+          "path": "e2e-stack/specs/wallet-login-metrics.spec.ts",
+          "note": "Full-stack E2E on develop of DFXswiss/app (merged with #2188); its stack runs this process with FEATURE_ENV test (config/features/test.json, every feature on): a browser wallet login and a cancelled one each send one record through this process, answered 204 with x-front-api local, without an address in it."
+        }
+      ]
     }
   ]
 }
