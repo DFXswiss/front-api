@@ -780,7 +780,9 @@ rule set:
 
 - **Files.** `config/features/dev.json`, `config/features/stg.json` and
   `config/features/prd.json`, one per environment, plus
-  `config/features/loc.json` for local runs. They hold only non-secret boolean
+  `config/features/loc.json` for local runs and `config/features/test.json`
+  for test harnesses (E2E stacks such as DFXswiss/app `e2e-stack`), which
+  switches every feature on and is never deployed. They hold only non-secret boolean
   switches. Connection settings and secrets stay environment variables
   (README.md).
 - **Key set.** `FEATURES` in `features.js` is the one list of feature names.
@@ -788,11 +790,11 @@ rule set:
   JavaScript, so a test and a boot check take the place of a compile check:
   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) fails
   on a missing or extra key, a non-boolean value, an unknown environment name,
-  and a `stg.json` that differs from `prd.json`; `loc.json` is checked for its
-  keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
+  a `stg.json` that differs from `prd.json`, and a `test.json` that does not
+  switch every feature on; `loc.json` is checked for its keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
   selected file if it has a missing or extra key or a non-boolean value.
 - **Selection.** The process selects its environment once, at boot, from
-  `FEATURE_ENV` (`loc`, `dev`, `stg` or `prd`). A set value that is not one of
+  `FEATURE_ENV` (`loc`, `dev`, `stg`, `prd` or `test`). A set value that is not one of
   them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
   unset or empty, the process selects the all-off configuration, which equals
   `prd.json` as long as no feature is on in Production, and the boot logs one
@@ -801,8 +803,8 @@ rule set:
   `prd.json`; it stays all off after an activation in Production.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
   from `server.js`, never a file directly. An unknown name throws.
-- **New features.** A new feature is `true` in `dev.json` and `false` in
-  `stg.json` and `prd.json`, with tests for both positions.
+- **New features.** A new feature is `true` in `dev.json` and `test.json` and
+  `false` in `stg.json` and `prd.json`, with tests for both positions.
 - **Runtime overrides.** This process has none. One may be added only if it
   can switch a feature off and never on.
 - **Staging equals Production.** Decided by the owner on 2026-12-14, verbatim: "die

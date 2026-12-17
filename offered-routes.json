@@ -223,7 +223,7 @@
         {
           "repo": "DFXswiss/app",
           "path": "e2e-stack/specs/wallet-login-metrics.spec.ts",
-          "note": "Full-stack E2E (branch 01a284d7-resilient-wallet-login of DFXswiss/app#2188): a browser wallet login and a cancelled one each send one record through this process, answered 204 with x-front-api local, without an address in it."
+          "note": "Full-stack E2E on develop of DFXswiss/app (merged with #2188); its stack runs this process with FEATURE_ENV test (config/features/test.json, every feature on): a browser wallet login and a cancelled one each send one record through this process, answered 204 with x-front-api local, without an address in it."
         }
       ]
     }

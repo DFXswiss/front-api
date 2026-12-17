@@ -147,17 +147,20 @@ function send(port, method, urlPath, body, headers) {
   });
 }
 
+// isOn true: the fixture configuration (feature on); false: FEATURE_ENV unset;
+// a string: that versioned switch set of config/features/, as a deployment or
+// the app's E2E stack selects it.
 async function startServer(isOn, backendPort) {
   const port = await freePort();
   // the server module in a process of its own that leaves through process.exit, so c8 gets its coverage
   const script = "process.on('SIGTERM',()=>process.exit(0));require('./server.js').server.listen(+process.env.PORT,'127.0.0.1');";
-  const preload = isOn ? ['-r', './test/preload-wallet-login-metrics-on.js'] : [];
+  const preload = isOn === true ? ['-r', './test/preload-wallet-login-metrics-on.js'] : [];
   const child = spawn(process.execPath, [...preload, '-e', script], {
     cwd: repoRoot,
     env: Object.assign({}, process.env, {
       PORT: String(port),
       BACKEND_URL: 'http://127.0.0.1:' + backendPort,
-      FEATURE_ENV: '',
+      FEATURE_ENV: typeof isOn === 'string' ? isOn : '',
     }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -281,6 +284,43 @@ async function serverChecks() {
   assert(forwarded.length === 2, 'off: both requests forwarded');
   assert(!off.stderr.join('').includes('wallet-login '), 'off: nothing logged');
   await stop(off);
+
+  // The switch set of the app's full-stack E2E (DFXswiss/app e2e-stack/compose.yml
+  // runs this process with FEATURE_ENV test): the browser's preflight and the
+  // record exactly as the app sends them (connect-injected.tsx through
+  // wallet-login-metrics.ts, from the app's origin) are answered here, without
+  // an address in the logged line. The versioned production switch sets keep
+  // the path unlisted: stg and prd forward it to the upstream HTTP backend.
+  const harness = await startServer('test', backendPort);
+  forwarded.length = 0;
+  const appOrigin = { origin: 'http://localhost:3001' };
+  const browserPreflight = await send(harness.port, 'OPTIONS', WALLET_LOGIN_METRICS_PATH, undefined, {
+    ...appOrigin,
+    'access-control-request-method': 'POST',
+    'access-control-request-headers': 'content-type',
+  });
+  assert(browserPreflight.status === 204, 'test: the browser preflight is answered 204');
+  assert(browserPreflight.headers['access-control-allow-origin'] === '*', 'test: the preflight allows the app origin');
+  const cancelled = record({ outcome: 'cancelled', phase: 'permission', timings: { discovery: 400, permission: 5000 } });
+  for (const sent of [record(), cancelled]) {
+    const answer = await send(harness.port, 'POST', WALLET_LOGIN_METRICS_PATH, sent, appOrigin);
+    assert(answer.status === 204 && answer.headers['x-front-api'] === 'local', 'test: a record of the app is answered 204 locally');
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const harnessLines = harness.stderr.join('').split('\n').filter((l) => l.startsWith('wallet-login '));
+  assert(harnessLines.length === 2, 'test: one line per record');
+  assert(harnessLines.every((l) => !/0x[0-9a-f]{40}/i.test(l)), 'test: no address in a line');
+  assert(forwarded.length === 0, 'test: nothing forwarded');
+  await stop(harness);
+
+  for (const env of ['stg', 'prd']) {
+    const deployed = await startServer(env, backendPort);
+    forwarded.length = 0;
+    const answer = await send(deployed.port, 'POST', WALLET_LOGIN_METRICS_PATH, record(), appOrigin);
+    assert(answer.status === 404 && forwarded.length === 1, env + ': the path is forwarded to the upstream');
+    assert(!deployed.stderr.join('').includes('wallet-login '), env + ': nothing logged');
+    await stop(deployed);
+  }
 
   await new Promise((resolve) => backend.close(resolve));
   assert(BODY_TIMEOUT_MS === 2000 && MAX_BODY_BYTES === 2048, 'limits as documented');
