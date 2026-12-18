@@ -22,6 +22,7 @@
 #   c8 --all includes every new production .js file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
 #   wallet text/event-stream answers are streamed, not buffered  wallet_stream
+#   regtest wallet routes (also live) forwarded unchanged, uncached, never to the backend  wallet_regtest_forward
 #   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 #   an upstream answer that breaks off mid-body is answered 503 at once, not left to time out  upstream_break
 set -euo pipefail
@@ -78,6 +79,16 @@ grep -Fq 'function onUpstreamBreak(up, res, answerUnavailable) {' "$server_js" |
 grep -Fq 'if (up.complete) return;' "$server_js" || fail "upstream_break: only an answer that did not end may count as broken"
 [ "$(grep -c 'onUpstreamBreak(up, res, () => {' "$server_js")" -eq 2 ] || fail "upstream_break: both buffered paths (backend and wallet) must handle a broken answer"
 grep -q 'upstream_break' "$test_js" || fail "upstream_break: pin missing"
+grep -Fq 'await walletRegtestChecks(port, seen);' "$test_js" || fail "wallet_regtest_forward: pin missing"
+grep -Fq "'/v1/wallet/waystone/regtest/prepare'" "$test_js" || fail "wallet_regtest_forward: prepare route pin missing"
+grep -Fq "'/v1/wallet/waystone/regtest/verify'" "$test_js" || fail "wallet_regtest_forward: verify route pin missing"
+for live in address faucet account prepare submit; do
+  grep -Fq "'/v1/wallet/waystone/regtest/live/${live}'" "$test_js" || fail "wallet_regtest_forward: live ${live} route pin missing"
+done
+grep -Fq "'ab'.repeat(50000)" "$test_js" || fail "wallet_regtest_forward: large submit body pin missing"
+grep -Fq 'WALLET_LARGE_BODY, WALLET_MALFORMED_BODY]' "$test_js" || fail "wallet_regtest_forward: large submit body not used"
+grep -Fq "bodies: ['{\"to\":\"bcrt1pexample\",\"amount\":5000}', WALLET_MALFORMED_BODY]," "$test_js" || fail "wallet_regtest_forward: malformed body not used for live prepare"
+grep -Fq "bodies: ['{\"signedTx\":\"0200000001aa\"}', WALLET_LARGE_BODY, WALLET_MALFORMED_BODY]," "$test_js" || fail "wallet_regtest_forward: malformed body not used for live submit"
 grep -Fq 'never named' "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must forbid naming unknown routes"
 grep -Fq 'maxMs === undefined ? 100 : maxMs' "$test_js" || fail "known_local: helper 100ms cap is known routes only"
 grep -q 'ttl_expire' "$test_js" || fail "ttl_expire: pin missing"
