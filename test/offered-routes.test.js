@@ -15,9 +15,9 @@ if (!fs.existsSync(catalogPath)) fail('missing offered-routes.json');
 const catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
 if (!Array.isArray(catalog.routes) || catalog.routes.length === 0) fail('catalog.routes must be a non-empty array');
 
-process.env.BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:9';
-const { CACHE_PREFIXES, EXACT_GET_PATHS, isServedPath } = require('../server.js');
-const { WALLET_LOGIN_METRICS_PATH } = require('../wallet-login-metrics.js');
+const { dist } = require('./support/front-api');
+const { CACHE_PREFIXES, EXACT_GET_PATHS, isServedPath } = dist('listed-route/allowlist.js');
+const { WALLET_LOGIN_METRICS_PATH } = dist('wallet-login-metrics/wallet-login-metrics.js');
 
 // The one path this process answers for a POST (feature walletLoginMetrics).
 const POST_PATHS = [WALLET_LOGIN_METRICS_PATH];

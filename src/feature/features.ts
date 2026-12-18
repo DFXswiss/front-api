@@ -1,11 +1,16 @@
-'use strict';
-
 // Versioned feature configuration (the DFX feature configuration model).
 // One file per environment in config/features/ holds only non-secret boolean
 // switches. Connection settings and secrets stay environment variables.
 
-const fs = require('fs');
-const path = require('path');
+import * as fs from 'fs';
+import * as path from 'path';
+
+export type FeatureConfig = Record<string, boolean>;
+
+export interface FeatureSelection {
+  env: string | null;
+  config: FeatureConfig;
+}
 
 // Every feature switch of this process. A new feature adds its name here and
 // one boolean entry to every file in config/features/: true in dev.json and
@@ -13,49 +18,51 @@ const path = require('path');
 // stg.json and prd.json. stg.json always equals prd.json in every
 // switch, so an activation or deactivation changes both files together;
 // test/features.test.js fails on any difference.
-const FEATURES = [
+export const FEATURES: string[] = [
   // POST /v1/telemetry/wallet-login answered here: one privacy-safe outcome
   // record per browser wallet login attempt of the app, logged for the
-  // aggregate monitoring (wallet-login-metrics.js); off means not listed
+  // aggregate monitoring (src/wallet-login-metrics/); off means not listed
   'walletLoginMetrics',
 ];
 
 // `test` is the switch set of test harnesses (E2E stacks): every feature on.
 // It is never deployed; Staging equals Production stays the rule for stg/prd.
-const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];
-const FEATURE_CONFIG_DIR = path.join(__dirname, 'config', 'features');
+export const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];
+// Compiled to dist/feature/, so the repository root is two levels up.
+export const FEATURE_CONFIG_DIR = path.join(__dirname, '..', '..', 'config', 'features');
 
-function featureFilePath(env, dir) {
+export function featureFilePath(env: string, dir?: string): string {
   return path.join(dir ?? FEATURE_CONFIG_DIR, env + '.json');
 }
 
 // Throws unless `config` has exactly the keys of `features` and only booleans.
-function checkFeatureConfig(config, features, label) {
+export function checkFeatureConfig(config: unknown, features: string[], label: string): FeatureConfig {
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
     throw new Error('feature config ' + label + ': not an object');
   }
+  const values = config as Record<string, unknown>;
   for (const name of features) {
-    if (!Object.prototype.hasOwnProperty.call(config, name)) {
+    if (!Object.prototype.hasOwnProperty.call(values, name)) {
       throw new Error('feature config ' + label + ': missing key ' + name);
     }
-    if (typeof config[name] !== 'boolean') {
+    if (typeof values[name] !== 'boolean') {
       throw new Error('feature config ' + label + ': ' + name + ' is not a boolean');
     }
   }
-  for (const name of Object.keys(config)) {
+  for (const name of Object.keys(values)) {
     if (!features.includes(name)) {
       throw new Error('feature config ' + label + ': extra key ' + name);
     }
   }
-  return config;
+  return values as FeatureConfig;
 }
 
-function readFeatureConfig(env, features, dir) {
+export function readFeatureConfig(env: string, features: string[], dir?: string): FeatureConfig {
   const raw = fs.readFileSync(featureFilePath(env, dir), 'utf8');
   return checkFeatureConfig(JSON.parse(raw), features, env);
 }
 
-function allFeaturesOff(features) {
+export function allFeaturesOff(features: string[]): FeatureConfig {
   return Object.fromEntries(features.map((name) => [name, false]));
 }
 
@@ -63,7 +70,7 @@ function allFeaturesOff(features) {
 // selects every feature off, so a deployment that does not set the variable
 // keeps today's behaviour. A set value that is not a known environment throws:
 // there is no permissive fallback.
-function selectFeatureConfig(rawEnv, features, dir) {
+export function selectFeatureConfig(rawEnv: string | undefined, features?: string[], dir?: string): FeatureSelection {
   const list = features ?? FEATURES;
   if (rawEnv === undefined || rawEnv === '') {
     return { env: null, config: allFeaturesOff(list) };
@@ -76,23 +83,11 @@ function selectFeatureConfig(rawEnv, features, dir) {
 
 // The one accessor. Code reads a switch only through the function this
 // returns; an unknown feature name throws instead of reading as off.
-function createFeatureAccessor(config, features) {
+export function createFeatureAccessor(config: FeatureConfig, features?: string[]): (name: string) => boolean {
   const list = features ?? FEATURES;
   const frozen = Object.freeze({ ...config });
-  return function isFeatureEnabled(name) {
+  return function isFeatureEnabled(name: string): boolean {
     if (!list.includes(name)) throw new Error('unknown feature ' + name);
     return frozen[name] === true;
   };
 }
-
-module.exports = {
-  FEATURES,
-  FEATURE_ENVIRONMENTS,
-  FEATURE_CONFIG_DIR,
-  featureFilePath,
-  checkFeatureConfig,
-  readFeatureConfig,
-  allFeaturesOff,
-  selectFeatureConfig,
-  createFeatureAccessor,
-};

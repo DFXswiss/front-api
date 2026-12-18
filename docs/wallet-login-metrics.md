@@ -3,7 +3,7 @@
 While the switch `walletLoginMetrics` (`config/features/`) is on, this process answers
 `POST /v1/telemetry/wallet-login`: the app (DFXswiss/app, switches `walletLoginResilience` and `walletLoginMetrics`)
 sends one record per login attempt with a browser wallet (MetaMask, Rabby, Coinbase Wallet, Trust Wallet and every
-other EIP-1193 wallet). `wallet-login-metrics.js` checks the record against a closed allowlist and this process writes
+other EIP-1193 wallet). `src/wallet-login-metrics/wallet-login-metrics.ts` checks the record against a closed allowlist and this process writes
 it as one log line. Nothing is stored and nothing is forwarded. While the switch is off, the path is not listed and goes
 to the upstream HTTP backend like any other unlisted path; the app ignores every answer of this route.
 

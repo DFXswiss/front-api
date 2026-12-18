@@ -47,12 +47,14 @@
 //
 // Run directly, it checks .github/workflows, then proves every rule: each
 // mutation of MUTATIONS alone (on a copy) must make the check or the gate
-// scenarios fail.
+// scenarios fail. The mutation cases run in worker processes of this file, one
+// per CPU (CI_START_RULE_JOBS overrides the number; 1 runs them in this
+// process), and are judged in the order of MUTATIONS with the same messages.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const YAML = require('yaml');
 
 const repoRoot = path.resolve(__dirname, '..');
@@ -2083,67 +2085,144 @@ function applyMutation(source, target, m) {
   return null;
 }
 
-function runMutations(source) {
+// One mutation case: the problems it leaves (none when the rule catches it) and
+// its matrix row (none when the mutation could not be applied).
+function runMutationCase(source, m) {
+  const failures = [];
+  let row;
+  if (m.fixture) {
+    const text = fs.readFileSync(BEFORE_GATE_FIXTURE, 'utf8');
+    if (!text.includes(m.from)) {
+      failures.push(`mutation ${m.id} not applied: '${m.from}' is not in the fixture`);
+      return { failures };
+    }
+    const caught = checkBeforeGateFixture(text.replace(m.from, m.to));
+    row = `${m.id}: ${caught[0] ?? 'NOT CAUGHT'}`;
+    if (caught.length === 0) failures.push(`mutation ${m.id} is not caught by the fixture check`);
+    return { failures, row };
+  }
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), `mut-${m.id}-`));
+  const error = applyMutation(source, target, m);
+  if (error) {
+    failures.push(`mutation ${m.id} not applied: ${error}`);
+  } else if (m.allowed) {
+    // a change the rule must accept: no problem at all
+    const problems = check(target);
+    row = `${m.id}: ${problems.length === 0 ? 'allowed' : `WRONGLY REFUSED (${problems[0]})`}`;
+    if (problems.length > 0) failures.push(`allowed change ${m.id} is refused: ${problems.join('; ')}`);
+  } else if (m.cond) {
+    const caught = runConditionCases(target);
+    row = `${m.id}: ${caught.length > 0 ? `condition case fails (${caught[0]})` : 'NOT CAUGHT'}`;
+    if (caught.length === 0) failures.push(`mutation ${m.id} makes no condition or group case fail`);
+  } else if (m.gate) {
+    const caught = runGateCases(target);
+    row = `${m.id}: ${caught.length > 0 ? `gate case fails (${caught[0]})` : 'NOT CAUGHT'}`;
+    if (caught.length === 0) failures.push(`mutation ${m.id} makes no gate case fail`);
+  } else {
+    const problems = check(target);
+    const hit = problems.find((p) => p.startsWith(`${m.rule})`));
+    row = `${m.id}: ${hit ?? `NOT CAUGHT by rule ${m.rule}`}`;
+    if (!hit) failures.push(`mutation ${m.id} is not caught by rule ${m.rule} (${problems.join('; ') || 'no problem'})`);
+  }
+  fs.rmSync(target, { recursive: true, force: true });
+  return { failures, row };
+}
+
+// The failures and rows of case results given in the order of MUTATIONS.
+function collectMutationResults(results) {
   const failures = [];
   const rows = [];
-  for (const m of MUTATIONS) {
-    if (m.fixture) {
-      const text = fs.readFileSync(BEFORE_GATE_FIXTURE, 'utf8');
-      if (!text.includes(m.from)) {
-        failures.push(`mutation ${m.id} not applied: '${m.from}' is not in the fixture`);
-        continue;
-      }
-      const caught = checkBeforeGateFixture(text.replace(m.from, m.to));
-      rows.push(`${m.id}: ${caught[0] ?? 'NOT CAUGHT'}`);
-      if (caught.length === 0) failures.push(`mutation ${m.id} is not caught by the fixture check`);
-      continue;
-    }
-    const target = fs.mkdtempSync(path.join(os.tmpdir(), `mut-${m.id}-`));
-    const error = applyMutation(source, target, m);
-    if (error) {
-      failures.push(`mutation ${m.id} not applied: ${error}`);
-    } else if (m.allowed) {
-      // a change the rule must accept: no problem at all
-      const problems = check(target);
-      rows.push(`${m.id}: ${problems.length === 0 ? 'allowed' : `WRONGLY REFUSED (${problems[0]})`}`);
-      if (problems.length > 0) failures.push(`allowed change ${m.id} is refused: ${problems.join('; ')}`);
-    } else if (m.cond) {
-      const caught = runConditionCases(target);
-      rows.push(`${m.id}: ${caught.length > 0 ? `condition case fails (${caught[0]})` : 'NOT CAUGHT'}`);
-      if (caught.length === 0) failures.push(`mutation ${m.id} makes no condition or group case fail`);
-    } else if (m.gate) {
-      const caught = runGateCases(target);
-      rows.push(`${m.id}: ${caught.length > 0 ? `gate case fails (${caught[0]})` : 'NOT CAUGHT'}`);
-      if (caught.length === 0) failures.push(`mutation ${m.id} makes no gate case fail`);
-    } else {
-      const problems = check(target);
-      const hit = problems.find((p) => p.startsWith(`${m.rule})`));
-      rows.push(`${m.id}: ${hit ?? `NOT CAUGHT by rule ${m.rule}`}`);
-      if (!hit) failures.push(`mutation ${m.id} is not caught by rule ${m.rule} (${problems.join('; ') || 'no problem'})`);
-    }
-    fs.rmSync(target, { recursive: true, force: true });
+  for (const r of results) {
+    failures.push(...r.failures);
+    if (r.row !== undefined) rows.push(r.row);
   }
   return { failures, rows };
 }
 
-module.exports = { check, runGateCases, runMutations, MUTATIONS, GATE_IF, GUARD_IF, LIGHT_IF, LIGHT, CONTROL, DEPLOY, SERIALIZED_CONTROL };
+// Every mutation case in this process, one after another.
+function runMutations(source) {
+  return collectMutationResults(MUTATIONS.map((m) => runMutationCase(source, m)));
+}
 
-if (require.main === module) {
-  const dir = process.argv[2] ?? workflowDir;
-  const problems = check(dir).map((p) => `ci_start_rule: ${p}`);
-  problems.push(...runGateCases(dir).map((p) => `ci_start_rule: gate case ${p}`));
-  problems.push(...runConditionCases(dir).map((p) => `ci_start_rule: condition case ${p}`));
-  problems.push(...runExpressionCases().map((p) => `ci_start_rule: expression case ${p}`));
-  problems.push(...checkBeforeGateFixture(fs.readFileSync(BEFORE_GATE_FIXTURE, 'utf8')).map((p) => `ci_start_rule: ${p}`));
-  if (problems.length === 0 && process.argv[2] === undefined) {
-    const { failures, rows } = runMutations(dir);
-    problems.push(...failures.map((p) => `ci_start_rule: ${p}`));
-    // one line per row: a row message can contain a newline (a block-scalar condition)
-    if (process.env.CI_START_RULE_MATRIX) for (const row of rows) console.log(row.replace(/\n/g, '\\n'));
+// Every mutation case in `jobs` worker processes of this file (worker w takes
+// the cases w, w + jobs, ...). The results are put back in the order of
+// MUTATIONS, so failures and rows equal those of runMutations; a worker that
+// fails or gives no result for a case fails that case.
+function runMutationsParallel(source, jobs) {
+  const count = Math.max(1, Math.min(jobs, MUTATIONS.length));
+  const workers = [];
+  for (let w = 0; w < count; w++) {
+    const indexes = [];
+    for (let i = w; i < MUTATIONS.length; i += count) indexes.push(i);
+    workers.push(
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, [__filename, '--mutation-worker', source, indexes.join(',')], {
+          stdio: ['ignore', 'pipe', 'inherit'],
+        });
+        let out = '';
+        child.stdout.on('data', (c) => (out += c));
+        child.on('close', (code) => resolve({ code, indexes, out }));
+      }),
+    );
   }
-  if (problems.length > 0) {
-    for (const p of problems) console.error(`FAIL: ${p}`);
+  return Promise.all(workers).then((done) => {
+    const results = new Array(MUTATIONS.length);
+    const workerFailures = [];
+    for (const { code, indexes, out } of done) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(out);
+      } catch {
+        parsed = null;
+      }
+      if (code !== 0 || !Array.isArray(parsed) || parsed.length !== indexes.length) {
+        workerFailures.push(`mutation worker of ${indexes.length} cases exited ${code} without its results`);
+        continue;
+      }
+      indexes.forEach((i, k) => (results[i] = parsed[k]));
+    }
+    const merged = collectMutationResults(
+      MUTATIONS.map((m, i) => results[i] ?? { failures: [`mutation ${m.id} has no result`] }),
+    );
+    return { failures: [...workerFailures, ...merged.failures], rows: merged.rows };
+  });
+}
+
+function mutationJobs() {
+  const set = Number(process.env.CI_START_RULE_JOBS);
+  if (Number.isInteger(set) && set > 0) return set;
+  return os.availableParallelism ? os.availableParallelism() : os.cpus().length;
+}
+
+module.exports = { check, runGateCases, runMutations, runMutationsParallel, MUTATIONS, GATE_IF, GUARD_IF, LIGHT_IF, LIGHT, CONTROL, DEPLOY, SERIALIZED_CONTROL };
+
+if (require.main === module && process.argv[2] === '--mutation-worker') {
+  // A worker of runMutationsParallel: the cases at the given indexes, as JSON.
+  const [source, list] = process.argv.slice(3);
+  const indexes = list.split(',').map(Number);
+  process.stdout.write(JSON.stringify(indexes.map((i) => runMutationCase(source, MUTATIONS[i]))));
+} else if (require.main === module) {
+  (async () => {
+    const dir = process.argv[2] ?? workflowDir;
+    const problems = check(dir).map((p) => `ci_start_rule: ${p}`);
+    problems.push(...runGateCases(dir).map((p) => `ci_start_rule: gate case ${p}`));
+    problems.push(...runConditionCases(dir).map((p) => `ci_start_rule: condition case ${p}`));
+    problems.push(...runExpressionCases().map((p) => `ci_start_rule: expression case ${p}`));
+    problems.push(...checkBeforeGateFixture(fs.readFileSync(BEFORE_GATE_FIXTURE, 'utf8')).map((p) => `ci_start_rule: ${p}`));
+    if (problems.length === 0 && process.argv[2] === undefined) {
+      const jobs = mutationJobs();
+      const { failures, rows } = jobs === 1 ? runMutations(dir) : await runMutationsParallel(dir, jobs);
+      problems.push(...failures.map((p) => `ci_start_rule: ${p}`));
+      // one line per row: a row message can contain a newline (a block-scalar condition)
+      if (process.env.CI_START_RULE_MATRIX) for (const row of rows) console.log(row.replace(/\n/g, '\\n'));
+    }
+    if (problems.length > 0) {
+      for (const p of problems) console.error(`FAIL: ${p}`);
+      process.exit(1);
+    }
+    console.log('ok front-api ci start rule');
+  })().catch((err) => {
+    console.error(`FAIL: ci_start_rule: ${err && err.stack ? err.stack : err}`);
     process.exit(1);
-  }
-  console.log('ok front-api ci start rule');
+  });
 }

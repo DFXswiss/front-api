@@ -1,5 +1,3 @@
-'use strict';
-
 // The intake of the privacy-safe wallet login metrics (feature walletLoginMetrics).
 // The app sends one record per browser wallet login attempt. This process checks
 // it against a closed allowlist, writes one log line for the aggregate
@@ -8,15 +6,15 @@
 // so an address, a signature, a wallet name, a user agent or a raw error text
 // can never reach the log through this route.
 
-const WALLET_LOGIN_METRICS_PATH = '/v1/telemetry/wallet-login';
+export const WALLET_LOGIN_METRICS_PATH = '/v1/telemetry/wallet-login';
 
 // The largest record the app sends is well below 1 KiB.
-const MAX_BODY_BYTES = 2048;
+export const MAX_BODY_BYTES = 2048;
 // A client that does not finish sending its record in this time is answered
 // 408, below the 100ms budget of every known answer (counted from arrival).
-const BODY_TIMEOUT_MS = 80;
+export const BODY_TIMEOUT_MS = 80;
 
-const PHASES = [
+export const PHASES = [
   'discovery',
   'permission',
   'chainRead',
@@ -28,7 +26,7 @@ const PHASES = [
   'auth',
   'session',
 ];
-const OUTCOMES = [
+export const OUTCOMES = [
   'success',
   'rejected',
   'pending',
@@ -66,15 +64,32 @@ const REQUIRED = [
 ];
 const OPTIONAL = ['apiCode'];
 
-function isInt(value, min, max) {
-  return Number.isInteger(value) && value >= min && value <= max;
+export interface WalletLoginMetric {
+  v: 1;
+  attemptId: string;
+  outcome: string;
+  phase: string;
+  timings: Record<string, number>;
+  walletFamily: string;
+  walletSource: string;
+  walletCount: number;
+  browserFamily: string;
+  browserVersion: number;
+  mobile: boolean;
+  flow: string;
+  retry: number;
+  apiCode?: string;
 }
 
-function isPlainObject(value) {
+function isInt(value: unknown, min: number, max: number): boolean {
+  return Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function validTimings(timings) {
+function validTimings(timings: unknown): boolean {
   if (!isPlainObject(timings)) return false;
   return Object.entries(timings).every(([phase, ms]) => PHASES.includes(phase) && isInt(ms, 0, MAX_TIMING_MS));
 }
@@ -83,7 +98,7 @@ function validTimings(timings) {
  * The record to log, rebuilt from the allowlisted fields only, or null when the
  * input is not exactly such a record.
  */
-function checkedWalletLoginMetric(input) {
+export function checkedWalletLoginMetric(input: unknown): WalletLoginMetric | null {
   if (!isPlainObject(input)) return null;
   const keys = Object.keys(input);
   if (keys.some((key) => !REQUIRED.includes(key) && !OPTIONAL.includes(key))) return null;
@@ -93,40 +108,41 @@ function checkedWalletLoginMetric(input) {
     input.v === 1 &&
     typeof input.attemptId === 'string' &&
     /^[0-9a-f]{16}$/.test(input.attemptId) &&
-    OUTCOMES.includes(input.outcome) &&
-    PHASES.includes(input.phase) &&
+    OUTCOMES.includes(input.outcome as string) &&
+    PHASES.includes(input.phase as string) &&
     validTimings(input.timings) &&
-    WALLET_FAMILIES.includes(input.walletFamily) &&
-    WALLET_SOURCES.includes(input.walletSource) &&
+    WALLET_FAMILIES.includes(input.walletFamily as string) &&
+    WALLET_SOURCES.includes(input.walletSource as string) &&
     isInt(input.walletCount, 0, 5) &&
-    BROWSER_FAMILIES.includes(input.browserFamily) &&
+    BROWSER_FAMILIES.includes(input.browserFamily as string) &&
     isInt(input.browserVersion, 0, 999) &&
     typeof input.mobile === 'boolean' &&
-    FLOWS.includes(input.flow) &&
+    FLOWS.includes(input.flow as string) &&
     isInt(input.retry, 0, 5) &&
     (input.apiCode === undefined || (typeof input.apiCode === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(input.apiCode)));
   if (!valid) return null;
 
-  const timings = {};
+  const given = input.timings as Record<string, number>;
+  const timings: Record<string, number> = {};
   for (const phase of PHASES) {
-    if (input.timings[phase] !== undefined) timings[phase] = input.timings[phase];
+    if (given[phase] !== undefined) timings[phase] = given[phase];
   }
-  const record = {
+  const record: WalletLoginMetric = {
     v: 1,
-    attemptId: input.attemptId,
-    outcome: input.outcome,
-    phase: input.phase,
+    attemptId: input.attemptId as string,
+    outcome: input.outcome as string,
+    phase: input.phase as string,
     timings,
-    walletFamily: input.walletFamily,
-    walletSource: input.walletSource,
-    walletCount: input.walletCount,
-    browserFamily: input.browserFamily,
-    browserVersion: input.browserVersion,
-    mobile: input.mobile,
-    flow: input.flow,
-    retry: input.retry,
+    walletFamily: input.walletFamily as string,
+    walletSource: input.walletSource as string,
+    walletCount: input.walletCount as number,
+    browserFamily: input.browserFamily as string,
+    browserVersion: input.browserVersion as number,
+    mobile: input.mobile as boolean,
+    flow: input.flow as string,
+    retry: input.retry as number,
   };
-  if (input.apiCode !== undefined) record.apiCode = input.apiCode;
+  if (input.apiCode !== undefined) record.apiCode = input.apiCode as string;
   return record;
 }
 
@@ -135,11 +151,11 @@ function checkedWalletLoginMetric(input) {
  * Records beyond it are answered 429 and not logged, so a client that floods the
  * route cannot flood the log.
  */
-function createRateLimiter(perSecond, burst, now) {
+export function createRateLimiter(perSecond: number, burst: number, now?: () => number): () => boolean {
   const clock = now ?? Date.now;
   let tokens = burst;
   let last = clock();
-  return function take() {
+  return function take(): boolean {
     const at = clock();
     tokens = Math.min(burst, tokens + ((at - last) / 1000) * perSecond);
     last = at;
@@ -151,20 +167,9 @@ function createRateLimiter(perSecond, burst, now) {
 
 // The answer to a CORS preflight of the app's POST: the app sends JSON with an
 // (empty) Authorization header, which needs the preflight.
-const PREFLIGHT_HEADERS = {
+export const PREFLIGHT_HEADERS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'POST, OPTIONS',
   'access-control-allow-headers': 'authorization, content-type',
   'access-control-max-age': '600',
-};
-
-module.exports = {
-  WALLET_LOGIN_METRICS_PATH,
-  MAX_BODY_BYTES,
-  BODY_TIMEOUT_MS,
-  PHASES,
-  OUTCOMES,
-  checkedWalletLoginMetric,
-  createRateLimiter,
-  PREFLIGHT_HEADERS,
 };
