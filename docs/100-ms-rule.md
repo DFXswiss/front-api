@@ -48,10 +48,13 @@ The rule requires the following; this decision states them as requirements, not 
 Measured 2026-12-17 on `develop` (bcad163) in the full-stack harness of DFXswiss/app, end to end in the browser through
 this process (network time zero, the browser's own queueing included):
 
-- Listed routes the app called, answered here: `GET /v1/asset` slowest 15.3 ms (1.5 ms by `curl` on the same
-  machine), `GET /v1/fiat` 33.7 ms, `GET /v1/country` 10.1 ms, `GET /v1/language` 11.2 ms.
-- Forwarded calls: the slowest 77.5 ms, every other one at most 49.7 ms; DFXswiss/app, `docs/100-ms-inventory.md`,
-  has the figures per call (this repository names no forwarded route).
+- The listed paths the app called: `GET /v1/asset` slowest 15.3 ms, `GET /v1/fiat` 33.7 ms, `GET /v1/country`
+  10.1 ms, `GET /v1/language` 11.2 ms. These figures may mix answers of this process and forwarded ones: a request
+  with `Authorization` or a query string is forwarded (README, "Local answers"), and the browser's figure per path
+  does not tell the two apart. A local answer alone: `GET /v1/asset` 1.5 ms by `curl` without `Authorization` on the
+  same machine.
+- Every call the app made, local or forwarded: the slowest 77.5 ms, every other one at most 49.7 ms; DFXswiss/app,
+  `docs/100-ms-inventory.md`, has the figures per call (this repository names no forwarded route).
 
 In production, from Zurich through Cloudflare, the listed routes answered within 3 ms of the median of a forwarded 404
 (23.7 ms), network included.
