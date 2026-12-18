@@ -98,6 +98,7 @@ async function loadFrontApi(options) {
     openDataSource: dataSourceModule.openDataSource,
     logPoolError: dataSourceModule.logPoolError,
     canWrite: response.canWrite,
+    onUpstreamBreak: response.onUpstreamBreak,
     logDeadlineError: deadline.logDeadlineError.bind(deadline),
     MAX_RESPONSE_MS: config.MAX_RESPONSE_MS,
     outboundTimeoutMs: config.outboundTimeoutMs,

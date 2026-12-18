@@ -89,7 +89,8 @@ file under the coverage include that is untested fails CI.
 Feature configuration changes (a switch added or removed, its selection) have
 a pin in `test/features.test.js`, and a new feature has tests for both
 positions of its switch. Switching an existing switch on or off needs no pin;
-a new test must not copy the value of a switch per environment
+tests check the mechanism of the switches and never the shipped value of a
+real switch per environment, so a test that copies such a value is fail
 (CONTRIBUTING.md, Switch changes).
 
 ## 7. Secrets and boot config
@@ -124,10 +125,10 @@ CONTRIBUTING.md or lands untested. A pull request that activates or
 deactivates a feature changes exactly the line of that switch in each
 `config/features/*.json` file the step needs and nothing else, and names the
 explicit order of a person (CONTRIBUTING.md, Switch changes). Review guards
-the value: check each changed line against that order. Until the cleanup of
-existing pins, it may also update a pin its CI would fail on, and nothing
-else; a position statement elsewhere that becomes stale is not a defect of
-that pull request.
+the value: check each changed line against that order. A switch pull request
+that also changes a test, fixture, contract, snapshot or document is fail; it
+shows a bug (a value pin, a position statement or a value copied elsewhere), which is fixed in a pull
+request of its own.
 
 ## 10. Outward behaviour of this layer
 
