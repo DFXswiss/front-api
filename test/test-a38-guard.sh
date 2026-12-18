@@ -13,6 +13,7 @@
 #   the standard document is not copied into this repo no_copy
 #   hosted runners, job time limits, pinned actions    ci_workflows
 #   CI start rule: light, control, deploy, gate, groups ci_start_rule
+#   docs/ci-workflows.md matches every workflow file   ci_workflow_table
 #   docs, workflows, tests name no private repository public_hygiene
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
@@ -233,6 +234,9 @@ if [ ! -d "$repo_root/node_modules/yaml" ]; then
   (cd "$repo_root" && npm ci --no-audit --no-fund) || fail "ci_start_rule: npm ci failed"
 fi
 node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/ci-start-rule.test.js failed"
+# ci_workflow_table: docs/ci-workflows.md lists every workflow with its
+# automatic starts per branch and its measured mean (test/ci-workflows.js).
+node "$repo_root/test/ci-workflows.test.js" || fail "ci_workflow_table: node test/ci-workflows.test.js failed"
 # manifest: every job of every workflow (the gate and the canceller included)
 # is in jobs or exclusions of .github/a38.json, every entry names an existing
 # job, and no reason states the old start rule (a draft, a label, every pull
