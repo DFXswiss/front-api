@@ -38,9 +38,16 @@ export class CacheRefreshService {
     }
   }
 
+  readonly timers: NodeJS.Timeout[] = [];
+
   startBackgroundRefresh(): void {
     void this.allowlist.refreshSwagger().then(this.refreshCache.bind(this));
-    setInterval(this.allowlist.refreshSwagger.bind(this.allowlist), 10 * 60 * 1000).unref();
-    setInterval(this.refreshCache.bind(this), 60 * 1000).unref();
+    this.timers.push(setInterval(this.allowlist.refreshSwagger.bind(this.allowlist), 10 * 60 * 1000).unref());
+    this.timers.push(setInterval(this.refreshCache.bind(this), 60 * 1000).unref());
+  }
+
+  // Graceful shutdown: no further background refresh starts.
+  stopBackgroundRefresh(): void {
+    for (const timer of this.timers.splice(0)) clearInterval(timer);
   }
 }

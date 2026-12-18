@@ -34,6 +34,7 @@ export interface FrontApiConfig {
   dbRoutes: string;
   dbRefreshMs: number;
   backendRetryWindowMs: number;
+  shutdownGraceMs: number;
 }
 
 export function readConfig(): FrontApiConfig {
@@ -50,5 +51,6 @@ export function readConfig(): FrontApiConfig {
     dbRoutes: orFallback(process.env.FRONT_API_DB_ROUTES, ''),
     dbRefreshMs: +(orFallback(process.env.FRONT_API_DB_REFRESH_MS, 30000)),
     backendRetryWindowMs: +(orFallback(process.env.BACKEND_RETRY_WINDOW_MS, 6000)),
+    shutdownGraceMs: +(orFallback(process.env.SHUTDOWN_GRACE_MS, 5000)),
   };
 }
