@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const http = require('http');
 const net = require('net');
 const path = require('path');
@@ -250,6 +251,203 @@ async function walletStreamChecks(frontPort) {
     console.error = logError;
     process.env.WALLET_API_URL = saved;
     await close(sse);
+  }
+}
+
+// wallet_regtest_forward: the regtest routes of the wallet upstream go through
+// the existing /v1/wallet forwarding with no change of server.js: method, exact
+// path, body bytes (also a large one and one that is no valid JSON, which this
+// process never parses), Content-Type and Authorization reach the wallet upstream
+// unchanged, never BACKEND_URL; its status, headers (Retry-After included) and
+// body come back unchanged, also its own 503; nothing is cached; they are no
+// listed routes; without WALLET_API_URL they get the wallet 503.
+function walletAnswer(status, code, extraHeaders) {
+  return {
+    status,
+    headers: { 'content-type': 'application/json', ...(extraHeaders ?? {}) },
+    body: JSON.stringify({ statusCode: status, code, message: code }),
+  };
+}
+
+const WALLET_COMMON_ANSWERS = [
+  walletAnswer(403, 'WalletFeatureDisabled'),
+  walletAnswer(401, 'Unauthorized'),
+  walletAnswer(429, 'TooManyRequests', { 'retry-after': '7' }),
+];
+const WALLET_LIVE_ANSWERS = [...WALLET_COMMON_ANSWERS, walletAnswer(503, 'WaystoneNodeUnavailable', { 'retry-after': '5' })];
+const WALLET_TX_ANSWERS = [
+  ...WALLET_LIVE_ANSWERS,
+  walletAnswer(409, 'Conflict'),
+  walletAnswer(410, 'Gone'),
+  walletAnswer(422, 'UnprocessableEntity'),
+];
+const WALLET_MALFORMED_BODY = '{"signedTx":"00ff", "inputIndex": ,]';
+// 100000 bytes of hex inside a JSON body.
+const WALLET_LARGE_BODY = '{"signedTx":"' + 'ab'.repeat(50000) + '"}';
+
+const WALLET_REGTEST_ROUTES = [
+  {
+    method: 'POST',
+    path: '/v1/wallet/waystone/regtest/prepare',
+    bodies: ['{"publicKey":"02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"}'],
+    answers: WALLET_COMMON_ANSWERS,
+  },
+  {
+    method: 'POST',
+    path: '/v1/wallet/waystone/regtest/verify',
+    bodies: [
+      '{"unsignedTx":"0200000001aa","prevouts":[{"value":10000,"scriptPubKey":"5220aa"}],' +
+        '"inputIndex":0,"witness":["30440220aa","21bb"]}',
+    ],
+    answers: WALLET_COMMON_ANSWERS,
+  },
+  {
+    method: 'POST',
+    path: '/v1/wallet/waystone/regtest/live/address',
+    bodies: ['{"publicKey":"02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"}'],
+    answers: WALLET_LIVE_ANSWERS,
+  },
+  {
+    method: 'POST',
+    path: '/v1/wallet/waystone/regtest/live/faucet',
+    bodies: ['{"amount":100000}'],
+    answers: [...WALLET_LIVE_ANSWERS, walletAnswer(429, 'WaystoneFaucetLimited', { 'retry-after': '3600' })],
+  },
+  {
+    method: 'GET',
+    path: '/v1/wallet/waystone/regtest/live/account',
+    bodies: [null],
+    answers: WALLET_LIVE_ANSWERS,
+  },
+  {
+    method: 'POST',
+    path: '/v1/wallet/waystone/regtest/live/prepare',
+    bodies: ['{"to":"bcrt1pexample","amount":5000}', WALLET_MALFORMED_BODY],
+    answers: WALLET_TX_ANSWERS,
+  },
+  {
+    method: 'POST',
+    path: '/v1/wallet/waystone/regtest/live/submit',
+    bodies: ['{"signedTx":"0200000001aa"}', WALLET_LARGE_BODY, WALLET_MALFORMED_BODY],
+    answers: WALLET_TX_ANSWERS,
+  },
+];
+
+async function walletRegtestChecks(frontPort, backendSeen) {
+  const { isWalletPath, isKnownLocalRequest, isServedPath } = require(serverJs);
+  const catalog = JSON.parse(fs.readFileSync(path.join(repoRoot, 'offered-routes.json'), 'utf8'));
+  const hits = [];
+  let reply = null;
+  const upstream = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      hits.push({
+        method: req.method,
+        url: req.url,
+        body: Buffer.concat(chunks),
+        contentType: req.headers['content-type'],
+        authorization: req.headers.authorization,
+      });
+      res.writeHead(reply.status, reply.headers);
+      res.end(reply.body);
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const saved = process.env.WALLET_API_URL;
+  const session = 'Bearer regtest-session-token';
+  const contentType = 'application/json; charset=utf-8';
+  // A null body is a request without a body and without Content-Type (GET).
+  const send = (route, body) => {
+    if (body === null) return request(frontPort, route.method, route.path, undefined, { authorization: session }, 0);
+    return request(frontPort, route.method, route.path, Buffer.from(body), { 'content-type': contentType, authorization: session }, 0);
+  };
+  const noBackend = (label) => {
+    if (backendSeen.some((row) => String(row.path).startsWith('/v1/wallet'))) {
+      fail('wallet_regtest_forward: ' + label + ' must never reach BACKEND_URL');
+    }
+  };
+  // One request: forwarded once with method, path, body bytes, Content-Type and
+  // Authorization unchanged; the upstream answer comes back unchanged.
+  const forwardOnce = async (route, body, answer, step) => {
+    reply = answer;
+    const before = hits.length;
+    const got = await send(route, body);
+    if (hits.length !== before + 1) fail('wallet_regtest_forward: ' + step + ' must reach the wallet upstream once');
+    const hit = hits[hits.length - 1];
+    if (hit.method !== route.method) fail('wallet_regtest_forward: ' + step + ' method ' + hit.method);
+    if (hit.url !== route.path) fail('wallet_regtest_forward: ' + step + ' forwarded as ' + hit.url);
+    if (!hit.body.equals(Buffer.from(body ?? ''))) fail('wallet_regtest_forward: ' + step + ' body bytes changed');
+    const sentType = body === null ? undefined : contentType;
+    if (hit.contentType !== sentType) fail('wallet_regtest_forward: ' + step + ' Content-Type changed');
+    if (hit.authorization !== session) fail('wallet_regtest_forward: ' + step + ' Authorization changed');
+    if (got.status !== answer.status) fail('wallet_regtest_forward: ' + step + ' status ' + got.status);
+    if (got.body !== answer.body) fail('wallet_regtest_forward: ' + step + ' body changed');
+    if (got.headers['content-type'] !== answer.headers['content-type']) fail('wallet_regtest_forward: ' + step + ' answer Content-Type');
+    if (got.headers['retry-after'] !== answer.headers['retry-after']) fail('wallet_regtest_forward: ' + step + ' Retry-After');
+    if (got.headers['x-front-api'] !== undefined) fail('wallet_regtest_forward: ' + step + ' must carry no x-front-api');
+    noBackend(step);
+    return got;
+  };
+  try {
+    process.env.WALLET_API_URL = 'http://127.0.0.1:' + upstreamPort;
+    for (const route of WALLET_REGTEST_ROUTES) {
+      const label = route.method + ' ' + route.path;
+      if (!isWalletPath(route.path)) fail('wallet_regtest_forward: ' + label + ' must be a wallet path');
+
+      // (5) no listed route: not local with or without Authorization, not
+      // served here, no row of offered-routes.json covers it.
+      for (const method of ['GET', 'HEAD', 'POST', 'OPTIONS']) {
+        for (const headers of [{}, { authorization: session }]) {
+          if (isKnownLocalRequest({ method, url: route.path, headers })) {
+            fail('wallet_regtest_forward: ' + method + ' ' + label + ' must not be a listed route');
+          }
+        }
+      }
+      if (isServedPath(route.path)) fail('wallet_regtest_forward: ' + label + ' must not be served here');
+      const covered = catalog.routes.filter(
+        (row) => row.path === route.path || (row.match === 'prefix' && route.path.startsWith(row.path + '/')),
+      );
+      if (covered.length !== 0) fail('wallet_regtest_forward: ' + label + ' must not be in offered-routes.json');
+
+      // (1) to (3): every body of the route passes unchanged with a 200 (the
+      // large and the malformed one included), then every error answer of the
+      // route comes back unchanged.
+      const ok = { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true,"route":"' + route.path + '"}' };
+      for (const [i, body] of route.bodies.entries()) {
+        await forwardOnce(route, body, ok, label + ' body ' + i + ' 200');
+      }
+      for (const answer of route.answers) {
+        await forwardOnce(route, route.bodies[0], answer, label + ' ' + answer.status + ' ' + JSON.parse(answer.body).code);
+      }
+
+      // (4) nothing is cached: two identical requests reach the upstream twice
+      // and each gets the answer of its own upstream call.
+      const bodies = [];
+      for (const n of [1, 2]) {
+        const answer = { status: 200, headers: { 'content-type': 'application/json' }, body: '{"call":' + n + '}' };
+        bodies.push((await forwardOnce(route, route.bodies[0], answer, label + ' repeated ' + n)).body);
+      }
+      if (bodies[0] !== '{"call":1}' || bodies[1] !== '{"call":2}') fail('wallet_regtest_forward: ' + label + ' answer must not be cached');
+    }
+
+    // (6) without WALLET_API_URL: the wallet 503, nothing reaches either upstream.
+    delete process.env.WALLET_API_URL;
+    const before = hits.length;
+    for (const route of WALLET_REGTEST_ROUTES) {
+      const label = route.method + ' ' + route.path + ' without WALLET_API_URL';
+      const got = await send(route, route.bodies[0]);
+      if (got.status !== 503) fail('wallet_regtest_forward: ' + label + ' status ' + got.status);
+      if (got.body.indexOf('wallet-api unavailable') < 0) fail('wallet_regtest_forward: ' + label + ' body');
+      if (got.headers['x-front-api'] !== 'wallet') fail('wallet_regtest_forward: ' + label + ' via');
+      if (got.headers['retry-after'] !== '30') fail('wallet_regtest_forward: ' + label + ' Retry-After');
+      noBackend(label);
+    }
+    if (hits.length !== before) fail('wallet_regtest_forward: without WALLET_API_URL nothing may reach the wallet upstream');
+  } finally {
+    if (saved === undefined) delete process.env.WALLET_API_URL;
+    else process.env.WALLET_API_URL = saved;
+    await close(upstream);
   }
 }
 
@@ -785,6 +983,7 @@ async function main() {
       await sleep(50);
 
       await walletStreamChecks(port);
+      await walletRegtestChecks(port, seen);
 
       process.env.WALLET_API_URL = 'http://127.0.0.1:1';
       got = await request(port, 'GET', '/v1/wallet/health', undefined, undefined, 0);
