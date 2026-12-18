@@ -6,6 +6,7 @@ import { FeatureModule } from './feature/feature.module';
 import { ForwardModule } from './forward/forward.module';
 import { FrontServerModule } from './front-server/front-server.module';
 import { ListedRouteModule } from './listed-route/listed-route.module';
+import { ShutdownModule } from './shutdown/shutdown.module';
 import { UpstreamModule } from './upstream/upstream.module';
 import { VersionModule } from './version/version.module';
 import { WalletModule } from './wallet/wallet.module';
@@ -30,6 +31,7 @@ export class AppModule {
         ForwardModule,
         WalletModule,
         FrontServerModule,
+        ShutdownModule,
       ],
     };
   }

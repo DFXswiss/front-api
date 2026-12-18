@@ -32,6 +32,7 @@ export interface FrontApiConfig {
   upstreamCheckIntervalMs: number;
   upstreamStaleMs: number;
   backendRetryWindowMs: number;
+  shutdownGraceMs: number;
 }
 
 export function readConfig(): FrontApiConfig {
@@ -46,5 +47,6 @@ export function readConfig(): FrontApiConfig {
     upstreamCheckIntervalMs: +(orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000)),
     upstreamStaleMs: +(orFallback(process.env.UPSTREAM_STALE_MS, 30000)),
     backendRetryWindowMs: +(orFallback(process.env.BACKEND_RETRY_WINDOW_MS, 6000)),
+    shutdownGraceMs: +(orFallback(process.env.SHUTDOWN_GRACE_MS, 5000)),
   };
 }

@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import * as http from 'http';
+import { Server as NetServer, Socket } from 'net';
 import { Duplex } from 'stream';
 import { FRONT_API_CONFIG } from '../config/boot.module';
 import { FrontApiConfig } from '../config/config';
@@ -11,6 +12,14 @@ import { CacheRefreshService } from '../listed-route/cache-refresh.service';
 import { SwaggerAllowlistService } from '../listed-route/swagger-allowlist.service';
 import { UpstreamStatusService } from '../version/upstream-status.service';
 import { isWalletPath, WalletForwardService } from '../wallet/wallet-forward.service';
+
+// Makes the response close its connection: `Connection: close` wins over a
+// connection header of the answer (a forwarded answer carries the upstream's).
+export function closeConnectionAfter(res: http.ServerResponse): void {
+  const writeHead = res.writeHead.bind(res);
+  res.writeHead = ((status: number, headers?: http.OutgoingHttpHeaders) =>
+    writeHead(status, { ...headers, connection: 'close' })) as typeof res.writeHead;
+}
 
 // The HTTP server of this process. Its request listener runs before any Nest
 // routing or parsing: wallet paths and every unlisted request are forwarded
@@ -32,10 +41,58 @@ export class FrontServerService {
     private readonly dbRead: DbReadService,
   ) {
     this.server = http.createServer((req, res) => this.handleRequest(req, res));
+    this.server.on('connection', (socket: Socket) => this.trackConnection(socket));
     this.server.on('upgrade', (req, socket, head) => this.handleUpgrade(req, socket, head));
   }
 
+  // Requests whose response has not closed yet, and the time of the last
+  // request start or end: the graceful shutdown waits for a quiet window.
+  inFlight = 0;
+  lastActivityAt = 0;
+  // Set by the graceful shutdown: every response from then on carries
+  // `Connection: close`, so no client reuses its connection.
+  draining = false;
+
+  // Every open connection with its requests in flight and the bytes it had
+  // read when its last response closed (-1: no request yet). Only a connection
+  // that served a request and has not received a byte since is idle; a
+  // connection accepted a moment ago, whose request is not parsed yet, is not.
+  readonly connections = new Map<Socket, { active: number; bytesAtIdle: number }>();
+
+  // Closes the idle connections (graceful shutdown). Unlike
+  // http.Server.closeIdleConnections() it leaves a connection alone that has not
+  // sent its first request yet or has request bytes waiting.
+  closeIdleConnections(): void {
+    for (const [socket, state] of this.connections) {
+      if (state.active === 0 && state.bytesAtIdle === socket.bytesRead) socket.destroy();
+    }
+  }
+
+  // Stops listening without http.Server.close(), which would also destroy
+  // connections it counts as idle (a just-accepted one among them). It runs in
+  // the check phase, right after the poll phase accepted every connection that
+  // was waiting; the 'close' event follows once every connection has ended.
+  stopListening(): void {
+    setImmediate(() => NetServer.prototype.close.call(this.server));
+  }
+
+  private trackConnection(socket: Socket): void {
+    this.connections.set(socket, { active: 0, bytesAtIdle: -1 });
+    socket.on('close', () => this.connections.delete(socket));
+  }
+
   handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const connection = this.connections.get(req.socket) as { active: number; bytesAtIdle: number };
+    connection.active += 1;
+    this.inFlight += 1;
+    this.lastActivityAt = Date.now();
+    res.on('close', () => {
+      connection.active -= 1;
+      connection.bytesAtIdle = req.socket.bytesRead;
+      this.inFlight -= 1;
+      this.lastActivityAt = Date.now();
+    });
+    if (this.draining) closeConnectionAfter(res);
     if (isWalletPath(req.url)) {
       this.walletForward.proxyWallet(req, res);
       return;

@@ -85,8 +85,16 @@ export class UpstreamStatusService {
     return Promise.all(this.checks.map((check) => this.checkUpstream(check)));
   }
 
+  readonly timers: NodeJS.Timeout[] = [];
+
   startBackgroundChecks(): void {
     void this.checkUpstreams();
-    setInterval(this.checkUpstreams.bind(this), this.config.upstreamCheckIntervalMs).unref();
+    const timer = setInterval(this.checkUpstreams.bind(this), this.config.upstreamCheckIntervalMs).unref();
+    this.timers.push(timer);
+  }
+
+  // Graceful shutdown: no further probe starts.
+  stopBackgroundChecks(): void {
+    for (const timer of this.timers.splice(0)) clearInterval(timer);
   }
 }
