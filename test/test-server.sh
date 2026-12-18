@@ -24,6 +24,7 @@
 #   wallet text/event-stream answers are streamed, not buffered  wallet_stream
 #   regtest wallet routes (also live) forwarded unchanged, uncached, never to the backend  wallet_regtest_forward
 #   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
+#   an upstream answer that breaks off mid-body is answered 503 at once, not left to time out  upstream_break
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -74,6 +75,10 @@ grep -Fq 'res.flushHeaders();' "$server_js" || fail "wallet_stream: the head mus
 grep -Fq 'if (!res.writableEnded) p.destroy();' "$server_js" || fail "wallet_stream: a client that left must stop the upstream request"
 grep -Fq "console.error('wallet stream'" "$server_js" || fail "wallet_stream: every stream must be logged with its duration"
 grep -q 'wallet_stream' "$test_js" || fail "wallet_stream: pin missing"
+grep -Fq 'function onUpstreamBreak(up, res, answerUnavailable) {' "$server_js" || fail "upstream_break: the break handler is missing"
+grep -Fq 'if (up.complete) return;' "$server_js" || fail "upstream_break: only an answer that did not end may count as broken"
+[ "$(grep -c 'onUpstreamBreak(up, res, () => {' "$server_js")" -eq 2 ] || fail "upstream_break: both buffered paths (backend and wallet) must handle a broken answer"
+grep -q 'upstream_break' "$test_js" || fail "upstream_break: pin missing"
 grep -Fq 'await walletRegtestChecks(port, seen);' "$test_js" || fail "wallet_regtest_forward: pin missing"
 grep -Fq "'/v1/wallet/waystone/regtest/prepare'" "$test_js" || fail "wallet_regtest_forward: prepare route pin missing"
 grep -Fq "'/v1/wallet/waystone/regtest/verify'" "$test_js" || fail "wallet_regtest_forward: verify route pin missing"

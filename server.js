@@ -485,6 +485,30 @@ function logRoute(path) {
   return path.split('?')[0].split('/').slice(0, 3).join('/');
 }
 
+// An upstream answer that breaks off before its end (its connection closed in
+// the middle of the body) emits neither 'end' nor a request error. The client is
+// answered at once instead of waiting for its own timeout: with the given 503
+// while nothing was written to it, else its connection is cut.
+function onUpstreamBreak(up, res, answerUnavailable) {
+  up.on('close', () => {
+    if (up.complete) return;
+    if (canWrite(res)) {
+      answerUnavailable();
+      return;
+    }
+    res.destroy();
+  });
+}
+
+function answerBackendUnavailable(res) {
+  res.writeHead(503, {
+    'content-type': 'application/json',
+    'retry-after': '30',
+    'access-control-allow-origin': '*',
+  });
+  res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
+}
+
 function proxy(req, res) {
   if (!canWrite(res)) return;
   const target = new URL(BACKEND);
@@ -513,6 +537,10 @@ function proxy(req, res) {
         res.writeHead(up.statusCode, headers);
         res.end(body);
       });
+      onUpstreamBreak(up, res, () => {
+        console.error('proxy error', req.method, logRoute(opts.path), 'upstream closed before the end of its answer');
+        answerBackendUnavailable(res);
+      });
     });
     upstream = p;
     p.on('error', (err) => {
@@ -530,12 +558,7 @@ function proxy(req, res) {
       const detail = `reused=${p.reusedSocket} retry=${isRetry} after=${Date.now() - startedAt}ms`;
       if (!isClientGone) console.error('proxy error', req.method, route, detail, err.message);
       if (!canWrite(res)) return;
-      res.writeHead(503, {
-        'content-type': 'application/json',
-        'retry-after': '30',
-        'access-control-allow-origin': '*',
-      });
-      res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
+      answerBackendUnavailable(res);
     });
     return p;
   }
@@ -560,15 +583,19 @@ function isWalletPath(url) {
   return path === '/v1/wallet' || path.startsWith('/v1/wallet/');
 }
 
+function answerWalletUnavailable(res) {
+  sendJson(res, 503, { statusCode: 503, message: 'wallet-api unavailable', retryAfter: 30 }, 'wallet', {
+    connection: 'close',
+    'retry-after': '30',
+  });
+}
+
 function proxyWallet(req, res) {
   let target;
   try {
     target = new URL(process.env.WALLET_API_URL);
   } catch {
-    sendJson(res, 503, { statusCode: 503, message: 'wallet-api unavailable', retryAfter: 30 }, 'wallet', {
-      connection: 'close',
-      'retry-after': '30',
-    });
+    answerWalletUnavailable(res);
     return;
   }
   if (!canWrite(res)) return;
@@ -594,12 +621,13 @@ function proxyWallet(req, res) {
       res.writeHead(up.statusCode, headers);
       res.end(body);
     });
+    onUpstreamBreak(up, res, () => {
+      console.error('wallet error', req.method, req.url.split('?')[0], 'upstream closed before the end of its answer');
+      answerWalletUnavailable(res);
+    });
   });
   p.on('error', () => {
-    sendJson(res, 503, { statusCode: 503, message: 'wallet-api unavailable', retryAfter: 30 }, 'wallet', {
-      connection: 'close',
-      'retry-after': '30',
-    });
+    answerWalletUnavailable(res);
   });
   // A client that went away before its answer ended: stop the upstream
   // request too, so a stream to wallet-api does not stay open for nobody.
@@ -908,6 +936,7 @@ module.exports = {
   cacheRefreshPaths,
   rejectUnserved,
   proxy,
+  onUpstreamBreak,
   isWalletPath,
   proxyWallet,
   isEventStream,
