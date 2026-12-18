@@ -209,8 +209,17 @@ feature branch and the close of a pull request start `cancel older test run`, wh
 No comment and no finished run starts a workflow of this repository: no
 workflow has an `issue_comment`, `schedule` or `workflow_run` trigger. The Hub
 of agent.dfx.swiss reads the A38 review and local-report comments itself,
-judges A38 with its check run `agent/approval` (it replaces `A38 / report`)
-and moves a pull request between Draft and Ready.
+judges A38 with its gate's check run `agent/approval` (it replaces
+`A38 / report`). Draft and Ready are the author's: the Hub moves no pull
+request between them, and nothing returns a pull request to draft by itself;
+a Review 2 with defects blocks the merge instead.
+
+Held runs: GitHub holds the `pull_request` runs of a pull request from a fork
+and of the release pull requests (opened with `GITHUB_TOKEN`) for approval.
+Until the Hub releases held runs itself (`release_held_runs`, ADR-871 of
+DFXswiss/agent, phase 2), a maintainer with write access approves them
+("Approve workflows to run"), for a fork's pull request only after its review
+comments exist.
 
 Each workflow and its decision:
 
@@ -371,12 +380,12 @@ then show it green.
 Such a check does not count for the review or the merge: only a `test` run on that head dispatched by the Hub of agent.dfx.swiss or started by a person for that head counts (REVIEW.md, item 2).
 The release pull requests
 are opened with `GITHUB_TOKEN` as drafts, so their `pull_request` runs are
-created and held for approval: only a person clicks "Approve workflows to
-run". Once
+created and held for approval: a maintainer with write access clicks
+"Approve workflows to run" (see "Held runs" above). Once
 approved, `test` runs on the release head (draft or not, no label needed).
-The Hub's lifecycle does not act on pull requests into `staging` and
-`main` (`a38.exclude` in `.github/pr-guard.json`), so nothing leaves draft
-by itself and marking it Ready starts no run. The order is: a person
+Nothing leaves draft by itself (Draft and Ready are the author's; the A38
+scope also excludes `staging` and `main`, `a38.exclude` in
+`.github/pr-guard.json`), and marking it Ready starts no run. The order is: a person
 approves the held runs; a real `success` run of `test` on the head is
 awaited, the pull request is marked Ready and merged under the merge
 conditions below (`staging` → `main` only by a person).
@@ -456,11 +465,11 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
 Pull requests in this repository follow the A38 process.
 The process is pinned at commit 3528240c62d72e8f50f8ec5ddda0c4d213f0f04a.
 The standard is [docs/a38.md](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38.md).
-The Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`, which replaces `A38 / report`, and moves Draft/Ready; no guard workflow runs in this repository.
+The gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`, which replaces `A38 / report`; no guard workflow runs in this repository.
 The configuration is `.github/a38.json` and `.github/pr-guard.json`.
 This page is a pointer to that process, not a copy of it.
-The Hub leaves draft after the review record is valid and the required checks are green.
-A draft that a person sets stays draft until a person marks the pull request Ready or a first-run review comment posted after that draft names the current head.
+Draft and Ready are the author's: the author marks the pull request Ready once the review record is valid and the required checks are green; `.github/pr-guard.json` keeps the lifecycle without auto-ready (`lifecycle.auto_ready` and `workflow_approval.enabled` are false).
+Nothing returns a pull request to draft by itself: a Review 2 with defects blocks the merge instead.
 
 - A pull request lands complete or it does not land. Findings raised in review
   on your own pull request are fixed in that pull request — never deferred to a

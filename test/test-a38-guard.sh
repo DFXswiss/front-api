@@ -88,8 +88,14 @@ grep -Fq '"exclude": [' "$guard_cfg" || fail "pr_guard: exclude missing"
 grep -Fq '"main"' "$guard_cfg" || fail "pr_guard: main missing"
 grep -Fq '"staging"' "$guard_cfg" || fail "pr_guard: staging missing from exclude"
 grep -Fq '"default": "enforce"' "$guard_cfg" || fail "pr_guard: default enforce missing"
-grep -Fq '"auto_ready": true' "$guard_cfg" || fail "pr_guard: auto_ready missing"
-grep -Fq '"enabled": true' "$guard_cfg" || fail "pr_guard: enabled missing"
+# Draft and Ready are the author's (ADR-871 phase 3, ADR-1298): the lifecycle stays on without auto-ready, and the
+# workflow approval is off with it (the Hub's parser allows auto_ready only with an enabled workflow approval).
+node -e '
+  const cfg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  const ok = cfg.lifecycle && cfg.lifecycle.enabled === true && cfg.lifecycle.auto_ready === false &&
+    cfg.workflow_approval && cfg.workflow_approval.enabled === false;
+  process.exit(ok ? 0 : 1);
+' "$guard_cfg" || fail "pr_guard: lifecycle.enabled true, lifecycle.auto_ready false and workflow_approval.enabled false expected"
 grep -Fq '".github/workflows/test.yml"' "$guard_cfg" || fail "pr_guard: test workflow missing"
 # The canceller is no check to wait for: it must be in
 # lifecycle.ignored_workflows (parsed, not only named somewhere).
@@ -113,9 +119,13 @@ grep -Fq 'Pull requests in this repository follow the A38 process.' "$contrib" |
 grep -Fq "The process is pinned at commit ${sha}." "$contrib" || fail "contributing: pin sentence missing"
 grep -Fq 'The configuration is `.github/a38.json` and `.github/pr-guard.json`.' "$contrib" || fail "contributing: configuration sentence missing"
 grep -Fq 'This page is a pointer to that process, not a copy of it.' "$contrib" || fail "contributing: pointer sentence missing"
-grep -Fq 'The Hub leaves draft after the review record is valid and the required checks are green.' "$contrib" || fail "contributing: leave-draft sentence missing"
-grep -Fq 'The Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`, which replaces `A38 / report`, and moves Draft/Ready' "$contrib" || fail "contributing: the Hub sentence (agent/approval, Draft/Ready) missing"
-grep -Fq 'A draft that a person sets stays draft until a person marks the pull request Ready or a first-run review comment posted after that draft names the current head.' "$contrib" || fail "contributing: draft-hold sentence missing"
+grep -Fq 'Draft and Ready are the author'"'"'s: the author marks the pull request Ready once the review record is valid and the required checks are green' "$contrib" || fail "contributing: the author's Draft/Ready sentence missing"
+grep -Fq 'Nothing returns a pull request to draft by itself: a Review 2 with defects blocks the merge instead.' "$contrib" || fail "contributing: the no-return-to-draft sentence missing"
+grep -Fq 'The gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`, which replaces `A38 / report`' "$contrib" || fail "contributing: the Hub sentence (agent/approval) missing"
+grep -Fq 'a maintainer with write access approves them ("Approve workflows to run"), for a fork'"'"'s pull request only after its review comments exist.' <<<"$(tr -s '[:space:]' ' ' <"$contrib")" || fail "contributing: the approver of held runs missing"
+if grep -Eiq 'Hub (leaves draft|moves (a )?pull requests? (out of|into|between)|takes [^.]* out of draft)|moves Draft/Ready' "$contrib"; then
+  fail "contributing: the Hub moves no pull request between Draft and Ready (the author does)"
+fi
 grep -Fq 'bash test/test-a38-guard.sh' "$contrib" || fail "contributing: suite must name this script"
 grep -Fq 'the seven bash commands documented below.' "$contrib" || fail "contributing: seven bash commands missing"
 grep -Fq 'test/test-a38-guard.sh' "$test_wf" || fail "contributing: test.yml must run this script"

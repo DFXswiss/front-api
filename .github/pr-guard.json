@@ -19,14 +19,14 @@
     "Daniel-DFX"
   ],
   "workflow_approval": {
-    "enabled": true,
+    "enabled": false,
     "workflows": [
       ".github/workflows/test.yml"
     ]
   },
   "lifecycle": {
     "enabled": true,
-    "auto_ready": true,
+    "auto_ready": false,
     "required_workflows": [
       ".github/workflows/test.yml"
     ],
