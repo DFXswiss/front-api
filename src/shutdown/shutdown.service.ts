@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { EventEmitter } from 'events';
 import { FRONT_API_CONFIG } from '../config/boot.module';
 import { FrontApiConfig } from '../config/config';
+import { DbReadService } from '../db-read/db-read.service';
 import { FrontServerService } from '../front-server/front-server.service';
 import { CacheRefreshService } from '../listed-route/cache-refresh.service';
 import { UpstreamStatusService } from '../version/upstream-status.service';
@@ -17,7 +18,8 @@ const SHUTDOWN_TICK_MS = 20;
 // Graceful shutdown on SIGTERM/SIGINT for a single instance: the listener
 // stays open and new requests are still served, but every response carries
 // `Connection: close` and idle keep-alive connections are closed. Background
-// refresh and probes stop, open wallet event streams end cleanly. The process
+// refresh and probes stop, the database read stops and its connection pool
+// closes, open wallet event streams end cleanly. The process
 // exits 0 once no request has been in flight for SHUTDOWN_QUIET_MS, or when
 // SHUTDOWN_GRACE_MS runs out (what is left is cut, exit 0 as well). A second
 // signal exits at once with 1.
@@ -33,6 +35,7 @@ export class ShutdownService {
     private readonly cacheRefresh: CacheRefreshService,
     private readonly upstreamStatus: UpstreamStatusService,
     private readonly walletForward: WalletForwardService,
+    private readonly dbRead: DbReadService,
   ) {}
 
   install(proc: EventEmitter = process): void {
@@ -59,6 +62,7 @@ export class ShutdownService {
     front.lastActivityAt = started;
     this.cacheRefresh.stopBackgroundRefresh();
     this.upstreamStatus.stopBackgroundChecks();
+    void this.dbRead.stopBackgroundRefresh();
     let streams = this.walletForward.endStreams();
     front.closeIdleConnections();
     return new Promise((resolve) => {

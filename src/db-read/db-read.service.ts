@@ -23,6 +23,9 @@ export class DbReadService {
   readonly selection: DbRouteSelection;
   readonly snapshots = new Map<string, DbSnapshot>();
   refreshing = false;
+  // Set by stopBackgroundRefresh (graceful shutdown): no further read starts.
+  stopped = false;
+  private timer: NodeJS.Timeout | null = null;
 
   constructor(
     @Inject(FRONT_API_CONFIG) private readonly config: FrontApiConfig,
@@ -53,7 +56,7 @@ export class DbReadService {
   // switched-on route. A failed connect or read keeps the previous body.
   async refresh(): Promise<void> {
     const dataSource = this.dataSource;
-    if (this.refreshing || !dataSource || this.routes.length === 0) return;
+    if (this.stopped || this.refreshing || !dataSource || this.routes.length === 0) return;
     this.refreshing = true;
     try {
       if (!dataSource.isInitialized) await dataSource.initialize();
@@ -70,6 +73,9 @@ export class DbReadService {
     } finally {
       this.refreshing = false;
     }
+    // A read that was running when the drain began closes the pool itself, so
+    // a connect that finished after the stop leaves no connection open.
+    if (this.stopped) await this.closePool();
   }
 
   describe(): string {
@@ -82,6 +88,26 @@ export class DbReadService {
     console.log(this.describe());
     if (this.routes.length === 0) return;
     void this.refresh();
-    setInterval(() => void this.refresh(), this.config.dbRefreshMs).unref();
+    this.timer = setInterval(() => void this.refresh(), this.config.dbRefreshMs).unref();
+  }
+
+  // Graceful shutdown (src/shutdown/): stop the background read and close the
+  // connection pool. A read that is still running closes the pool when it ends.
+  stopBackgroundRefresh(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (this.refreshing) return Promise.resolve();
+    return this.closePool();
+  }
+
+  private async closePool(): Promise<void> {
+    const dataSource = this.dataSource;
+    if (!dataSource || !dataSource.isInitialized) return;
+    try {
+      await dataSource.destroy();
+    } catch (err) {
+      console.error('db close', (err as Error).message);
+    }
   }
 }

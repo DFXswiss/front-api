@@ -436,6 +436,8 @@ grep -Fq 'if (!closing && front.inFlight === 0 && Date.now() - front.lastActivit
 grep -Fq 'if (this.draining) closeConnectionAfter(res);' "$front_server" || fail "graceful_shutdown: responses during the drain must carry Connection: close"
 grep -Fq "writeHead(status, { ...headers, connection: 'close' })" "$front_server" || fail "graceful_shutdown: Connection: close must win over a forwarded connection header"
 grep -Fq 'if (forced) server.closeAllConnections();' "$shutdown_ts" || fail "graceful_shutdown: connections open after the grace must be cut"
+grep -Fq 'void this.dbRead.stopBackgroundRefresh();' "$shutdown_ts" || fail "graceful_shutdown: the drain must stop the database read and close its pool"
+grep -Fq 'await dataSource.destroy();' "$db_read_ts" || fail "graceful_shutdown: stopping the database read must close the connection pool"
 grep -Fq 'streams += this.walletForward.endStreams();' "$shutdown_ts" || fail "graceful_shutdown: event streams started during the drain must be ended"
 awk '/^  endStreams\(\): number \{$/,/^  \}$/' "$wallet_ts" | grep -Fq 'this.streams.delete(res);' || fail "graceful_shutdown: endStreams must remove each stream it ends, or a client that does not read is ended and counted on every tick"
 grep -Fq 'SHUTDOWN_GRACE_MS' "$repo_root/README.md" || fail "graceful_shutdown: README must document SHUTDOWN_GRACE_MS"

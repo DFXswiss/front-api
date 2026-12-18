@@ -155,11 +155,20 @@ function fakeSource(options) {
     initError: opts.initError,
     readError: opts.readError,
     delayMs: opts.delayMs ?? 0,
+    initDelayMs: opts.initDelayMs ?? 0,
+    destroyCalls: 0,
+    destroyError: opts.destroyError,
     async initialize() {
       this.initCalls += 1;
+      if (this.initDelayMs > 0) await sleep(this.initDelayMs);
       if (this.initError) throw new Error(this.initError);
       this.isInitialized = true;
       return this;
+    },
+    async destroy() {
+      this.destroyCalls += 1;
+      if (this.destroyError) throw new Error(this.destroyError);
+      this.isInitialized = false;
     },
     getRepository(entity) {
       return {
@@ -377,6 +386,70 @@ async function main() {
     if (source.initCalls !== 1) fail('the timer must connect once');
     if (source.finds.length < 4) fail('the timer must read again: ' + source.finds.length);
     if (!s.dbRead.freshBody('/v1/language')) fail('timer body');
+    await s.app.close();
+  }
+
+  // Graceful shutdown: the drain stops the background read and closes the
+  // connection pool; no read starts afterwards.
+  {
+    const { ShutdownService } = dist('shutdown/shutdown.service.js');
+    const source = fakeSource();
+    const s = await app(FEATURE_ON, source, both, { FRONT_API_DB_REFRESH_MS: '30', SHUTDOWN_GRACE_MS: '1000' });
+    await captureLogs(() => s.dbRead.startBackgroundRefresh());
+    await sleep(50);
+    if (!source.isInitialized) fail('drain: the timer must have connected');
+    const shutdown = s.app.get(ShutdownService);
+    const exits = [];
+    shutdown.exit = (code) => exits.push(code);
+    await listen(s.server);
+    const errors = await captureErrors(async () => {
+      shutdown.onSignal('SIGTERM');
+      await sleep(0);
+      if (!s.dbRead.stopped) fail('drain: the signal must stop the database read');
+      const t0 = Date.now();
+      while (exits.length === 0 && Date.now() - t0 < 1000) await sleep(10);
+    });
+    if (!sameJson(exits, [0])) fail('drain: exit 0 expected: ' + JSON.stringify(exits) + ' ' + errors);
+    if (source.destroyCalls !== 1 || source.isInitialized) fail('drain: the connection pool must be closed once');
+    const finds = source.finds.length;
+    await sleep(80);
+    if (source.finds.length !== finds) fail('drain: the timer must not read after the stop');
+    await s.dbRead.refresh();
+    if (source.finds.length !== finds || source.initCalls !== 1) fail('drain: a refresh after the stop must neither connect nor read');
+    await s.dbRead.stopBackgroundRefresh();
+    if (source.destroyCalls !== 1) fail('drain: a closed pool is not closed again');
+    await s.app.close();
+  }
+  // Stop without a timer and without a connection; and without a database.
+  {
+    const source = fakeSource();
+    const s = await app(FEATURE_ON, source, both);
+    await s.dbRead.stopBackgroundRefresh();
+    if (source.destroyCalls !== 0 || source.initCalls !== 0) fail('drain: nothing to close before the first connect');
+    await s.app.close();
+    const none = await app(FEATURE_ON, null, both);
+    await none.dbRead.stopBackgroundRefresh();
+    await none.app.close();
+  }
+  // A read still connecting when the drain begins closes the pool when it ends.
+  {
+    const source = fakeSource({ initDelayMs: 60 });
+    const s = await app(FEATURE_ON, source, both);
+    const running = s.dbRead.refresh();
+    await sleep(10);
+    await s.dbRead.stopBackgroundRefresh();
+    if (source.destroyCalls !== 0) fail('drain: a running read closes the pool itself');
+    await running;
+    if (source.destroyCalls !== 1 || source.isInitialized) fail('drain: the running read must close the pool when it ends');
+    await s.app.close();
+  }
+  // A failing close is logged, not thrown.
+  {
+    const source = fakeSource({ destroyError: 'close boom' });
+    const s = await app(FEATURE_ON, source, both);
+    await s.dbRead.refresh();
+    const errors = await captureErrors(() => s.dbRead.stopBackgroundRefresh());
+    if (!errors.includes('db close close boom')) fail('drain: a failing close must be logged: ' + errors);
     await s.app.close();
   }
   await withEnv({ FRONT_API_DB_REFRESH_MS: undefined, FRONT_API_DB_ROUTES: undefined }, () => {
