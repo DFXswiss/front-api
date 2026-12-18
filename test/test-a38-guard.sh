@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Pin test for the CI workflows, the CI start rule and the A38 configuration
 # of this repository. The Hub of agent.dfx.swiss dispatches the light checks
-# after Review 1, judges A38 with its check run agent/approval and moves
-# Draft/Ready (ADR-871 of DFXswiss/agent, phase 3); the in-repository guard,
-# its event signal and the gate are retired.
+# after Review 1, and its gate judges A38 with the check run agent/approval
+# (ADR-871 of DFXswiss/agent, phase 3). Draft and Ready are the author's
+# (lifecycle.auto_ready false); the in-repository guard, its event signal and
+# the gate are retired.
 #
 # Arms:
 #   retired gate, guard and event signal stay gone     retired_workflows
 #   manifest classifies test and every workflow job     manifest
-#   pr-guard enforces develop and leaves draft         pr_guard
+#   pr-guard enforces develop, no auto-ready           pr_guard
 #   contributing pointer names the config files        contributing
 #   the standard document is not copied into this repo no_copy
 #   hosted runners, job time limits, pinned actions    ci_workflows
@@ -123,8 +124,15 @@ grep -Fq 'Draft and Ready are the author'"'"'s: the author marks the pull reques
 grep -Fq 'Nothing returns a pull request to draft by itself: a Review 2 with defects blocks the merge instead.' "$contrib" || fail "contributing: the no-return-to-draft sentence missing"
 grep -Fq 'The gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`, which replaces `A38 / report`' "$contrib" || fail "contributing: the Hub sentence (agent/approval) missing"
 grep -Fq 'a maintainer with write access approves them ("Approve workflows to run"), for a fork'"'"'s pull request only after its review comments exist.' <<<"$(tr -s '[:space:]' ' ' <"$contrib")" || fail "contributing: the approver of held runs missing"
-if grep -Eiq 'Hub (leaves draft|moves (a )?pull requests? (out of|into|between)|takes [^.]* out of draft)|moves Draft/Ready' "$contrib"; then
+hub_ready_claim='Hub (leaves draft|moves (a )?pull requests? (out of|into|between)|takes [^.]* out of draft)|moves Draft/Ready'
+if grep -Eiq "$hub_ready_claim" "$contrib"; then
   fail "contributing: the Hub moves no pull request between Draft and Ready (the author does)"
+fi
+# The same for the comments of the test files (# and //, folded so a wrapped
+# comment counts); the pattern above is code, not a comment, so it is not read.
+hub_test_comments=$(cat "$repo_root"/test/*.sh "$repo_root"/test/*.js | grep -E '^[[:space:]]*(#|//)' | sed -E 's@^[[:space:]]*(#+|//+)[[:space:]]*@@' | tr -s '[:space:]' ' ')
+if grep -Eiq "$hub_ready_claim" <<<"$hub_test_comments"; then
+  fail "contributing: a test comment says the Hub moves a pull request between Draft and Ready (the author does)"
 fi
 grep -Fq 'bash test/test-a38-guard.sh' "$contrib" || fail "contributing: suite must name this script"
 grep -Fq 'the seven bash commands documented below.' "$contrib" || fail "contributing: seven bash commands missing"
