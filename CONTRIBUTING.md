@@ -829,11 +829,10 @@ rule set:
 - **Selection.** The process selects its environment once, at boot, from
   `FEATURE_ENV` (`loc`, `dev`, `stg`, `prd` or `test`). A set value that is not one of
   them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
-  unset or empty, the process selects the all-off configuration, which equals
-  `prd.json` as long as no feature is on in Production, and the boot logs one
+  unset or empty, the process selects the all-off configuration, and the boot logs one
   line (`feature config: FEATURE_ENV unset, every feature off`). The switches
-  are listed in `features.js`. The all-off selection does not read
-  `prd.json`; it stays all off after an activation in Production.
+  are listed in `features.js`. The all-off selection does not read any file;
+  it stays all off whatever `config/features/` holds.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
   from `server.js`, never a file directly. An unknown name throws.
 - **New features.** A new feature is `true` in `dev.json` and `test.json` and
@@ -977,39 +976,43 @@ This applies to every per-environment on/off value of this repository: the
 feature switches in `config/features/` and any comparable per-environment
 switch added later.
 
-- **One line.** The line of a switch in the file of an environment is the
-  single source of its value there. Switching a switch on or off in one
-  environment is a pull request that changes exactly that one line and
-  nothing else. Where the workflow switches several environment files
-  together (an activation changes `stg.json` and `prd.json` together, because
-  they stay equal), the pull request changes exactly the line of that switch
-  in each of those files and nothing else. The explicit order of a person,
-  the isolation of the pull request, the emergency exception and the equality
-  of `stg.json` and `prd.json` stay as written above.
+- **One line.** Switching a feature on or off in an environment is a change
+  of exactly one line of code: the line of that switch for that environment
+  in its versioned configuration file (`config/features/<env>.json`). That
+  line is the single source of the value there.
+- **Nothing else.** Nothing else changes with it: no test, fixture, contract,
+  snapshot or document.
+- **Several environments.** Switching the same feature in several
+  environments together is one such line per environment and nothing more.
+  An activation or deactivation in Staging and Production changes the line of
+  that switch in `stg.json` and in `prd.json` together, because the two files
+  stay equal. The explicit order of a person, the isolation of the pull
+  request, the emergency exception and the equality of `stg.json` and
+  `prd.json` stay as written above.
 - **`test.json` is no switch file.** `config/features/test.json` is the switch
   set of test harnesses and switches every feature on by definition; it is
   never switched in a one-line pull request. A new feature adds its `true`
   line there together with its key. "Every feature on in `test.json`" is a
   structural rule, not a position of an environment.
-- **No value pins.** Tests do not copy the value of a switch per environment.
-  They check structural rules that hold whatever the values are: every key in
-  every file, boolean values, an unknown environment refused, and
-  dependencies between files such as `stg.json` equal to `prd.json` and every
-  feature on in `test.json`. Where a
-  value must be guarded, review guards it, not a copy in a test. A test that
-  needs a switch in a given position sets it itself (for example with fixture
-  files) or tests the behaviour in the position the file has; it does not
-  assert the position of an environment.
-- **No position statements.** Documents, README.md, comments and examples do
-  not state which environment has a switch on or off; they name the switch
-  and refer to `config/features/`. Describing what a switch does, and what
-  each of its positions does, is fine. A rule that a document describes the
+- **Mechanism tests, no value pins.** Tests check the mechanism of the
+  switches, never the shipped value of a real switch. They check structural
+  rules that hold whatever the values are: every key in every file, boolean
+  values, an unknown environment refused, and dependencies between files such
+  as `stg.json` equal to `prd.json` and every feature on in `test.json`.
+  Where a value must be guarded, review
+  guards it, not a copy in a test. A test that needs a switch in a given
+  position sets it itself (for example with fixture files) or reads the value
+  from the configuration file; it does not assert the position of an
+  environment.
+- **No position statements.** Documents, README.md, comments and examples
+  name the switch and point to `config/features/`; they do not state which
+  environment has it on or off. Describing what a switch does, and what each
+  of its positions does, is fine. A rule that a document describes the
   current state does not require updating the position of a switch.
-- **Transition.** Existing value pins and position statements are removed by
-  a separate cleanup pull request. Until then a switch pull request whose CI
-  would fail on an existing pin may update that pin only (no documents,
-  comments or other files); a position statement that becomes stale is left
-  to the cleanup and is not a defect of the switch pull request.
+- **A bigger diff is a bug.** A pull request that needs more than these lines
+  for a switch change shows a bug (a value pin, a position statement or a
+  value copied elsewhere), which is fixed in a pull request of its own, not in
+  the switch pull request.
 
 ### Branches and environments
 
