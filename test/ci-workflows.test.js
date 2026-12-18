@@ -32,6 +32,7 @@ const {
   parseCell,
   parseTable,
 } = require('./ci-workflows.js');
+const { LIGHT_FILES } = require('./ci-start-rule.test.js');
 
 const root = path.join(__dirname, '..');
 const DIR = path.join(root, '.github', 'workflows');
@@ -54,9 +55,8 @@ test('docs/ci-workflows.md matches every workflow file of the repository', () =>
   for (const [file, { digest }] of Object.entries(WORKFLOWS)) assert.match(digest, /^[0-9a-f]{16}$/, file);
   assert.deepEqual(BRANCHES, ['main', 'staging', 'develop']);
   assert.equal(DEFAULT_BRANCH, 'develop');
-  // GATE_DISPATCHES is the gate's list of light workflows.
-  const gateStep = files['ci-after-review-1.yml'].jobs.gate.steps.find((s) => s.env?.LIGHT_WORKFLOWS);
-  assert.deepEqual([...GATE_DISPATCHES].sort(), gateStep.env.LIGHT_WORKFLOWS.split(/\s+/).filter(Boolean).sort());
+  // GATE_DISPATCHES is the list of light workflows the Hub dispatches after Review 1 (LIGHT of the CI start rule).
+  assert.deepEqual([...GATE_DISPATCHES].sort(), [...LIGHT_FILES].sort());
 });
 
 test('only a workflow the gate dispatches counts its head input as PR after Review 1', () => {
@@ -68,12 +68,9 @@ test('only a workflow the gate dispatches counts its head input as PR after Revi
 test('the recorded sample counts and means are the measured ones', () => {
   const counts = Object.fromEntries(Object.entries(MEASUREMENTS).map(([f, s]) => [f, s.length]));
   assert.deepEqual(counts, {
-    'a38-guard.yml': 20,
-    'a38-pr-event.yml': 20,
     'auto-release-pr.yaml': 20,
     'cancel-light-test.yml': 0,
     'core-publish.yaml': 0,
-    'ci-after-review-1.yml': 20,
     'db-routes-pg.yml': 0,
     'front-api-dev.yaml': 20,
     'front-api-prd.yaml': 3,
@@ -87,7 +84,6 @@ test('the recorded sample counts and means are the measured ones', () => {
     assert.ok(samples.length <= MAX_SAMPLES, file);
   }
   assert.equal(meanOf(MEASUREMENTS['test.yml']), 146.2);
-  assert.equal(meanOf(MEASUREMENTS['a38-guard.yml']), 74.4);
   assert.equal(meanOf(MEASUREMENTS['cancel-light-test.yml']), null);
 });
 
@@ -405,11 +401,8 @@ test('issue_comment and workflow_run clauses are read only when reviewed and lis
   // A clause of another event than push and pull_request is read only as the bare event.
   const narrowed = { on: { schedule: [{ cron: '1 * * * *' }] }, jobs: { a: { if: "github.event_name == 'schedule' && github.repository == 'o/r'" } } };
   has(checkEntry('x.yml', narrowed, { ...NO, digest: digestOf(narrowed) }), 'the schedule clause');
-  // The real reviewed clauses are the three of the guard and the gate.
-  assert.deepEqual(
-    Object.values(REVIEWED_CLAUSES).map(({ event, kind }) => `${event} ${kind}`).sort(),
-    ['issue_comment comment', 'issue_comment gate', 'workflow_run run'],
-  );
+  // No real clause is reviewed: the in-repository gate and guard are retired.
+  assert.deepEqual(REVIEWED_CLAUSES, {});
 });
 
 test('a job that needs a job with a condition fails closed, and needs is part of the digest', () => {

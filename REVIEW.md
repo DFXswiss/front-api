@@ -28,9 +28,9 @@ helper round-trip over 100ms is a red job, not a review note.
   run itself until a Review 1 comment names its current head (a draft also needs the
   label `ci`). Check runs belong to the commit, so its head may already show a
   `test` check of another run of the same commit; that does not count. Green means a real `success` run of `test` on the head as its
-  newest `test` check, dispatched by the gate `ci after review 1` or started
+  newest `test` check, dispatched by the Hub of agent.dfx.swiss or started
   by a person for that head. A `test` that failed in its first step because
-  its branch moved after the gate's check is red, not a defect of the change:
+  its branch moved after the Hub's check is red, not a defect of the change:
   that head needs its own Review 1 comment. A pull request held Ready whose newest `test` check is skipped must not be merged.
   It first gets a Review 1 comment for its head (or a person's dispatch of
   `test` for that head) and a real `success` run.
@@ -77,7 +77,7 @@ New or changed branches in `src/` (503 vs 200, cache hit/miss, allowlist,
 timeout, 100ms deadline on known routes, unknown forwarding, poller gate) have a pin in `test/test-server.sh`. Workflow-gate
 changes have a pin in `test/test-release-source-branch.sh`. Automatic
 release-PR changes have a pin in `test/test-auto-release-pr.sh`.
-A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.
+CI workflow, CI start rule and A38 manifest changes have a pin in `test/test-a38-guard.sh`.
 Changes to the image workflows, which jobs read publishing secrets, their
 environments or their branch checks have a pin in
 `test/test-release-environments.sh`.

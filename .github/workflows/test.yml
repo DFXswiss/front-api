@@ -2,9 +2,9 @@ name: test
 
 # Light CI (CONTRIBUTING.md, CI start rule): the unit and pin tests of this
 # process, no service container, database, browser or Docker build. No
-# ordinary pull request starts it: the gate `ci after review 1`
-# (ci-after-review-1.yml) dispatches it once a Review 1 comment names the
-# current head (a draft also needs the label `ci`). It starts by itself only on
+# ordinary pull request starts it: the Hub of agent.dfx.swiss dispatches it
+# with the inputs pr and head once a Review 1 comment names the current head
+# (a draft also needs the label `ci`). It starts by itself only on
 # a push to develop, staging or main and on the release pull requests
 # develop -> staging and staging -> main of this repository, which get no review
 # comments. No label starts it. The one heavy suite of this repository,
@@ -49,7 +49,7 @@ jobs:
   test:
     # CI start rule (CONTRIBUTING.md): a push to develop, staging or main, a
     # release pull request, or a dispatch. A dispatch whose head is no longer
-    # the branch head (a newer commit between the gate's check and the
+    # the branch head (a newer commit between the Hub's check and the
     # dispatch) is never skipped, because a skipped required check counts as
     # passed: the first step fails it, before any checkout. GitHub compares
     # strings in expressions without case, so this condition also lets a head
@@ -61,8 +61,7 @@ jobs:
       || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.base.ref == 'staging' && github.event.pull_request.head.ref == 'develop') || (github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'staging')))
       || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # A lean check. The guard does not follow this run (no workflow_run);
-    # the gate (2) + 3 stays under ten minutes.
+    # A lean check. No workflow follows this run (no workflow_run).
     timeout-minutes: 3
     steps:
       - name: Require the dispatched head to be the branch head
