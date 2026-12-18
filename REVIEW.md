@@ -197,3 +197,12 @@ repository never names them. Fail if an unknown request is answered with
 `503` `not served` instead of being forwarded, if the 100ms budget is
 attached to the forward path, or if the diff names a route outside the
 known allowlist in docs, comments, catalog notes, or PR text.
+
+## 13. Every API call of app.dfx.swiss within 100 ms
+
+See [docs/100-ms-rule.md](docs/100-ms-rule.md). Fail if a change makes
+forwarding slower, if it adds or changes a listed route without figures that
+show every single request holds 100 ms, or if it raises the bound, grants an
+exemption the owner did not decide, or explains a slow request with the test
+machine. This item measures; it attaches no deadline to the forward path
+(item 12).

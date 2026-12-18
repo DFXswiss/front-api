@@ -1,0 +1,63 @@
+# Every API call of app.dfx.swiss within 100 ms
+
+This is the decision record of the rule in this repository. The rules of the [README](../README.md) and of
+[CONTRIBUTING.md](../CONTRIBUTING.md), "This process", stay as they are; this page says how they relate to it.
+
+## The owner's words
+
+> die 100 ms regel will ich auch für app.dfx.swiss
+
+> Ich will keine RUnner Schwankungs ausreden, ich will eine top performante api
+
+The rule is the one of agent.dfx.swiss, carried over as it is written there (DFXswiss/agent, rule E-87 and its
+ADR-1191, "every API call answers within 100 ms"). DFXswiss/app holds it for its pages and the calls it makes
+(`docs/100-ms-rule.md` there).
+
+## Decision
+
+1. No API call of app.dfx.swiss may take longer than 100 ms, for every single request, measured at this process, the
+   server at `api.dfx.swiss` that receives it: from the request line and headers received to the last byte of the
+   answer handed to the transport, every wait included. One request over 100 ms breaks the rule; a percentile is never
+   the bound.
+2. A listed route of this process holds it here, as the README says: it is finished from local state within 100 ms,
+   and a slower answer is a hard bug (`503` `response deadline exceeded`, an `ERROR` log, CI fails).
+3. A request this process forwards (to `BACKEND_URL`, or `WALLET_API_URL` for `/v1/wallet`) holds the same bound, end
+   to end at this process: this process's own share and the upstream's whole work together within 100 ms. This is a
+   measure, not a deadline: this process does not cut a forwarded request and attaches no deadline to the forward path
+   (CONTRIBUTING.md, "This process"). A forwarded request over the bound is a defect of the call, repaired where its
+   time is spent; a change that makes forwarding slower is a defect of this process.
+4. This decision grants no exemption. The README's wait-endpoint exception concerns the deadline of this process; for
+   the 100 ms rule of app.dfx.swiss, a call that waits on purpose is open until the owner decides on it, with the
+   proposal that its opening and its answer once the awaited event is there hold the bound and the wait itself does
+   not count. The open calls are listed in DFXswiss/app, `docs/100-ms-inventory.md`.
+5. A violation is a product defect, repaired in a pull request of its own with the figures before and after. It is
+   never repaired behind a feature switch, and the repair never waits for another feature. It is never explained with
+   the noise of a CI runner and never answered with a higher bound. A pull request that changes a
+   call shows that it holds the bound at a volume like production's.
+
+## What the rule requires of its enforcement
+
+The rule requires the following; this decision states them as requirements, not as things that exist:
+
+- A timing test in the normal CI that fails when a single request through this process, listed or forwarded, takes
+  longer than 100 ms end to end.
+- This process records the duration of every request, per route, as point 1 measures it, without bodies, parameters
+  or secrets; a metric of these durations and an alarm for every single request over the bound.
+
+## Measured
+
+Measured 2026-12-17 on `develop` (bcad163) in the full-stack harness of DFXswiss/app, end to end in the browser through
+this process (network time zero, the browser's own queueing included):
+
+- The listed paths the app called: `GET /v1/asset` slowest 15.3 ms, `GET /v1/fiat` 33.7 ms, `GET /v1/country`
+  10.1 ms, `GET /v1/language` 11.2 ms. These figures may mix answers of this process and forwarded ones: a request
+  with `Authorization` or a query string is forwarded (README, "Local answers"), and the browser's figure per path
+  does not tell the two apart. A local answer alone: `GET /v1/asset` 1.5 ms by `curl` without `Authorization` on the
+  same machine.
+- Every call the app made, local or forwarded, in the third of three runs: the slowest 77.5 ms, every other one at
+  most 49.7 ms. The first two runs had two forwarded requests of about 5 s, a known violation that DFXswiss/app,
+  `docs/100-ms-inventory.md`, lists with its repair, together with the figures per call (this repository names no
+  forwarded route).
+
+In production, from Zurich through Cloudflare, the listed routes answered within 3 ms of the median of a forwarded 404
+(23.7 ms), network included.

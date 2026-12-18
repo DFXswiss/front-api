@@ -6,6 +6,9 @@ Public HTTP layer in front of the DFX backend. Listed routes (`GET`/`HEAD /` 302
 
 The target for customer endpoints is [docs/target.md](docs/target.md). That page does not change the rules on this page. An endpoint follows these rules until it has moved.
 
+Every API call of app.dfx.swiss answers within 100 ms, measured end to end at this process, forwarded calls included,
+without a deadline on the forward path ([docs/100-ms-rule.md](docs/100-ms-rule.md)).
+
 ## Run
 
 The process is a NestJS application written in TypeScript (`src/`, compiled to `dist/`; Node.js 24). After cloning the repository, install the dependencies once, then start the front API and its loopback-only HTTP stub with one command:
@@ -57,7 +60,8 @@ is `503` `not served` until a background refresh succeeds — never an
 expired cache body, never a live backend wait on that request.
 
 Everything this process does not list is forwarded to `BACKEND_URL` with
-no 100ms rule. Those routes belong to the upstream HTTP backend, not to this process.
+no 100ms deadline of this process: a forwarded request is never cut. The 100 ms rule of app.dfx.swiss still measures
+it end to end here ([docs/100-ms-rule.md](docs/100-ms-rule.md)). Those routes belong to the upstream HTTP backend, not to this process.
 This repository does not name them.
 `/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`. An answer of `WALLET_API_URL` with the type `text/event-stream` is passed on event by event as it arrives, not after its end, and logged with its duration when it closes; a client that leaves stops the request to `WALLET_API_URL`.
 
