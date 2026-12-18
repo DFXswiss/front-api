@@ -55,6 +55,21 @@
       "reason": "The canceller of test: on a push to a branch other than develop, staging and main and on the close of a pull request it enters the light group of test with cancel-in-progress, so the older light run is cancelled within the limits in CONTRIBUTING.md; its only job is skipped (if: false) and runs nothing. It is not an author test."
     },
     {
+      "workflow": ".github/workflows/release-gate-main.yml",
+      "job": "release-gate",
+      "reason": "The release gate of main (stage 3 of the A38 test and review protocol): on a release record comment, by hand from the default branch and for each pull request of the sweep it reads the pull request, its records and the runs of the heavy suite with the API, takes the recorders from the admin-only Actions variable A38_RELEASE_RECORDERS and writes the check runs release gate / <item> and release gate on the head. It checks out and tests nothing and starts no run; it is not an author test."
+    },
+    {
+      "workflow": ".github/workflows/release-gate-main.yml",
+      "job": "release-verdict",
+      "reason": "The verdict of the release gate of main on the release pull request's own pull_request run: it judges and posts like the gate job, then ends its run by the overall state (green on success, red on a failure, and while pending it cancels its own run through the API, failing if the cancel does not land within 300 seconds). It checks out and tests nothing and starts no run; it is not an author test."
+    },
+    {
+      "workflow": ".github/workflows/release-gate-main.yml",
+      "job": "release-prs",
+      "reason": "The sweep of the release gate of main: on its schedule it lists the open release pull requests staging -> main with the API, so the gate job judges each again and a later failed run of the heavy suite withdraws a success. It checks out and tests nothing and starts no run; it is not an author test."
+    },
+    {
       "workflow": ".github/workflows/front-api-stg.yaml",
       "job": "build-and-push",
       "reason": "Publishes the staging image after a push to staging, only from staging and in the staging environment. It is not an author test."

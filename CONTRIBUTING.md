@@ -118,6 +118,7 @@ workflow of this repository:
    A new commit voids it until a Review 1 comment names the new head.
    The two exceptions are in item 5.
    The review process itself takes no runner of this repository: the Hub of agent.dfx.swiss reads the A38 review and local-report comments and reports its decision as the check run `agent/approval` (see "What still runs before Review 1").
+   The one comment run is stage 3 of the release: `release gate` runs for a release record comment (any comment that names `A38-RELEASE-RECORD:v1`), which belongs on the release pull request into `main` (Test and review protocol, below); it is no CI of the change, checks out nothing and writes nothing on a pull request into another base.
 2. After that comment only the light checks start by themselves; a draft
    also needs the label `ci` (GitHub compares label names without case, so
    `CI` is the same label).
@@ -138,7 +139,7 @@ workflow of this repository:
      required check of `staging` and `main`; a skipped job would count as
      passed and let it through, and no runner-free way keeps it blocked, so
      the check runs there fail closed. Nothing else runs on it, with one bounded case:
-     a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job condition of `test`, because GitHub compares strings in expressions without case, and its first step, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test` and `Release source branch`, nothing else: no other run follows.
+     a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job condition of `test`, because GitHub compares strings in expressions without case, and its first step, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test` and `Release source branch`, and into `main` (a head `Staging`, or a base `Main`) also the seconds of `release gate`, whose verdict step fails it case-sensitively before it writes a check run, nothing else: no other run follows.
 
 A Review 1 comment for the head is an issue comment on the pull request by
 an author with write, maintain or admin permission on this repository, that
@@ -204,10 +205,15 @@ feature branch and the close of a pull request start `cancel older test run`, wh
 (`if: false`, no runner). Not pull request runs: the push runs on
 `develop`, `staging` and `main` (`test` about 1 to 1.5 minutes, limit 3;
 `front-api DEV` and `front-api PRD` limit 4, `front-api STG` limit 2;
-`Auto Release PR` on `develop` and `staging`, limit 4).
+`Auto Release PR` on `develop` and `staging`, limit 4), and the sweep of
+`release gate` at minutes 4, 19, 34 and 49 of each hour (`release gate
+sweep`, limit 3, then `release gate evaluation`, limit 3, for each open
+release pull request into `main`; it writes nothing for any other pull
+request).
 
-No comment and no finished run starts a workflow of this repository: no
-workflow has an `issue_comment`, `schedule` or `workflow_run` trigger. The Hub
+No comment and no finished run starts a workflow of this repository, with one exception, `release gate` (stage 3 of the release, below): no other workflow has an `issue_comment` or `schedule` trigger, and no workflow has a `workflow_run` trigger.
+`release gate` runs for a release record comment (created, edited or deleted, any comment that names `A38-RELEASE-RECORD:v1`) of a human GitHub user (type `User`, never a bot or App) with the association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`: it starts `release gate evaluation` (limit 3), which checks out nothing and writes check runs only on the head of an open release pull request into `main`; every other comment gives a skipped job (no runner). A finished run of the heavy suite in DFXswiss/app starts nothing here; the sweep (above) judges the release pull request again within 15 minutes.
+The Hub
 of agent.dfx.swiss reads the A38 review and local-report comments itself,
 judges A38 with its gate's check run `agent/approval` (it replaces
 `A38 / report`). Draft and Ready are the author's: the Hub moves no pull
@@ -215,7 +221,8 @@ request between them, and nothing returns a pull request to draft by itself;
 a Review 2 with defects blocks the merge instead.
 
 Held runs: GitHub holds the `pull_request` runs of a pull request from a fork
-and of the release pull requests (opened with `GITHUB_TOKEN`) for approval.
+for approval (the release pull requests, opened with `GITHUB_TOKEN`, start no
+run at all; see the release pull requests below).
 Until the Hub releases held runs itself (`release_held_runs`, ADR-871 of
 DFXswiss/agent, phase 2), a maintainer with write access approves them
 ("Approve workflows to run"), for a fork's pull request only after its review
@@ -231,6 +238,7 @@ Each workflow and its decision:
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | runs on a push to `develop` or `staging` and by hand; no pull request event |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer run (push or dispatch) replaces a still waiting run, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` fails its branch check, so the workflow is then run again on `staging` |
 | `core publish` (`core-publish.yaml`), deploy | never (push, dispatch) | runs on every push to `main` (no paths filter) and by hand; `build` then `publish`, which publishes the shared core package only when its version is new and refuses every branch except `main`; no group, so every run goes to its end |
+| `release gate` (`release-gate-main.yml`), control | the release pull request `staging` → `main` (opened, synchronize, reopened; its verdict job); release record comments of a human GitHub user (type `User`, no bot or App) with the association `OWNER`/`MEMBER`/`COLLABORATOR`/`CONTRIBUTOR`; by hand from the default branch; its sweep at minutes 4, 19, 34 and 49 of each hour | job `if:` skips every other pull request, comment and branch of a dispatch, except a case variant (GitHub compares the condition without case: a branch `Staging` into `main`, or `staging` into `Main`), whose `pull_request` run fails in the verdict step's case-sensitive release check and never ends green; it writes the check runs `release gate / <item>` and `release gate` on the head of a pull request into `main` only (Test and review protocol); it starts no run (its only Actions write, in the verdict job, is the cancel of its own run while the gate is pending), and its job-level queue per pull request number never cancels a run in progress |
 
 Light checks of this repository:
 
@@ -266,6 +274,8 @@ On a `pull_request` event the first step repeats the release check of the job co
 A light job has no `needs`: a dependency that fails or is skipped would skip it, and a skipped required check counts as passed.
 Every job and step condition of every workflow is checked as written, before any normalising: a value with `${{` counts only when it is exactly `${{ … }}`, because a padded or block-scalar template (`"${{ … }} "`, `" ${{ … }}"`, `|` with a template) becomes `format(…)`, which is always true.
 The stable control workflow files are pinned as whole files in `test/ci-start-rule.test.js`: `cancel-light-test.yml` and `release-source-branch.yml`, each by the SHA-256 of its content with whitespace normalised, so any change to them, also of a comment, needs a visible update of that pin in the same pull request; `test.yml` keeps its structural checks.
+The control workflow `release-gate-main.yml` is pinned the same way, and its step's behaviour runs against a fake `gh` in `test/release-gate-main.test.js` with a mutation matrix of its own (`RELEASE_GATE_MATRIX=1 node test/release-gate-main.test.js` prints it).
+Which job runs what: the light job `test` runs `bash test/test-a38-guard.sh`, which runs `node test/ci-start-rule.test.js` and `node test/release-gate-main.test.js`, each with its cases and its whole mutation matrix, split over one worker process per CPU. The release gate's matrix runs, per mutation, only the static checks and the one case named for it in `CATCH` (`test/release-gate-main.test.js`), and a mutation that case no longer catches fails it; a new mutation names the case written for it. Both fit the limit of `test` (3 minutes); no part of them is a heavy suite. With a path argument (`node test/release-gate-main.test.js <workflow>`, `node test/ci-start-rule.test.js <dir>`) a file runs its checks and cases only.
 A light job uses only the actions pinned exactly (name and commit) in `test/ci-start-rule.test.js`, today `actions/checkout` and `actions/setup-node` at the commits in `test.yml`; every other `uses:`, local and `docker://` ones included, and a reusable workflow at job level are refused, because a remote action can run a `pre:` hook before the fail-closed first step and change its environment through `$GITHUB_ENV` or `$GITHUB_PATH`, or start a container.
 The workflow- and job-level `env` of a light job must equal an exactly pinned map in `test/ci-start-rule.test.js` (empty today), names and values, because inherited variables such as `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_FUNC_*` or `PATH` would reach that first step.
 No later step of a light job runs after a failed step, by a rule that does not depend on any event. A later step's condition (with `${{ }}` unwrapped, function names in any case) without a status function is allowed, because GitHub reads it as `success() && …`.
@@ -320,7 +330,11 @@ names); an unlisted workflow may start only by hand, and no workflow may use
 `pull_request_review`. It refuses the retired workflows of the old
 in-repository gate and guard (`ci-after-review-1.yml`, `a38-guard.yml`,
 `a38-pr-event.yml`) and any `workflow_run` that names `dfx pr guard`,
-`a38 pr event` or `ci after review 1`.
+`a38 pr event` or `ci after review 1`. It pins `release gate`
+(`release-gate-main.yml`) exactly: its triggers, job conditions, permissions,
+step env and per-pull-request queue; every workflow sets workflow-level
+permissions, and only the release gate's gate and verdict jobs may write
+check runs.
 It evaluates the job condition of `test` against sample events, and the light
 group of `test.yml` and its canceller (a push, a dispatch and the close of the
 pull request of one branch share one group; a release pull request and a fork
@@ -355,6 +369,16 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 - A push to `staging` starts `test` (3; a newer push to the same branch
   cancels the older run), `front-api STG` (2, may queue: 2 + 2) and `Auto
   Release PR`.
+- Each release record comment starts `release gate` (3), which may queue
+  behind the gate run of the same pull request (3 or 6): 9 minutes. The
+  release pull request into `main` starts its verdict job (6: it judges, and
+  while the gate is pending it cancels its own run and waits at most 300
+  seconds for the cancel), which may queue behind a gate run of the same pull
+  request (3): 9 minutes. Its sweep at minutes 4, 19, 34 and 49 of each hour
+  lists the open release pull requests into `main` (3) and judges each in the
+  same queue (3 + 3): 9 minutes. It writes the check runs `release gate /
+  <item>` and `release gate`, a required check of `main` once an admin has
+  set it (Test and review protocol).
 - `test` and its canceller share one group per head branch (or release pull
   request); `Release source branch` has one group per workflow and pull
   request; all with `cancel-in-progress: true`: a newer
@@ -379,16 +403,22 @@ branch or pull request with the same commit, and GitHub's required check may
 then show it green.
 Such a check does not count for the review or the merge: only a `test` run on that head dispatched by the Hub of agent.dfx.swiss or started by a person for that head counts (REVIEW.md, item 2).
 The release pull requests
-are opened with `GITHUB_TOKEN` as drafts, so their `pull_request` runs are
-created and held for approval: a maintainer with write access clicks
-"Approve workflows to run" (see "Held runs" above). Once
-approved, `test` runs on the release head (draft or not, no label needed).
+are opened by `Auto Release PR` with `GITHUB_TOKEN` as drafts, and GitHub
+creates no workflow run for an event of `GITHUB_TOKEN`: the bot's `opened`
+and every head the bot pushes start no `pull_request` run at all, so there
+is no run to approve, also none of `test`, `Release source branch` or
+`release gate`. A release pull request gets its runs only from an event of a
+person: a person closes and reopens it (`reopened`), or a person's commit
+lands on its head branch (`synchronize`); then `test` runs on the release
+head (draft or not, no label needed), together with the other release runs.
+Editing its title or body starts none of them.
 Nothing leaves draft by itself (Draft and Ready are the author's; the A38
 scope also excludes `staging` and `main`, `a38.exclude` in
 `.github/pr-guard.json`), and marking it Ready starts no run. The order is: a person
-approves the held runs; a real `success` run of `test` on the head is
-awaited, the pull request is marked Ready and merged under the merge
-conditions below (`staging` → `main` only by a person).
+closes and reopens the release pull request after the bot's last head; a real
+`success` run of `test` on the head is awaited, the pull request is marked
+Ready and merged under the merge conditions below (`staging` → `main` only
+by a person).
 
 A slow job is made faster, not given a higher limit. Each pushed branch has
 a `test` group of its own (never one per commit): a newer push to the same
@@ -477,6 +507,387 @@ Nothing returns a pull request to draft by itself: a Review 2 with defects block
 - A defect in code a pull request touches is reported with the same evidence
   whether the change introduced it or it was already there. Fixing versus
   deferring a pre-existing bug is a separate reviewer grant.
+
+## Test and review protocol (A38)
+
+This repository follows the A38 test and review protocol: the standard's
+section "Test and review protocol" ([docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#test-and-review-protocol))
+and its ADR-1065 in `DFXswiss/agent`. This section is a pointer to that
+protocol with this repository's row, not a copy of it. The protocol
+complements the rules of this file and replaces none: "No CI before
+Review 1" and "a heavy suite starts only by hand" (CI start rule, above)
+hold exactly as written.
+
+| Repository | Branches | Light checks of a feature pull request and their touched-test selector | Heavy suites (by hand; mandatory in stage 3) | Stage 3 heavy suites enforced by |
+| --- | --- | --- | --- | --- |
+| `DFXswiss/front-api` | develop, staging, main | `test` (the whole suite) | `Full-stack E2E` of the app at this head | the check run `release gate` (with one check run `release gate / <item>` per item), once it is a required check of `main` (admin setting below); until then the person who merges |
+
+**Stage 1, feature pull request into `develop`.** After the Review 1 comment
+of the head the gate dispatches `test`, which runs the whole light suite
+(the seven bash commands of Build & Test) on every pull request. There is no
+selection, so every light test the change touches runs, whatever the change:
+fail closed by construction. Limits: this repository has no heavy test of its
+own; the heavy test that a change of an offered route touches is the
+frontend E2E of `offered-routes.json`, which runs in the app repository's
+`Full-stack E2E`. It stays a manual start and runs at the latest in stage 3.
+
+**Stage 2, release pull request `develop` -> `staging`.** Only the light
+checks of the release pull request's own run (`test`, `Release source
+branch`), as before. No review comments and no heavy suite.
+
+**Stage 3, release pull request `staging` -> `main`.** Before every merge, on
+exactly its head:
+
+1. the light checks `test` and `Release source branch` (required checks of
+   `main`, as before);
+2. the heavy suite: a person starts `Full-stack E2E` of the public app
+   repository for this head, for example
+   `gh workflow run full-stack-e2e.yml --repo DFXswiss/app --ref develop -f branch=staging -f front_api=<head sha>`;
+   only a run on the release stack counts: the input `branch` is `staging`,
+   no override of app, wallet-api or the API, front-api either not
+   overridden or overridden with exactly the head, and its job
+   `Resolve heads` logged `Branch staging: app <sha>, API <sha>,
+   wallet-api <sha>, front-api <head>` (the gate reads the step's input
+   lines and that line from the log, and any other run is no evidence);
+   the newest such run (of any status, ordered by the start of its newest
+   attempt, so a re-run counts as new), started by hand (event `workflow_dispatch`,
+   never a `pull_request` run) in the app repository itself from its
+   `develop`, `staging` or `main`, decides. A run's `head_branch` also
+   carries a tag name (a run started with `--ref refs/tags/staging` shows
+   `staging`), and such a tag can point at a commit with any workflow file;
+   so a run counts only when the compare of its commit with
+   `refs/heads/<head_branch>` of the app repository says `identical` or
+   `ahead` (the commit is on that branch). Any other status, or a failed
+   compare, makes the run no evidence. The deciding run must be completed and
+   have succeeded: a later failed or cancelled release-stack run withdraws an
+   earlier success, and so does a later one that is still queued or in
+   progress, also a re-run of the deciding run. A run's stack is the one its
+   newest attempt resolved; while that attempt has resolved none, a run not
+   completed counts as pending, and a completed run counts when an earlier
+   attempt resolved the release stack (a re-run cancelled before
+   `Resolve heads` still withdraws). A completed run that never resolved its
+   heads tested nothing and is no evidence. The item `release gate /
+   Full-stack E2E` is pending with "not started - start by hand: gh workflow
+   run full-stack-e2e.yml --repo DFXswiss/app --ref staging -f
+   branch=staging" while there is no such run (a printed hint: the gate
+   starts nothing; the input `branch` defaults to `develop`, whose run never
+   counts, and `front_api` stays empty, which resolves the head of
+   `staging`, the release head), pending with
+   "running (attempt N)" while the deciding run is queued or running, success
+   when it completed with `success`, every job of its newest attempt
+   succeeded and that attempt has the suite's summary job named exactly
+   `Full-stack E2E (branch staging, app <sha>, api <sha>, wallet-api <sha>,
+   front-api <this head>)` with the commits of the resolved line (the job
+   `result` of `full-stack-e2e.yml`), and failure ("failed: <conclusion>;
+   start a new run by hand", or "failed: no summary job of the release
+   stack") otherwise, until a newer run decides;
+3. the release review: one review run of the diff between `main` and the
+   head, posted on the release pull request without the A38 review marker
+   (so it is no Review 1 or Review 2 comment, and item 5 of the CI start rule
+   holds), naming the head and reporting no defect, with the release review
+   record below;
+4. the Cloudflare security review of the range from the tip of `main` to the
+   head, after the organization's internal security-audit procedure, posted
+   on the release pull request with the head, the range and the result, and
+   with the Cloudflare security review record below. Proposed pass criterion
+   (waiting for the owner's confirmation): the run is complete, both
+   validators passed, and no confirmed finding of severity critical, high or
+   medium whose root cause the range introduced or changed is open on the
+   head.
+
+A new head needs 2, 3 and 4 again (the security review over the added commits
+only), with records that name the new head.
+
+**Release records.** A record is one machine-readable marker in a comment on
+the release pull request, exactly in this form (one marker per comment,
+exactly the keys `kind`, `head` and `result`; `kind` exactly
+`release-review` or `cloudflare-security-review`, `head` a 40-hex SHA,
+`result` exactly `pass` or `fail`; any other value makes the comment
+malformed). The gate validates these values before anything else reads
+them, and it never prints comment text into its log or a check run: only
+the validated values, the GitHub login and fixed texts.
+
+```text
+<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<40-hex head SHA>","result":"pass"} -->
+<!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<40-hex head SHA>","result":"pass"} -->
+```
+
+A record counts only when all of these hold:
+
+- its poster is a human GitHub user (account type `User`); no bot or App
+  counts, also not the platform App `dfx-agent[bot]`;
+- records count only from logins in the Actions repository variable `A38_RELEASE_RECORDERS`,
+  which only an admin can change (Settings → Secrets and variables →
+  Actions → Variables): a JSON array of logins (`["alice","bob"]`) or logins
+  separated by commas (`alice, bob`), compared without case. Unset, empty or
+  malformed (any entry that is no login) lets no record count. No file of any
+  branch counts: `develop` can be changed by pull requests of agents, so a
+  list in the repository would not hold. The list exists because the
+  platform's agent accounts are users of type `User` with write access;
+- the poster has `write`, `maintain` or `admin` permission (the gate reads
+  it with the API). Only an answer whose status is
+  exactly HTTP 404 means "no collaborator" (the record does not count); any
+  other failure of that read decides nothing: both record items fail, and no
+  older record counts in its place.
+
+The gate reads the comments in their order (time, then id). A clean record
+is an unedited comment, not posted through an App, that counts as above and
+names this head. Per kind, each listed recorder's newest entry counts. An
+entry is either a clean record (`pass` or `fail`) or a taint of that
+recorder (below), which counts as "blocked" for both kinds at its place. A
+kind passes only when no recorder's newest entry is a `fail` or "blocked",
+and at least one recorder's newest entry is `pass`. Its item (`release gate
+/ release review`, `release gate / Cloudflare security review`) is success
+then, failure with the fixed reason when a newest entry is a `fail` or
+"blocked" (or the recorder variable lists no valid recorder), and pending
+("not recorded yet") while no counted record exists. Another
+recorder's `pass` never overrides a `fail` or a block; a recorder corrects
+their own record, and lifts their own block, with a newer clean record of
+each kind.
+
+A taint is any comment of a listed recorder (`A38_RELEASE_RECORDERS`) on the
+release pull request that was edited (`updated_at` differs from
+`created_at`) or posted through an App (`performed_via_github_app` is set),
+whatever it shows now: the API cannot show the old body, so an edit may have
+removed or broken a newer `fail` record, and an older `pass` must not count
+again ("edited record - post a new record comment"). An unedited comment of
+a listed recorder that names the marker `A38-RELEASE-RECORD:v1` but holds no
+record that parses (no or several markers, broken JSON, other keys, or any
+occurrence of the marker name that is not part of the one exact record, such
+as `<!-- A38-RELEASE-RECORD:v1 { -->` next to a valid record) is a taint as
+well ("malformed record - post a new record comment"). A taint is that
+recorder's "blocked" entry for both kinds; the same recorder lifts it with a
+newer clean record of each kind. Comments of anyone else
+neither count nor block: the repository is public, and a stranger must not
+be able to block a release by posting and editing a comment. The record
+states the poster's result of that review; the gate does not judge the
+review's content.
+
+**The release gate.** The workflow `release gate` (`release-gate-main.yml`)
+judges stage 3 on the head and writes one check run per item on that
+commit, `release gate / Full-stack E2E` (item 2), `release gate / release
+review` (item 3) and `release gate / Cloudflare security review` (item 4),
+each `success`, `failure` or pending (a check run in progress), and the
+overall check run `release gate`, the required check: `success` only when
+every item is `success` and the head is this repository's `staging`,
+`failure` when any item fails (or the head is another one), pending
+otherwise. Each check run links the run that decides it (else the gate's
+run); its text is fixed, printable ASCII and at most 140 characters. The
+items are posted first and the overall check run last. An evaluation that
+stops before it judged posts the overall check run as `failure`. Its gate
+job (`release gate evaluation`) runs on a release record comment (created,
+edited, deleted, also when an edit removed the marker), by hand from the
+default branch only (`gh workflow run release-gate-main.yml -f pr=<number>`
+dispatches the default branch; a dispatch with `--ref` of another branch
+judges nothing, since it would run that branch's copy of the file), and
+every 15 minutes as a sweep: the job `release gate sweep` lists the open
+release pull requests into `main`, and the gate judges each again. Its
+verdict job (`release gate verdict`) runs on the release pull request into
+`main` (opened, synchronize, reopened). A run in the app repository starts
+nothing here, so the sweep, or a person's manual run, picks up a new run of
+the heavy suite: a later failed or running run withdraws a success within 15
+minutes.
+It posts a check run only when its state or its text differs from the
+newest check run of that name on the head, so the sweep adds no check run to
+an unchanged head (GitHub caps the checks of one commit). An item that links
+a run of its own (the deciding `Full-stack E2E` run) compares that link too,
+so "running (attempt N)" or "failed: ..." never keeps the link of a run that
+no longer decides; a check run that links the gate's own run does not
+compare the link, since every run of the gate has another one. A head the gate
+never judged has no check run `release gate`, which blocks the merge while
+the check is required. On a `pull_request` event the verdict job never ends
+green without judging once it runs: a closed pull request, or a case variant
+of the release pull request that passes the job condition (`Staging` into
+`main`, `staging` into `Main`, compared case-sensitively in the step), fails
+the job. A pull request into `main` from any other head does not run the
+verdict job at all: its job condition skips it, and GitHub counts a skipped
+required workflow as passed. Such a pull request is failed by the second
+required workflow, `Release source branch` (admin settings below), and it
+gets no check run `release gate`, so the required check stays missing. This
+also covers a crafted pull request into `main` whose head is the release
+head's commit under another branch name: its skipped gate run is green on
+that commit, but `Release source branch` runs on it too and fails on the
+same commit (case "Crafted pull request on the release head's commit"
+below). It starts no heavy suite, checks out nothing and runs no code of the
+pull request. No job is named like a check run of the gate (a skipped job of
+that name would count as passed), and no workflow, job or check name carries
+the protocol's name. Every trigger, the sweep included, judges one pull
+request in the job-level group `release-gate-main-pr-<number>`, which never
+cancels a run in progress; the gate job judges one pull request per matrix
+entry, and the verdict job joins the same group. It shares no group with the
+heavy suite. Item 1 stays with the required checks `test` and `Release
+source branch`.
+The verdict job ends the release pull request's own run (`pull_request`) by
+the overall state, so that run's result carries the verdict: green only on
+`success`, red on a `failure`, and while the gate is pending it cancels its
+own run through the API (`actions: write`, which only this job has), so the
+required workflow shows "cancelled", never success; if the cancel fails or
+does not land within 300 seconds, the job fails. Such a run judges exactly
+the head of its event and fails without judging when the pull request has
+moved on (the run of the new head decides); comment, manual and sweep runs
+end green and leave the verdict in the check runs. Once stage 3 holds, a
+person re-runs that failed or cancelled `pull_request` run (Actions → the
+run → Re-run jobs) or a new head starts a new one. Nothing becomes mergeable
+earlier than before: a pending gate never passes the required workflow.
+
+The release pull request has no such run by itself: the release automation
+opens it with `GITHUB_TOKEN`, and GitHub starts no workflow for an event
+caused by `GITHUB_TOKEN`, so neither its opening nor a head that the bot
+pushes with that token (a push to `staging` by `GITHUB_TOKEN`) creates a
+`pull_request` run of this gate, and there is nothing to re-run. The order on
+the release pull request into `main` is therefore:
+
+1. A person creates an event on the current head: close the release pull
+   request and reopen it (`reopened`), or a new commit that a person brings
+   to `staging` (`synchronize`). Editing its title or body does not do it:
+   this gate starts on `pull_request` only for `opened`, `synchronize` and
+   `reopened` (`test/ci-start-rule.test.js` pins that set), and a workflow
+   that a ruleset requires runs only on those three types as well. The run
+   of that event judges the head; it is cancelled while stage 3 is pending
+   and fails when an item failed.
+2. The evidence and the records come in: the heavy suite runs, the release
+   review and the Cloudflare security review are posted with their records.
+   The comment runs and the sweep update the check runs in the meantime.
+3. A person re-runs that `pull_request` run (Actions → the run → Re-run
+   jobs). Its result is the verdict the required workflow of `main` reads.
+
+The same holds after every head the bot pushes: a person closes and reopens
+the release pull request to get a `pull_request` run of that head (only
+close and reopen, or a new commit, starts it; "CI runs" above states the
+same for `test`).
+
+Forging, stated plainly: any account that can push a branch to this
+repository can add a workflow to that branch that writes a `success` check
+run or status named `release gate` on the release head, and GitHub
+shows its source as GitHub Actions, the same as the real gate. The expected
+source GitHub Actions does not tell the two apart. Rule j of
+`test/ci-start-rule.test.js` and the default-branch-only dispatch bind only
+the reviewed files, never a branch's own workflow file. The check run alone
+therefore does not hold against a writer.
+
+Admin settings, all required:
+
+1. In the ruleset of `main`, rule "Require status checks to pass", the check
+   `release gate` with the expected source GitHub Actions (README.md,
+   Release environments, step 7), instead of the former `Release gate
+   (main)`. The item check runs `release gate / <item>` are information and
+   need not be required: the overall check run is success only when all of
+   them are.
+2. A ruleset "Require workflows to pass" for pull requests into `main` of
+   this repository that pins two workflows on the default branch (better: at
+   a reviewed commit SHA, so a later change of `develop` does not change
+   them):
+   - `.github/workflows/release-gate-main.yml`: GitHub runs that pinned file
+     for the release pull request and blocks the merge until its run passed;
+     a branch's own workflow file cannot stand in for that result, because
+     GitHub runs the pinned file, not the branch's. Another run of the same
+     pinned file can, if GitHub matches required runs by commit (see "Crafted
+     pull request on the release head's commit" below). This is the setting
+     that makes the gate hold against a forged check run.
+   - `.github/workflows/release-source-branch.yml`: its one job has no
+     job-level condition and runs on every pull request into `main`, and its
+     first step fails, case-sensitively and before any checkout, every head
+     other than this repository's `staging`. The gate's verdict job is skipped
+     for such a pull request, and a skipped required workflow counts as
+     passed; this second workflow is what fails it.
+
+Crafted pull request on the release head's commit (unverified GitHub
+behaviour): a person with write access opens a pull request into `main` from
+another branch that points at the same commit as the release head. The
+verdict job skips it, and that skipped, green run of `release-gate-main.yml` is on
+the same commit as the release pull request's failed verdict run. If "Require
+workflows to pass" matches required runs by commit rather than by pull
+request (not verified), the green run could stand in for the failed one. The
+mitigation in place: `release-source-branch.yml`, the second pinned required
+workflow, has no job-level condition, runs on that crafted pull request too
+and fails on the same commit (its head is not `staging`). So whichever run is
+newest on that commit, at least one required workflow on it is red, and the
+merge stays blocked. Only a fail-closed run of the gate on every pull request
+into `main` (a run of a few seconds, an exception to "no CI before Review 1"
+and therefore not made here) would close the case fully;
+`test/test-a38-guard.sh` checks the part this repository controls
+(`release-source-branch.yml` has one job without a job-level condition), and
+`test/ci-start-rule.test.js` fails a job-level condition there (mutation
+`release-source-job-if`).
+
+Re-runs and order: every run of the gate, the release pull request's own
+`pull_request` run, its re-run and the run of the pinned required workflow
+included, judges in the same job-level group `release-gate-main-pr-<number>`,
+which never runs two judgements of one pull request at once. So no
+`pull_request` run can post a `success` over a newer `failure` of a comment
+or sweep run; each run judges the state at its own time and posts after the
+runs before it.
+
+Where the ruleset "Require workflows to pass" is not available (it is an
+organization ruleset, and not every GitHub plan offers it), the gate does not hold against
+a writer who forges the check run: the person who merges then checks stage 3
+on the head themselves, and the check run is only an aid.
+
+The variable `A38_RELEASE_RECORDERS` is the third admin setting: until an
+admin sets it, no record counts and the gate stays red.
+
+Limits of the gate:
+
+- After the verdict: once the required workflow's `pull_request` run has
+  passed, later records or runs of the heavy suite change only the check run
+  `release gate`, which is forgeable; the passed required run stays
+  passed. The person who merges checks that check run on the head at merge
+  time, or closes and reopens the release pull request for a fresh required
+  run.
+- Pending check runs (unverified GitHub behaviour): a pending item is a
+  check run in progress written with `GITHUB_TOKEN`; the gate replaces it by a
+  newer check run of the same name, and GitHub shows the newest one. Whether
+  GitHub links such a check run to its `details_url` or to the workflow run
+  that wrote it is not verified; the text names the deciding run as well.
+- The cancel of the verdict run: while the gate is pending the required
+  workflow shows "cancelled" and blocks the merge; a person re-runs it once
+  the gate holds. If GitHub does not cancel the run within 300 seconds, the
+  run fails instead, which blocks the merge as well.
+- Records: the same write access that can forge a check run can post a
+  record; the recorder variable limits counted records to named persons.
+- Edited comments: any edited, App-posted or malformed comment of a listed
+  recorder blocks both kinds for that recorder until the same recorder posts
+  a newer clean record of each kind; a stranger's comments never block.
+- Edits within the same second, a residual gap: an edit made within the same
+  second as the comment's creation leaves `updated_at` equal to `created_at`
+  and is invisible to the gate.
+- Deleted records, a residual gap: a deleted comment leaves no trace in the
+  API. Whoever holds a token that may delete issue comments of this
+  repository (`issues: write`, also a workflow on a pushed branch) can delete
+  a `fail` record (or a tainted comment), and then any `pass` of that kind
+  can count: an older `pass` of the same recorder, or the `pass` of another
+  recorder that the deleted entry held back.
+  The gate cannot detect that; only the restriction of write access and of
+  workflow changes (CI start rule) limits it.
+- Staleness: a `success` stays on its head until the gate runs again: on a
+  record comment, a manual run or the next sweep (at most 15 minutes).
+- Evidence of the heavy suite: the gate reads, from the log of the app's job
+  `Resolve heads`, the step's input lines (`BRANCH`, `APP`, `WALLET_API`,
+  `FRONT_API`, `BACKEND`; GitHub may leave empty ones out) and the line
+  `Branch staging: app <sha>, API <sha>, wallet-api <sha>, front-api <sha>`
+  of the runs created after the head commit (at most 100, of any status,
+  newest start first). If that format changes, or the log is gone, no run
+  counts and the gate fails closed. A re-run of a run created before the head
+  commit is not in that list, so it neither counts nor withdraws. The resolved app, API and wallet-api commits are the
+  heads of their `staging` when that run started; the gate does not compare
+  them with later heads.
+- A runner that dies while it judges (the job's time limit, an outage)
+  posts nothing, so the previous verdict of that head stays until the next
+  judgement (a record comment, a manual run, or the sweep within 15 minutes).
+  An error the script sees posts the overall check run as `failure`. The
+  required workflow's own `pull_request` run still fails when its runner
+  dies.
+
+Where two rules meet (each kept):
+
+- Item 1 of the CI start rule (no control workflow before Review 1) and the
+  gate's comment run: the gate runs for a release record comment only, which
+  belongs on the release pull request; on a pull request into another base it
+  reads it with the API and ends without writing anything. It is the one
+  comment run of this repository (What still runs before Review 1).
+- Item 5 of the CI start rule (release pull requests get no review comments)
+  and the release review: the release review carries no A38 review marker, so
+  it is no Review 1 or Review 2 comment for the Hub of agent.dfx.swiss.
 
 ## PR description form
 
