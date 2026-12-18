@@ -27,6 +27,7 @@
 #   c8 --all includes every new production source file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
 #   SIGTERM/SIGINT drain: keep serving with Connection: close, exit after a quiet window or the grace  graceful_shutdown
+#   regtest wallet routes (also live) forwarded unchanged, uncached, never to the backend  wallet_regtest_forward
 #   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 set -euo pipefail
 
@@ -116,6 +117,16 @@ grep -Fq ", 'wallet'," "$wallet_ts" || fail "wallet_forward: via pin missing"
 grep -Fq 'proxyWallet(req: http.IncomingMessage, res: http.ServerResponse): void {' "$wallet_ts" || fail "wallet_forward: proxy missing"
 grep -Fq "path === '/v1/wallet'" "$wallet_ts" || fail "wallet_forward: path missing"
 grep -Fq "path.startsWith('/v1/wallet/')" "$wallet_ts" || fail "wallet_forward: prefix missing"
+grep -Fq 'await walletRegtestChecks(port, seen, s);' "$test_js" || fail "wallet_regtest_forward: pin missing"
+grep -Fq "'/v1/wallet/waystone/regtest/prepare'" "$test_js" || fail "wallet_regtest_forward: prepare route pin missing"
+grep -Fq "'/v1/wallet/waystone/regtest/verify'" "$test_js" || fail "wallet_regtest_forward: verify route pin missing"
+for live in address faucet account prepare submit; do
+  grep -Fq "'/v1/wallet/waystone/regtest/live/${live}'" "$test_js" || fail "wallet_regtest_forward: live ${live} route pin missing"
+done
+grep -Fq "'ab'.repeat(50000)" "$test_js" || fail "wallet_regtest_forward: large submit body pin missing"
+grep -Fq 'WALLET_LARGE_BODY, WALLET_MALFORMED_BODY]' "$test_js" || fail "wallet_regtest_forward: large submit body not used"
+grep -Fq "bodies: ['{\"to\":\"bcrt1pexample\",\"amount\":5000}', WALLET_MALFORMED_BODY]," "$test_js" || fail "wallet_regtest_forward: malformed body not used for live prepare"
+grep -Fq "bodies: ['{\"signedTx\":\"0200000001aa\"}', WALLET_LARGE_BODY, WALLET_MALFORMED_BODY]," "$test_js" || fail "wallet_regtest_forward: malformed body not used for live submit"
 grep -Fq 'never named' "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must forbid naming unknown routes"
 grep -Fq 'maxMs === undefined ? 100 : maxMs' "$test_js" || fail "known_local: helper 100ms cap is known routes only"
 grep -q 'ttl_expire' "$test_js" || fail "ttl_expire: pin missing"
