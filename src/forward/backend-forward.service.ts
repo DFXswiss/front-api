@@ -5,7 +5,7 @@ import { Duplex } from 'stream';
 import { URL } from 'url';
 import { FRONT_API_CONFIG } from '../config/boot.module';
 import { backendPortFor, FrontApiConfig } from '../config/config';
-import { canWrite } from '../http/response';
+import { canWrite, onUpstreamBreak } from '../http/response';
 
 const BACKEND_RETRY_FIRST_DELAY_MS = 100;
 const BACKEND_RETRY_MAX_DELAY_MS = 1000;
@@ -30,6 +30,15 @@ export function logRoute(path: string): string {
 // Wait before retry number `attempt` + 1: 100, 200, 400, 800 ms, then 1000 ms.
 export function retryDelayMs(attempt: number): number {
   return Math.min(BACKEND_RETRY_MAX_DELAY_MS, BACKEND_RETRY_FIRST_DELAY_MS * 2 ** attempt);
+}
+
+export function answerBackendUnavailable(res: http.ServerResponse): void {
+  res.writeHead(503, {
+    'content-type': 'application/json',
+    'retry-after': '30',
+    'access-control-allow-origin': '*',
+  });
+  res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
 }
 
 // Forwarding of every unlisted request to BACKEND_URL. The raw request is
@@ -73,6 +82,10 @@ export class BackendForwardService {
           res.writeHead(up.statusCode as number, headers);
           res.end(body);
         });
+        onUpstreamBreak(up, res, () => {
+          console.error('proxy error', req.method, route, 'upstream closed before the end of its answer');
+          answerBackendUnavailable(res);
+        });
       });
       const sent = p;
       p.on('error', (err: NodeJS.ErrnoException) => {
@@ -99,12 +112,7 @@ export class BackendForwardService {
         const detail = `reused=${sent.reusedSocket} retry=${isRetry} after=${Date.now() - startedAt}ms`;
         if (!isClientGone) console.error('proxy error', req.method, route, detail, err.message);
         if (!canWrite(res)) return;
-        res.writeHead(503, {
-          'content-type': 'application/json',
-          'retry-after': '30',
-          'access-control-allow-origin': '*',
-        });
-        res.end(JSON.stringify({ statusCode: 503, message: 'backend-api unavailable', retryAfter: 30 }));
+        answerBackendUnavailable(res);
       });
       return p;
     };

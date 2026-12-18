@@ -1,4 +1,4 @@
-import { OutgoingHttpHeaders, ServerResponse } from 'http';
+import { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'http';
 
 // Writers of the answers this process gives itself. Every writer refuses once
 // the response has started, ended or been destroyed (for example after the
@@ -6,6 +6,21 @@ import { OutgoingHttpHeaders, ServerResponse } from 'http';
 
 export function canWrite(res: ServerResponse): boolean {
   return !res.headersSent && !res.writableEnded && !res.destroyed;
+}
+
+// An upstream answer that breaks off before its end (its connection closed in
+// the middle of the body) emits neither 'end' nor a request error. The client is
+// answered at once instead of waiting for its own timeout: with the given 503
+// while nothing was written to it, else its connection is cut.
+export function onUpstreamBreak(up: IncomingMessage, res: ServerResponse, answerUnavailable: () => void): void {
+  up.on('close', () => {
+    if (up.complete) return;
+    if (canWrite(res)) {
+      answerUnavailable();
+      return;
+    }
+    res.destroy();
+  });
 }
 
 export function sendJson(res: ServerResponse, status: number, body: unknown, via: string, extraHeaders?: OutgoingHttpHeaders): void {

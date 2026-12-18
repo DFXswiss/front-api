@@ -306,6 +306,85 @@ async function expectUpstreamDestroyed(label, forward, urlPath, held, trigger) {
   }
 }
 
+// upstream_break: a buffered upstream answer whose connection closes in the
+// middle of the body emits no 'end' and no request error. Both buffered paths
+// (BACKEND_URL and the wallet upstream) must answer 503 at once instead of
+// leaving the client to its own timeout; a client response that was already
+// written to is cut instead.
+async function upstreamBreakChecks(frontPort, frontApi) {
+  const { onUpstreamBreak } = frontApi;
+
+  // The three outcomes of the handler, on fakes: an answer that ended is left
+  // alone, nothing written yet gets the 503, a response already written to is cut.
+  const fakeUp = (complete) => {
+    const up = new EventEmitter();
+    up.complete = complete;
+    return up;
+  };
+  const cutRes = () => ({
+    ...fakeRes(),
+    destroyed: false,
+    destroy() {
+      this.destroyed = true;
+    },
+  });
+  let answered = 0;
+  const ended = fakeUp(true);
+  const endedRes = cutRes();
+  onUpstreamBreak(ended, endedRes, () => answered++);
+  ended.emit('close');
+  if (answered !== 0 || endedRes.destroyed) fail('upstream_break: a complete answer must be left alone');
+  const broken = fakeUp(false);
+  const freshRes = cutRes();
+  onUpstreamBreak(broken, freshRes, () => answered++);
+  broken.emit('close');
+  if (answered !== 1 || freshRes.destroyed) fail('upstream_break: nothing written yet must get the 503');
+  const brokenLate = fakeUp(false);
+  const writtenRes = cutRes();
+  writtenRes.headersSent = true;
+  onUpstreamBreak(brokenLate, writtenRes, () => answered++);
+  brokenLate.emit('close');
+  if (answered !== 1 || !writtenRes.destroyed) fail('upstream_break: a response already written to must be cut');
+
+  // End to end: the upstream sends its head and part of the body, then closes.
+  const wallet = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': 64 });
+      res.write('{"partial":');
+      setTimeout(() => res.socket.destroy(), 20);
+    });
+  });
+  const walletPort = await listen(wallet);
+  const saved = process.env.WALLET_API_URL;
+  const err = captureStderr();
+  try {
+    process.env.WALLET_API_URL = 'http://127.0.0.1:' + walletPort;
+    let got = await request(frontPort, 'POST', '/v1/wallet/break', { a: 1 }, undefined, 1000);
+    if (got.status !== 503) fail('upstream_break: wallet status ' + got.status);
+    if (got.body.indexOf('wallet-api unavailable') < 0) fail('upstream_break: wallet body');
+    if (got.headers['x-front-api'] !== 'wallet') fail('upstream_break: wallet via');
+    if (got.ms > 500) fail('upstream_break: wallet answer waited ' + got.ms + 'ms');
+    if (!err.lines.some((l) => l.includes('wallet error POST /v1/wallet/break upstream closed before the end of its answer'))) {
+      fail('upstream_break: wallet log line');
+    }
+
+    got = await request(frontPort, 'POST', '/v1/other/break', { a: 1 }, undefined, 1000);
+    if (got.status !== 503) fail('upstream_break: backend status ' + got.status);
+    if (got.body.indexOf('backend-api unavailable') < 0) fail('upstream_break: backend body');
+    if (got.headers['retry-after'] !== '30') fail('upstream_break: backend Retry-After');
+    if (got.ms > 500) fail('upstream_break: backend answer waited ' + got.ms + 'ms');
+    if (!err.lines.some((l) => l.includes('proxy error POST /v1/other upstream closed before the end of its answer'))) {
+      fail('upstream_break: backend log line');
+    }
+  } finally {
+    err.restore();
+    if (saved === undefined) delete process.env.WALLET_API_URL;
+    else process.env.WALLET_API_URL = saved;
+    await close(wallet);
+  }
+}
+
 // wallet_regtest_forward: the regtest routes of the wallet upstream go through
 // the existing /v1/wallet forwarding (WalletForwardService) with no change of
 // it: method, exact
@@ -590,6 +669,12 @@ async function main() {
       '/v1/coin': { ok: 1 },
       '/v1/other': { other: 1 },
       '/v1/hold-open': holdOpen(backendHeld),
+      // upstream_break: the head and part of the body, then the connection closes.
+      '/v1/other/break': (req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': 64 });
+        res.write('{"partial":');
+        setTimeout(() => res.socket.destroy(), 20);
+      },
     }, seen),
   );
   const bPort = await listen(backend);
@@ -1044,6 +1129,7 @@ async function main() {
       await sleep(50);
 
       await walletStreamChecks(port);
+      await upstreamBreakChecks(port, s);
 
       // wallet_forward: a client that goes away closes the upstream request.
       await expectUpstreamDestroyed('wallet_forward finish', proxyWallet, '/v1/wallet/hold-open', walletHeld, (q, r) =>

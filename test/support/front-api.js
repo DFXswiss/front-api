@@ -101,6 +101,7 @@ async function loadFrontApi(options) {
     onPoolConnect: pool.onPoolConnect,
     openPool: pool.openPool,
     canWrite: response.canWrite,
+    onUpstreamBreak: response.onUpstreamBreak,
     logDeadlineError: deadline.logDeadlineError.bind(deadline),
     MAX_RESPONSE_MS: config.MAX_RESPONSE_MS,
     outboundTimeoutMs: config.outboundTimeoutMs,
