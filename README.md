@@ -56,7 +56,8 @@ is `503` `not served` until a background refresh succeeds — never an
 expired cache body, never a live backend wait on that request.
 
 Everything this process does not list is forwarded to `BACKEND_URL` with
-no 100ms rule. Those routes belong to the upstream HTTP backend, not to this process.
+no 100ms deadline of this process: a forwarded request is never cut. The 100 ms rule of app.dfx.swiss still measures
+it end to end here ([docs/100-ms-rule.md](docs/100-ms-rule.md)). Those routes belong to the upstream HTTP backend, not to this process.
 This repository does not name them.
 `/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`. An answer of `WALLET_API_URL` with the type `text/event-stream` is passed on event by event as it arrives, not after its end, and logged with its duration when it closes; a client that leaves stops the request to `WALLET_API_URL`.
 

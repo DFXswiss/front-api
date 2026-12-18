@@ -15,24 +15,43 @@ ADR-1191, "every API call answers within 100 ms"). DFXswiss/app holds it for its
 
 ## Decision
 
-1. No API call of app.dfx.swiss may take longer than 100 ms, for every single request, measured at the server that
-   answers it: from the request line and headers received to the last byte of the answer handed to the transport,
-   every wait inside that server included. One request over 100 ms breaks the rule; a percentile is never the bound.
+1. No API call of app.dfx.swiss may take longer than 100 ms, for every single request, measured at this process, the
+   server at `api.dfx.swiss` that receives it: from the request line and headers received to the last byte of the
+   answer handed to the transport, every wait included. One request over 100 ms breaks the rule; a percentile is never
+   the bound.
 2. A listed route of this process holds it here, as the README says: it is finished from local state within 100 ms,
    and a slower answer is a hard bug (`503` `response deadline exceeded`, an `ERROR` log, CI fails).
-3. A request this process forwards holds the bound at the upstream that answers it (`BACKEND_URL`, or `WALLET_API_URL`
-   for `/v1/wallet`). This process does not cut a forwarded request and attaches no deadline to the forward path
-   (CONTRIBUTING.md, "This process"); the time it adds to a forwarded request is kept small, and a change that makes
-   forwarding slower is a defect.
-4. A wait endpoint holds its request on purpose (README, "Wait-endpoint exception"): its opening and its answer once
-   the awaited event is there hold the bound, the time it waits does not count.
+3. A request this process forwards (to `BACKEND_URL`, or `WALLET_API_URL` for `/v1/wallet`) holds the same bound, end
+   to end at this process: this process's own share and the upstream's whole work together within 100 ms. This is a
+   measure, not a deadline: this process does not cut a forwarded request and attaches no deadline to the forward path
+   (CONTRIBUTING.md, "This process"). A forwarded request over the bound is a defect of the call, repaired where its
+   time is spent; a change that makes forwarding slower is a defect of this process.
+4. This decision grants no exemption. The README's wait-endpoint exception concerns the deadline of this process; for
+   the 100 ms rule of app.dfx.swiss, a call that waits on purpose is open until the owner decides on it, with the
+   proposal that its opening and its answer once the awaited event is there hold the bound and the wait itself does
+   not count. The open calls are listed in DFXswiss/app, `docs/100-ms-inventory.md`.
 5. A violation is a product defect, repaired in a pull request of its own with the figures before and after. It is
-   never explained with the noise of a CI runner and never answered with a higher bound.
+   never explained with the noise of a CI runner and never answered with a higher bound. A pull request that changes a
+   call shows that it holds the bound at a volume like production's.
+
+## What the rule requires of its enforcement
+
+The rule requires the following; this decision states them as requirements, not as things that exist:
+
+- A timing test in the normal CI that fails when a single request through this process, listed or forwarded, takes
+  longer than 100 ms end to end.
+- This process records the duration of every request, per route, as point 1 measures it, without bodies, parameters
+  or secrets; a metric of these durations and an alarm for every single request over the bound.
 
 ## Measured
 
-Measured 2026-12-17 on `develop` (bcad163) in the full-stack harness of DFXswiss/app: the listed routes the app called
-(`/v1/asset`, `/v1/fiat`, `/v1/country`, `/v1/language`, `/v1/setting`, `/v1/bank`, `/v1/coin`, `/v1/statistic`)
-answered in 10 to 15 ms in the browser at their slowest, `GET /v1/asset` 1.5 ms by `curl` on the same machine. In
-production, from Zurich through Cloudflare, the listed routes answered within 3 ms of the median of a forwarded 404
+Measured 2026-12-17 on `develop` (bcad163) in the full-stack harness of DFXswiss/app, end to end in the browser through
+this process (network time zero, the browser's own queueing included):
+
+- Listed routes the app called, answered here: `GET /v1/asset` slowest 15.3 ms (1.5 ms by `curl` on the same
+  machine), `GET /v1/fiat` 33.7 ms, `GET /v1/country` 10.1 ms, `GET /v1/language` 11.2 ms.
+- Forwarded calls: the slowest 77.5 ms, every other one at most 49.7 ms; DFXswiss/app, `docs/100-ms-inventory.md`,
+  has the figures per call (this repository names no forwarded route).
+
+In production, from Zurich through Cloudflare, the listed routes answered within 3 ms of the median of a forwarded 404
 (23.7 ms), network included.
