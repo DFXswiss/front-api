@@ -8,8 +8,8 @@
 // - `push`: a push to that branch;
 // - `PR`: a pull request into that branch (the target branch); `release PR`: only the release pull request into it
 //   (develop → staging, staging → main), as its job conditions require;
-// - `PR after Review 1`: a pull request into develop once its Review 1 comment exists (the Hub of agent.dfx.swiss
-//   dispatches test.yml with the inputs pr and head by itself, so it counts as automatic);
+// - `PR after Review 1`: a pull request into develop once its Review 1 comment exists (the gate ci-after-review-1.yml
+//   starts on the comment and dispatches test.yml by itself, so both count as automatic);
 // - `schedule`, `comment`, `CI run`: schedule, issue_comment and workflow_run, which GitHub takes from the default
 //   branch's file only, so they belong to the develop cell.
 // Every cell of a workflow that starts only by hand (workflow_dispatch), of a workflow disabled on GitHub (DISABLED)
@@ -66,15 +66,33 @@ const MAX_SAMPLES = 20;
 // start-to-end intervals of its successful jobs, so queue time and gaps between jobs are not counted and parallel
 // jobs are not counted twice. Cancelled, failed and skip-only runs (no runner time) do not count. The mean is the
 // arithmetic mean of the samples; a file without a sample shows `—`.
-// Counts at the cutoff: 20 samples each for auto-release-pr.yaml, front-api-dev.yaml,
-// release-source-branch.yml and test.yml; front-api-stg.yaml 4,
+// Counts at the cutoff: 20 samples each for a38-guard.yml, a38-pr-event.yml, auto-release-pr.yaml,
+// ci-after-review-1.yml, front-api-dev.yaml, release-source-branch.yml and test.yml; front-api-stg.yaml 4,
 // front-api-prd.yaml 3, cancel-light-test.yml 0 (its only job is always skipped). core-publish.yaml and
 // db-routes-pg.yml are new with this branch and have no run yet (0).
 // Reproduce: repeat the queries with the same filters and cutoff; later runs change the sample, so a new measurement
 // replaces a whole entry here and its table cell together. Limits: the samples are small for workflows that run
-// rarely, runner speed varies, and a run's work depends on its event, so the mean is no limit and no estimate of one
-// run.
+// rarely, runner speed varies, and a run's work depends on its event (the guard's schedule sweep reads every open
+// pull request, a comment run one), so the mean is no limit and no estimate of one run.
 const MEASUREMENTS = {
+  'a38-guard.yml': [
+    [50164775578, 'issue_comment', 20], [50164011244, 'issue_comment', 19], [50162681660, 'issue_comment', 38],
+    [50162568158, 'issue_comment', 22], [50162131226, 'issue_comment', 21], [50154105442, 'schedule', 234],
+    [50102620361, 'schedule', 281], [50050334592, 'issue_comment', 22], [50047787756, 'issue_comment', 26],
+    [50032863075, 'issue_comment', 29], [50032820190, 'issue_comment', 24], [50032750744, 'issue_comment', 27],
+    [50032666003, 'issue_comment', 19], [50032071778, 'issue_comment', 31], [50032038752, 'issue_comment', 27],
+    [50031943707, 'issue_comment', 30], [50031853557, 'issue_comment', 23], [50024639137, 'schedule', 176],
+    [49962551149, 'schedule', 228], [49922855026, 'schedule', 191],
+  ],
+  'a38-pr-event.yml': [
+    [49456462415, 'pull_request', 3], [49454847371, 'pull_request', 4], [49453645099, 'pull_request', 4],
+    [49400414380, 'pull_request', 4], [49342715804, 'pull_request', 4], [49341785035, 'pull_request', 4],
+    [49322147623, 'pull_request', 2], [49240116606, 'pull_request', 3], [49011386076, 'pull_request', 4],
+    [49011295076, 'pull_request', 3], [48592354269, 'pull_request', 6], [48592225887, 'pull_request', 6],
+    [48591814578, 'pull_request', 4], [48591500007, 'pull_request', 2], [48591370847, 'pull_request', 5],
+    [48591099216, 'pull_request', 3], [48590926361, 'pull_request', 3], [48588003887, 'pull_request', 3],
+    [48587818516, 'pull_request', 2], [48587475967, 'pull_request', 5],
+  ],
   'auto-release-pr.yaml': [
     [49456000812, 'push', 10], [49453636879, 'push', 7], [49436467283, 'push', 6], [49344874977, 'push', 11],
     [49341772738, 'push', 8], [49322128698, 'push', 6], [49240107292, 'push', 4], [49011380008, 'push', 5],
@@ -84,6 +102,15 @@ const MEASUREMENTS = {
   ],
   'cancel-light-test.yml': [],
   'core-publish.yaml': [],
+  'ci-after-review-1.yml': [
+    [50164775579, 'issue_comment', 11], [50162568247, 'issue_comment', 5], [50162131344, 'issue_comment', 6],
+    [50047787638, 'issue_comment', 3], [50032071735, 'issue_comment', 4], [50032039004, 'issue_comment', 6],
+    [50031943423, 'issue_comment', 4], [50031853542, 'issue_comment', 7], [49568739127, 'workflow_dispatch', 5],
+    [49557540790, 'workflow_dispatch', 6], [49556917937, 'issue_comment', 7], [49531844294, 'issue_comment', 5],
+    [49446775935, 'issue_comment', 5], [49428550056, 'issue_comment', 4], [49368919546, 'issue_comment', 6],
+    [49336094681, 'issue_comment', 5], [49333753658, 'issue_comment', 6], [49332349230, 'issue_comment', 10],
+    [49330576504, 'issue_comment', 7], [49296930242, 'issue_comment', 10],
+  ],
   'db-routes-pg.yml': [],
   'front-api-dev.yaml': [
     [50169306974, 'push', 26], [49453636854, 'push', 21], [49436467263, 'push', 20], [49341772798, 'push', 26],
@@ -124,8 +151,11 @@ const OFF = cells(NONE, NONE, NONE);
 
 // The canonical branch cells and the digest (digestOf) of every workflow file.
 const WORKFLOWS = {
+  'a38-guard.yml': { ...cells(NONE, NONE, 'schedule + comment + CI run'), digest: '1131e53106147548' },
+  'a38-pr-event.yml': { ...cells('release PR', 'release PR', NONE), digest: '26610fd9badc5b61' },
   'auto-release-pr.yaml': { ...cells(NONE, 'push', 'push'), digest: '1752b9f8c6e0f52b' },
   'cancel-light-test.yml': { ...OFF, digest: '752eae41d2d750b1' },
+  'ci-after-review-1.yml': { ...cells(NONE, NONE, 'PR after Review 1'), digest: '6880b1a2a8ed116a' },
   // A push to main publishes the core package; otherwise only by hand.
   'core-publish.yaml': { ...cells('push', NONE, NONE), digest: 'c6e759732234280d' },
   // The Postgres integration suite starts only by hand.
@@ -145,8 +175,7 @@ const HEADER = ['Workflow', ...BRANCHES, 'Ø mm:ss'];
 const LABELS = ['push', 'PR', 'release PR', 'PR after Review 1', 'schedule', 'comment', 'CI run'];
 // The head that makes a pull request into a branch its release pull request.
 const RELEASE_HEAD = { main: 'staging', staging: 'develop' };
-// The light workflows the Hub of agent.dfx.swiss dispatches after Review 1 (LIGHT of test/ci-start-rule.test.js; the
-// test compares them).
+// The light workflows the gate dispatches (LIGHT_WORKFLOWS of ci-after-review-1.yml; the test compares them).
 const GATE_DISPATCHES = new Set(['test.yml']);
 
 function formatMean(seconds) {
@@ -269,11 +298,13 @@ function closingOf(text) {
 // The reviewed issue_comment and workflow_run clauses: the first 16 hex digits of the SHA-256 of the clause text
 // (whitespace collapsed, outer parentheses removed) and what the clause starts. Their narrowing (marker texts,
 // posters, the signalling run) is not read: each was reviewed as a whole, and any change of it fails until it is
-// reviewed again and listed here. `gate`: a Review 1 comment that a workflow turns into a dispatch of the light
+// reviewed again and listed here. `gate`: a Review 1 comment that the gate turns into a dispatch of the light
 // workflow (`PR after Review 1`); `comment`: other comments; `run`: a finished run of another workflow (`CI run`).
-// None today: the in-repository gate and guard are retired, and no workflow of this repository starts on a comment or
-// on another workflow's run.
-const REVIEWED_CLAUSES = {};
+const REVIEWED_CLAUSES = {
+  '3c6aad34dce2acf0': { event: 'issue_comment', kind: 'gate', where: 'ci-after-review-1.yml gate' },
+  d39e36dc8e53b2f6: { event: 'issue_comment', kind: 'comment', where: 'a38-guard.yml guard' },
+  b5961db023944945: { event: 'workflow_run', kind: 'run', where: 'a38-guard.yml guard' },
+};
 
 const clauseHash = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 
