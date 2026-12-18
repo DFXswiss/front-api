@@ -1,11 +1,13 @@
 'use strict';
 
 // wallet_login_metrics: the intake of the privacy-safe wallet login records
-// (feature walletLoginMetrics). The checks of wallet-login-metrics.js run in
-// this process; the answers of server.js run against a real server process
-// with the feature on (the fixture configuration of
-// test/preload-wallet-login-metrics-on.js) and off (FEATURE_ENV unset, every
-// feature off), with a loopback stub as the upstream HTTP backend.
+// (feature walletLoginMetrics). The checks of
+// src/wallet-login-metrics/wallet-login-metrics.ts (compiled to dist/) run in
+// this process; the answers of the application run against a real server
+// process with the feature on (the fixture configuration of
+// test/preload-wallet-login-metrics-on.js), off (FEATURE_ENV unset, every
+// feature off) and with FEATURE_ENV test, with a loopback stub as the upstream
+// HTTP backend.
 
 const http = require('http');
 const path = require('path');
@@ -18,7 +20,7 @@ const {
   OUTCOMES,
   checkedWalletLoginMetric,
   createRateLimiter,
-} = require('../wallet-login-metrics');
+} = require('./support/front-api').dist('wallet-login-metrics/wallet-login-metrics.js');
 
 const repoRoot = path.join(__dirname, '..');
 
@@ -152,8 +154,9 @@ function send(port, method, urlPath, body, headers) {
 // app's E2E stack selects it).
 async function startServer(isOn, backendPort) {
   const port = await freePort();
-  // the server module in a process of its own that leaves through process.exit, so c8 gets its coverage
-  const script = "process.on('SIGTERM',()=>process.exit(0));require('./server.js').server.listen(+process.env.PORT,'127.0.0.1');";
+  // the application in a process of its own that leaves through process.exit, so c8 gets its coverage
+  const script =
+    "process.on('SIGTERM',()=>process.exit(0));require('./test/support/front-api').loadFrontApi().then((s)=>s.server.listen(+process.env.PORT,'127.0.0.1'));";
   const preload = isOn === true ? ['-r', './test/preload-wallet-login-metrics-on.js'] : [];
   const child = spawn(process.execPath, [...preload, '-e', script], {
     cwd: repoRoot,

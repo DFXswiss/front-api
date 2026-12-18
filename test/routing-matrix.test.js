@@ -7,7 +7,7 @@
 // a prefix boundary and a path outside the allowlist are crossed with method,
 // Authorization (absent, empty, set), query string (none, empty, set) and
 // swagger snapshot (none, loaded). The expected outcome comes from the rules in
-// CONTRIBUTING.md, written out here independently of server.js:
+// CONTRIBUTING.md, written out here independently of the code in src/:
 //
 //   local  = GET or HEAD, no Authorization header at all, no `?` in the URL,
 //            and the exact path can be filled here (exact path, prefix itself,
@@ -32,6 +32,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { dist, loadFrontApi } = require('./support/front-api');
 
 const IS_METRICS_ON = process.env.ROUTING_MATRIX_POSITION === 'on';
 
@@ -93,9 +94,9 @@ async function main() {
   process.env.BACKEND_URL = 'http://127.0.0.1:' + stubPort;
   delete process.env.SQL_HOST;
   if (!IS_METRICS_ON) process.env.FEATURE_ENV = '';
-  const s = require('../server.js');
+  const s = await loadFrontApi();
   const { CACHE_PREFIXES, EXACT_GET_PATHS, DERIVED_GET_PATHS, isKnownLocalRequest, putCache, cache, setSwaggerSpec, server } = s;
-  const { WALLET_LOGIN_METRICS_PATH } = require('../wallet-login-metrics.js');
+  const { WALLET_LOGIN_METRICS_PATH } = dist('wallet-login-metrics/wallet-login-metrics.js');
 
   // Inventory: the rows of offered-routes.json, not a second hand-written list.
   const getRows = catalog.routes.filter((row) => row.method === 'GET');
@@ -235,6 +236,7 @@ async function main() {
     setSwaggerSpec(null);
     cache.clear();
     await close(server);
+    await s.app.close();
     await close(stub);
   }
 
