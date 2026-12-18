@@ -139,7 +139,10 @@ it is said in the PR body, a pin is present, and the swagger allowlist matches.
 
 [offered-routes.json](offered-routes.json) lists every path this process
 answers itself. Each row has `usedIn` and `e2e`. A pointer is either a
-public repo + file, or `unidentified: true` plus a note. CI already fails
+public repo + file (`repo` + `path` on the default branch, `repo` +
+`branch` + `path`, or `repo` + `pullRequest` + `path` for the head of that
+pull request, also from a fork; never both `branch` and `pullRequest`), or
+`unidentified: true` plus a note. CI already fails
 when a served path has no row or a row has empty fields. That is not
 enough to merge.
 
@@ -184,9 +187,11 @@ Forwarding a listed route is a hard fail.
 
 Fail if the code forwards a listed GET/HEAD (a listed prefix itself, `/`,
 `/version`, `/v1/statistic/status`, or a nested path known from the loaded
-swagger snapshot) that has no `Authorization` and no query string, or if it
-answers a request with `Authorization` or a query string from the local cache
-instead of forwarding it. Fail if a nested path under a listed prefix that this
+swagger snapshot) that has no non-empty `Authorization` and no query string, or if it
+answers a request with a non-empty `Authorization` or a query string from the
+local cache instead of forwarding it. An empty or whitespace-only
+`Authorization` counts as absent (decided by the owner); fail if such a request is
+forwarded instead of answered locally. Fail if a nested path under a listed prefix that this
 process cannot fill (not in the loaded swagger snapshot) is answered `503`
 `not served` instead of being forwarded.
 

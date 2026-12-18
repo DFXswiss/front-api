@@ -29,13 +29,17 @@ first (it installs `c8` and `typescript`); `npm start` and the scripts that
 need `dist/` build it. Where this file says `server.js` behaviour, it means the
 behaviour of the process in `src/`.
 
-The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
 ```text
---exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'
+--exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'
 ```
+
+`test/**` also covers the tooling under `test/shadow/` (the shadow comparison
+of the database routes, `test/shadow/compare-master-data.js`): like
+`scripts/`, it is not copied into the Docker image and is not production code.
 
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
@@ -47,7 +51,7 @@ allowlist), `bash test/test-release-source-branch.sh`,
 `bash test/test-release-environments.sh`.
 The job has `timeout-minutes: 3` (see "CI runs" for the chain limits), and
 every other job that starts by itself has a limit under 10 minutes, except the all-open sweep of the A38 guard
-(45 minutes, set by the pinned guard template; it is no test). This repository has no heavy suite of its own; the full-stack E2E of
+(45 minutes, set by the pinned guard template; it is no test). This repository's only heavy suite is `db routes pg` (by hand, see "CI start rule"); the full-stack E2E of
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
@@ -67,15 +71,39 @@ bash test/test-a38-guard.sh
 bash test/test-release-environments.sh
 ```
 
+The suite of the shared core package `packages/core` is `test/core-suite.sh`
+(build, unit tests with its own 100% coverage gate, architecture check and the
+pins of its publish workflow). It runs inside `bash test/test-server.sh` as
+that script's last arm `core_package`, so the `test` job and `npm test` run it
+with the seven commands above. It is named `core-suite.sh`, not `test-*.sh`,
+because it is no command of its own in that list; run it alone with
+`bash test/core-suite.sh`.
+
+The light job `test` starts no service (CI start rule), so its
+`bash test/test-server.sh` skips `test/db-routes.pg.test.js` (arm
+`db_routes_pg`) with a notice, as does every run without `TEST_SQL_HOST`. The
+heavy suite `db routes pg` (`.github/workflows/db-routes-pg.yml`, only
+`workflow_dispatch`) starts a `postgres:17` service, sets `TEST_SQL_HOST` and
+the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
+then also runs that test against a real Postgres; start it by hand with
+`gh workflow run db-routes-pg.yml --ref <branch>` before a change of the
+database routes is merged. For a local run start a throw-away
+Postgres, for example
+`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
+set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
-(see `.c8rc.json`: `--all --include='dist/**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**'`,
+(see `.c8rc.json`: `--all --include='dist/**/*.js' --exclude='test/**' --exclude='coverage/**' --exclude='node_modules/**' --exclude='scripts/**' --exclude='packages/**'`,
 and 100 on all four metrics). A result below 100% on any metric turns the
 `test` job red. `dist/` is the build output of `src/` (`tsconfig.json`:
 `rootDir` `src`, `outDir` `dist`, source maps on), so `--all` plus that
 include/exclude pulls every new `*.ts` file in `src/` into the report at 0%
 until tests exist. Production code must not be listed in `--exclude`;
-`scripts/` remains the documented exception exclude.
+`scripts/` remains the documented exception exclude, and `packages/**` is
+excluded only because packages/core has its own 100% gate
+(`packages/core/.c8rc.json`, all four metrics, enforced by
+`test/core-suite.sh`, arm `core_package` of `bash test/test-server.sh`).
 
 ### CI start rule
 
@@ -97,7 +125,7 @@ workflow of this repository:
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a
    person's explicit order). No suite is deleted; each stays runnable by hand.
 4. A newer commit cancels everything of the older one at once (the light
-   group below). No deploy run in progress is cancelled: `front-api DEV` and `front-api PRD` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer run (push or dispatch) replaces a still waiting one, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` can replace the waiting push run and then fails its branch check, so the workflow is then run again on `staging`.
+   group below). No deploy run in progress is cancelled: `front-api DEV`, `front-api PRD` and `core publish` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer run (push or dispatch) replaces a still waiting one, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` can replace the waiting push run and then fails its branch check, so the workflow is then run again on `staging`.
    No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
    The cancellers have four limits, each described with the canceller below: (1) a pull request with a merge conflict starts no `pull_request` run, so closing it fires no canceller; (2) a newer commit on `develop` or `staging` that leaves a release pull request conflicted starts no newer run there, so its older runs go on to their end; (3) a skip instruction in a commit message (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, or the trailer `skip-checks: true`/`skip-checks:true`) skips the cancellers of that commit, in the head commit of a pull request the close canceller too; (4) a branch created before this rule has no canceller and the old group until `develop` is merged into it once.
 5. Two exceptions, and no other:
@@ -223,6 +251,7 @@ Each workflow and its decision:
 | `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception submitted to the owner for confirmation); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | runs on a push to `develop` or `staging` and by hand; no pull request event |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer run (push or dispatch) replaces a still waiting run, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` fails its branch check, so the workflow is then run again on `staging` |
+| `core publish` (`core-publish.yaml`), deploy | never (push, dispatch) | runs on every push to `main` (no paths filter) and by hand; `build` then `publish`, which publishes the shared core package only when its version is new and refuses every branch except `main`; no group, so every run goes to its end |
 
 Light checks of this repository:
 
@@ -231,7 +260,9 @@ Light checks of this repository:
   service container, database, browser or Docker build. It has a limit of 3
   minutes and takes about 1 to 1.5 minutes.
 
-Heavy suites of this repository: none. The full-stack E2E of the product runs
+Heavy suites of this repository: `db routes pg`
+(`.github/workflows/db-routes-pg.yml`), the Postgres integration test of the
+database routes (`test/db-routes.pg.test.js`), only by hand. The full-stack E2E of the product runs
 by hand in the public app repository (its CONTRIBUTING.md, "Tests on
 demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
 `workflow_call` if another manual workflow reuses it) only, with a
@@ -364,6 +395,8 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 - `Release source branch` 5; `front-api DEV` and `front-api PRD` 4 (no
   queue); `Auto Release PR` 4 (may queue: 4 + 4); the canceller 1 (always
   skipped).
+- A push to `main` (or a dispatch) starts `core publish`: `build` (4) then
+  `publish` (4), 8 minutes, no queue.
 - After a published image, the image jobs notify the deployment environment
   by `repository_dispatch`. That starts a run in another repository, outside
   this repository and outside these chains.
@@ -461,6 +494,10 @@ reviewed commit of `DFXswiss/agent`. Arm `ci_workflows` of
   branch. The publishing secrets live only in those environments once an admin
   has applied the GitHub settings listed in README.md (Release environments);
   until then they are repository secrets that any job can read.
+- Every push to `main` also runs `core-publish.yaml`, which publishes the
+  shared core package `@dfx.swiss/api-core` to npmjs once per version (a
+  version already on npmjs is skipped): raise its version in the pull request
+  that changes `packages/core` (packages/core/README.md, Versioning).
 
 ## Local CI report (A38)
 
@@ -513,7 +550,7 @@ details body. The `DE:` block is the German summary only.
 When applicable, every pull request must include:
 
 1. **Environment / image / workflow updates** when boot or the image is
-   affected (`BACKEND_URL`, `SQL_*`, `CACHE_*`, `UPSTREAM_*`,
+   affected (`BACKEND_URL`, `SQL_*`, `FRONT_API_DB_*`, `CACHE_*`, `UPSTREAM_*`,
    `REQUEST_TIMEOUT_MS`, `FRONT_API_EXIT_AFTER_BOOT`, `PORT`, `BIND`,
    Dockerfile, `.github/workflows`).
 2. **A pin** in `test/test-server.sh` (`server.js` behaviour),
@@ -533,7 +570,11 @@ When applicable, every pull request must include:
    with a note). CI checks the catalog is complete and the fields are
    present. CI does **not** run foreign E2E suites — reviewers do, per
    [REVIEW.md](REVIEW.md). The E2E need not live on that other repository's
-   default branch. An `unidentified` row is catalog-complete for CI and is
+   default branch: a pointer is `repo` + `path` (default branch), `repo` +
+   `branch` + `path` (a branch of that repository) or `repo` +
+   `pullRequest` + `path` (the head of that pull request, also when its head
+   branch lives in a fork); `branch` and `pullRequest` exclude each other,
+   and `test/offered-routes.test.js` refuses any other form. An `unidentified` row is catalog-complete for CI and is
    **not** a grant to change that path. Private repositories are not named.
 5. **A note in the PR body** when the outward behaviour of this layer changes
    (cache, 503 bodies, `x-front-api`, which paths are answered here versus
@@ -546,6 +587,8 @@ When applicable, every pull request must include:
    Switching an existing switch on or off is not such a change: it is the
    one-line pull request of "Switch changes" (Development and release
    workflow) and needs no pin.
+7. **A pin** in `test/core-suite.sh` for every change of the shared core
+   package (`packages/core`), its architecture check or its publish workflow.
 
 Missing any applicable item = changes requested.
 
@@ -586,11 +629,15 @@ Missing any applicable item = changes requested.
   as `{id}` excluded); otherwise forwarded to `BACKEND_URL`. This process only
   answers what it can actually fill (`isLocallyFilledPath`); there is no
   forwarding list.
-- A GET/HEAD on a listed path is listed only without `Authorization` and
-  without a query string. With either it is unlisted and forwarded to
+- A GET/HEAD on a listed path is listed only without a non-empty `Authorization` and
+  without a query string. An `Authorization` header that is empty or holds
+  only whitespace counts as absent (decided by the owner: the app's SDK sends an
+  empty header for visitors without a session); a non-empty `Authorization`
+  still makes the request unlisted. With a non-empty `Authorization` or a
+  query string it is unlisted and forwarded to
   `BACKEND_URL` like every other unlisted request, with no 100ms rule. A listed
   request still never reads a cache entry for another query or another caller.
-  This forwarding of listed paths with `Authorization` or a query string
+  This forwarding of listed paths with a non-empty `Authorization` or a query string
   (introduced in #25) is a **temporary owner exception**, not the target rule:
   its reversal is tracked, and the target is that every customer endpoint,
   including authenticated and filtered calls, is answered from local state
@@ -630,6 +677,22 @@ Missing any applicable item = changes requested.
   above 100ms. Do not attach that budget to forwarded unknown requests.
 - Do not expose internals in responses (SQL credentials, backend hosts, or
   other secrets).
+- Database routes (`src/db-read/`, README.md Database routes) keep the
+  100ms rule by never touching the database on the request path: a request
+  reads only the body of the last background read, which is at most
+  `CACHE_TTL_MS` old, or gets `503` `not served` at once. Reads run only in
+  the background timer, one pass at a time; there is no read on a miss, no
+  await on the request path and no fallback to the upstream cache or to
+  `BACKEND_URL`. Every connection is capped (acquire 90 ms,
+  `statement_timeout` 90 ms, at most 4 connections), and the boot never
+  waits on the database. The entities are read-only declarations on the base
+  classes of `@dfx.swiss/api-core`: no `synchronize`, no migrations, no writes;
+  a read selects exactly the columns its mapper reads and keeps the
+  upstream's query shape (no order of its own), and the body is the mapper's
+  output serialized compactly like the upstream's. A new database route
+  needs the same: a core mapper, an equal answer in the shadow comparison
+  (`test/shadow/compare-master-data.js`), and a pin in
+  `test/db-routes.test.js`.
 
 ## Naming & code style
 
@@ -662,7 +725,7 @@ coverage. The coverage gate is the CI job, not a review courtesy.
 
 `test/routing-matrix.test.js` (arm `routing_matrix` of `test/test-server.sh`)
 crosses every `offered-routes.json` path, an unsupported nested path under every
-prefix row, the method, `Authorization` (absent, empty, set), the query string
+prefix row, the method, `Authorization` (absent, empty, whitespace, set), the query string
 and the swagger snapshot, once with every feature off and once with the switch
 `walletLoginMetrics` on through a test fixture (never through the position of an
 environment file). For each row it asserts `isKnownLocalRequest` and the
@@ -682,8 +745,9 @@ There is no **known** HTTP response this process may take longer than 100ms
 to finish. Known/listed routes are never forwarded. Unknown/unlisted requests
 are forwarded and are not in that budget. Nested paths under a listed prefix
 are listed only if known from the swagger snapshot; otherwise forwarded. HEAD
-on listed paths is listed; a listed path with `Authorization` or a query
-string is not.
+on listed paths is listed; a listed path with a non-empty `Authorization` or
+a query string is not (an empty or whitespace-only `Authorization` counts as
+absent).
 `test/test-server.sh` pins `MAX_RESPONSE_MS = 100`, the inbound deadline on
 known routes, that known routes are not forwarded, that unknown routes are
 forwarded and belong to the upstream HTTP backend, the `ERROR` log, and the
@@ -698,7 +762,8 @@ Those tests usually live in the consumer repository (for example
 enforces the catalog, not the foreign suite. A mocked API intercept that
 never reaches this process is not E2E of this layer. Nobody, neither a
 reviewer nor an AI agent, merges a change to an offered function until that
-E2E exists (any branch of the named public repo).
+E2E exists (on the default branch, a named branch or the head of a named pull
+request of the named public repo).
 
 `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) pins
 the versioned feature configuration: one file per environment, exactly the
@@ -710,6 +775,15 @@ the accessor. These checks hold whatever the current values are. Tests do not
 copy the value of a switch per environment (no value pins); where a value must
 be guarded, review guards it ("Switch changes", Development and release
 workflow).
+
+`test/db-routes.test.js` (arm `db_routes` of `test/test-server.sh`) pins the
+database routes in both positions of the feature `dbMasterData` and of
+`FRONT_API_DB_ROUTES` (with and without the route, unknown entries, no
+`SQL_HOST`), the answer before the first read, after it, after a failed or
+slow read and after `CACHE_TTL_MS`, a database that is down since boot, and
+that a route outside the list keeps the cache behaviour.
+`test/db-routes.pg.test.js` (arm `db_routes_pg`) runs the reads as a
+read-only role against a real Postgres.
 
 ## Development and release workflow
 
@@ -804,8 +878,8 @@ rule set:
 - **Files.** `config/features/dev.json`, `config/features/stg.json` and
   `config/features/prd.json`, one per environment, plus
   `config/features/loc.json` for local runs and `config/features/test.json`
-  for test harnesses (E2E stacks such as DFXswiss/app `e2e-stack`), which
-  switches every feature on and is never deployed. They hold only non-secret boolean
+  for test harnesses (E2E stacks such as DFXswiss/app `e2e-stack`; every feature on, never deployed, outside
+  the Staging-equals-Production comparison). They hold only non-secret boolean
   switches. Connection settings and secrets stay environment variables
   (README.md).
 - **Key set.** `FEATURES` in `src/feature/features.ts` is the one list of
@@ -815,22 +889,31 @@ rule set:
   `test/features.test.js` (arm `feature_config` of `test/test-server.sh`) fails
   on a missing or extra key, a non-boolean value, an unknown environment name,
   a `stg.json` that differs from `prd.json`, and a `test.json` that does not
-  switch every feature on; `loc.json` is checked for its keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
+  switch every feature on; `loc.json` is checked for its
+  keys but not compared. When `FEATURE_ENV` is set, the boot refuses the
   selected file if it has a missing or extra key or a non-boolean value.
 - **Selection.** The process selects its environment once, at boot, from
   `FEATURE_ENV` (`loc`, `dev`, `stg`, `prd` or `test`). A set value that is not one of
   them stops the boot; there is no permissive fallback. While `FEATURE_ENV` is
   unset or empty, the process selects the all-off configuration, and the boot logs one
-  line (`feature config: FEATURE_ENV unset, every feature off`). The switches
-  are listed in `src/feature/features.ts`. The all-off selection does not read any file;
+  line (`feature config: FEATURE_ENV unset, every feature off`). A
+  deployment that sets no `FEATURE_ENV` keeps every feature off, so it runs
+  as before the features existed. The switches are listed in
+  `src/feature/features.ts`. The all-off selection does not read any file;
   it stays all off whatever `config/features/` holds.
 - **Accessor.** Code reads a switch only through `isFeatureEnabled(name)`
   of `FeatureService` (`src/feature/feature.service.ts`), never a file
   directly. An unknown name throws.
 - **New features.** A new feature is `true` in `dev.json` and `test.json` and
   `false` in `stg.json` and `prd.json`, with tests for both positions.
-- **Runtime overrides.** This process has none. One may be added only if it
-  can switch a feature off and never on.
+- **Runtime overrides.** One may be added only if it can switch a feature
+  off and never on. The one override is `FRONT_API_DB_ROUTES` (README.md,
+  Database routes): it names which database routes of `dbMasterData` are
+  answered from the database. It can only narrow what the feature allows,
+  and it is the operational kill switch of the emergency exception: removing
+  a path from it (recreating the container with the new value, no code
+  deploy) switches that route back to the cache. While `dbMasterData` is off
+  it switches nothing on.
 - **Staging equals Production.** Decided by the owner on 2026-12-14, verbatim: "die
   Feature Schalter müssen zwischen PRD und STG immer identsich sein, wenn es
   nicht identisch ist, ist es ein bug! bitte sicherstellen dass das als Regel
@@ -862,12 +945,16 @@ rule set:
   `config/features/prd.json` as a whole, every key of either file and every
   value, and fails with the name and both values of each differing switch.
 
-The feature list is `FEATURES` in `src/feature/features.ts`; a function that existed
-before the configuration is no feature in this sense. `WALLET_API_URL` and `SQL_HOST` are connection settings: they say
-where the wallet upstream and the Postgres database are, and the `503` of the
-wallet paths without a valid `WALLET_API_URL`, or of a cache miss on
-`/v1/country` and `/v1/language` without `SQL_HOST`, follows from the missing
-connection. They stay environment variables.
+The features are `dbMasterData`: `GET`/`HEAD /v1/country` and
+`/v1/language` from the database (README.md, Database routes), and
+`walletLoginMetrics`: `POST`/`OPTIONS /v1/telemetry/wallet-login` answered here
+(docs/wallet-login-metrics.md). The list is `FEATURES` in
+`src/feature/features.ts`; their values per environment are in `config/features/`.
+`WALLET_API_URL` and `SQL_HOST` are connection settings: they say where the
+wallet upstream and the Postgres database are, and the `503` of the wallet
+paths without a valid `WALLET_API_URL` follows from the missing connection.
+Without `SQL_HOST` no route is answered from the database, also while
+`dbMasterData` is on. They stay environment variables.
 
 Deviations of today's state from the model and the rule:
 
@@ -877,8 +964,9 @@ Deviations of today's state from the model and the rule:
   environment, outside this repository. Until then a feature that is on in
   `dev.json` is not on in Develop. Recommendation: once every deployment sets
   it, make an unset `FEATURE_ENV` stop the boot as well.
-- In effect `WALLET_API_URL` and `SQL_HOST` still decide per environment
-  whether the wallet paths and the Postgres reads answer, and they can change
+- In effect `WALLET_API_URL`, `SQL_HOST` and `FRONT_API_DB_ROUTES` still
+  decide per environment whether the wallet paths and the database routes
+  answer (the last two only within `dbMasterData`), and they can change
   without a pull request; their values per environment are not in this
   repository. They are not turned into feature switches, because that would
   need those values and could change behaviour in a running deployment.

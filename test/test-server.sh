@@ -5,7 +5,7 @@
 #
 # Arms:
 #   local one-command start (stub + process)          local_start
-#   listed path with Authorization or a query is forwarded  listed_auth_query_forward
+#   listed path with a non-empty Authorization or a query is forwarded  listed_auth_query_forward
 #   a path outside the allowlist is forwarded        unknown_forward
 #   a client that left logs no proxy error; a refused backend does  client_gone_quiet
 #   client cancel quiet; bodyless idempotent forward retried  proxy_cancel_retry
@@ -27,6 +27,9 @@
 #   c8 --all includes every new production source file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
 #   SIGTERM/SIGINT drain: keep serving with Connection: close, exit after a quiet window or the grace  graceful_shutdown
+#   shared core package suite (test/core-suite.sh)    core_package
+#   master data from the database behind dbMasterData and FRONT_API_DB_ROUTES  db_routes
+#   database routes against a real Postgres (heavy suite db-routes-pg.yml)  db_routes_pg
 #   regtest wallet routes (also live) forwarded unchanged, uncached, never to the backend  wallet_regtest_forward
 #   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 #   an upstream answer that breaks off mid-body is answered 503 at once, not left to time out  upstream_break
@@ -47,7 +50,10 @@ listed_controller="$src/listed-route/listed-route.controller.ts"
 deadline_ts="$src/deadline/deadline.service.ts"
 forward_ts="$src/forward/backend-forward.service.ts"
 wallet_ts="$src/wallet/wallet-forward.service.ts"
-pool_ts="$src/db-read/pool.ts"
+data_source_ts="$src/db-read/data-source.ts"
+db_routes_ts="$src/db-read/db-routes.ts"
+db_read_ts="$src/db-read/db-read.service.ts"
+entities_ts="$src/db-read/entities.ts"
 test_js="$repo_root/test/server.test.js"
 wf="$repo_root/.github/workflows/test.yml"
 pkg="$repo_root/package.json"
@@ -62,7 +68,7 @@ src_has() {
   grep -rFq -- "$1" "$src"
 }
 
-for f in "$main_ts" "$app_ts" "$config_ts" "$front_server" "$upstream_client" "$upstream_status" "$allowlist_ts" "$swagger_allowlist" "$cache_refresh" "$listed_controller" "$deadline_ts" "$forward_ts" "$wallet_ts" "$pool_ts" "$test_js"; do
+for f in "$main_ts" "$app_ts" "$config_ts" "$front_server" "$upstream_client" "$upstream_status" "$allowlist_ts" "$swagger_allowlist" "$cache_refresh" "$listed_controller" "$deadline_ts" "$forward_ts" "$wallet_ts" "$data_source_ts" "$db_routes_ts" "$db_read_ts" "$entities_ts" "$test_js"; do
   [ -f "$f" ] || fail "missing: $f"
 done
 grep -q 'export function isServedPath' "$allowlist_ts" || fail "isServedPath missing"
@@ -159,7 +165,7 @@ grep -Fq '"include": ["dist/**/*.js"]' "$c8rc" || fail "coverage_all: include di
 grep -Fq '"test/**"' "$c8rc" || fail "coverage_all: test exclude missing from .c8rc.json"
 grep -Fq '"coverage/**"' "$c8rc" || fail "coverage_all: coverage exclude missing from .c8rc.json"
 grep -Fq '"node_modules/**"' "$c8rc" || fail "coverage_all: node_modules exclude missing from .c8rc.json"
-grep -Fq '"exclude": ["test/**", "coverage/**", "node_modules/**", "scripts/**"],' "$c8rc" || fail "coverage_all: the exclude list must stay test, coverage, node_modules and scripts only"
+grep -Fq '"exclude": ["test/**", "coverage/**", "node_modules/**", "scripts/**", "packages/**"],' "$c8rc" || fail "coverage_all: the exclude list must stay test, coverage, node_modules, scripts and packages only"
 grep -Fq '"sourceMap": true' "$repo_root/tsconfig.json" || fail "coverage_all: source maps are needed to report src/*.ts"
 grep -Fq '"rootDir": "src"' "$repo_root/tsconfig.json" || fail "coverage_all: every production source file must live in src/"
 grep -Fq '"outDir": "dist"' "$repo_root/tsconfig.json" || fail "coverage_all: compiled output must be dist/"
@@ -175,7 +181,8 @@ grep -Fq 'MAX_RESPONSE_MS = 100' "$config_ts" || fail "max_response_100: constan
 grep -q 'response deadline exceeded' "$deadline_ts" || fail "max_response_100: deadline 503 missing"
 grep -Fq 'requestTimeoutMs: outboundTimeoutMs(' "$config_ts" || fail "max_response_100: REQUEST_TIMEOUT_MS must cap at MAX_RESPONSE_MS"
 grep -Fq 'if (!Number.isFinite(n) || n <= 0)' "$config_ts" || fail "max_response_100: outbound timeout 0/NaN must not disable the cap"
-grep -q 'connectionTimeoutMillis: 90' "$pool_ts" || fail "max_response_100: pool acquire must not outlive the deadline"
+grep -Fq 'DB_CONNECTION_TIMEOUT_MS = 90;' "$data_source_ts" || fail "max_response_100: pool acquire must not outlive the deadline"
+grep -Fq 'connectionTimeoutMillis: DB_CONNECTION_TIMEOUT_MS,' "$data_source_ts" || fail "max_response_100: pool acquire must use the 90 ms limit"
 grep -Fq 'orFallback(process.env.REQUEST_TIMEOUT_MS, MAX_RESPONSE_MS)' "$config_ts" || fail "REQUEST_TIMEOUT_MS default cap"
 grep -q 'attachResponseBudget(req, res)' "$front_server" || fail "max_response_100: inbound budget missing on known routes"
 grep -Fq 'isKnownLocalRequest(req: RequestLine): boolean {' "$swagger_allowlist" || fail "known_local: must distinguish known GET routes from unknown"
@@ -214,7 +221,8 @@ grep -Fq 'bodyParser: false' "$app_ts" || fail "unknown_forward: Nest must not p
 grep -Fq "disable('x-powered-by')" "$app_ts" || fail "known_local: Express must not add x-powered-by"
 grep -Fq "disable('etag')" "$app_ts" || fail "known_local: Express must not add an ETag"
 grep -Fq 'ERROR response exceeded' "$deadline_ts" || fail "max_response_100: production must ERROR-log a deadline miss"
-grep -q "SET statement_timeout TO 90" "$pool_ts" || fail "max_response_100: pool queries must not outlive the deadline"
+grep -Fq 'DB_STATEMENT_TIMEOUT_MS = 90;' "$data_source_ts" || fail "max_response_100: pool queries must not outlive the deadline"
+grep -Fq 'statement_timeout: DB_STATEMENT_TIMEOUT_MS,' "$data_source_ts" || fail "max_response_100: every connection must start with the 90 ms statement_timeout"
 grep -q 'limit - 10' "$deadline_ts" || fail "max_response_100: fire before 100ms so the 503 still finishes in budget"
 src_has 'if (!canWrite(res)) return;' || fail "max_response_100: writers must refuse after the deadline"
 grep -Fq 'if (!res.destroyed) req.destroy();' "$deadline_ts" || fail "max_response_100: deadline must cut an unfinished drain"
@@ -235,7 +243,10 @@ grep -Fq "'/v1/statistic/status'," "$allowlist_ts" || fail "nested_unfillable_fo
 grep -q 'nested_unfillable_forward' "$test_js" || fail "nested_unfillable_forward: pin missing"
 grep -Fq 'otherwise forwarded' "$repo_root/README.md" || fail "nested_unfillable_forward: README must say unfillable nested paths are forwarded"
 grep -Fq 'otherwise forwarded' "$repo_root/CONTRIBUTING.md" || fail "nested_unfillable_forward: CONTRIBUTING must say unfillable nested paths are forwarded"
-grep -Fq 'if (req.headers.authorization !== undefined) return false;' "$swagger_allowlist" || fail "listed_auth_query_forward: any Authorization header must make a listed request unlisted"
+grep -Fq "if ((req.headers.authorization ?? '').trim() !== '') return false;" "$swagger_allowlist" || fail "listed_auth_query_forward: a non-empty Authorization header must make a listed request unlisted; an empty or whitespace-only one counts as absent"
+if grep -Fq 'req.headers.authorization !== undefined' "$swagger_allowlist"; then
+  fail "listed_auth_query_forward: an empty Authorization header must not make a listed request unlisted"
+fi
 grep -Fq "url.includes('?')" "$swagger_allowlist" || fail "listed_auth_query_forward: a query string must make a listed request unlisted"
 if src_has 'function swaggerHtml'; then
   fail "listed_auth_query_forward: swagger HTML must not be served locally"
@@ -324,6 +335,7 @@ for env in loc dev stg prd test; do
   test -f "$repo_root/config/features/${env}.json" || fail "feature_config: config/features/${env}.json missing"
 done
 grep -Fq "const FEATURE_ENVIRONMENTS = ['loc', 'dev', 'stg', 'prd', 'test'];" "$features_ts" || fail "feature_config: environment list changed"
+grep -Fq 'test.json must switch every feature on' "$features_test" || fail "feature_config: the test switch set must turn every feature on"
 grep -Fq 'selectFeatureConfig(process.env.FEATURE_ENV)' "$main_ts" || fail "feature_config: src/main.ts must select the configuration once from FEATURE_ENV"
 [ "$(grep -c 'selectFeatureConfig(' "$main_ts")" -eq 1 ] || fail "feature_config: src/main.ts must select the configuration exactly once"
 [ "$(grep -rl 'selectFeatureConfig(' "$src" | grep -vxF -e "$main_ts" -e "$features_ts" | wc -l)" -eq 0 ] || fail "feature_config: only src/main.ts may select the configuration"
@@ -340,6 +352,71 @@ if grep -Eq '^config|^features|^src' "$repo_root/.dockerignore"; then
 fi
 grep -Fq '`FEATURE_ENV`' "$repo_root/README.md" || fail "feature_config: README must name FEATURE_ENV"
 grep -Fq 'the DFX feature configuration model' "$repo_root/CONTRIBUTING.md" || fail "feature_config: CONTRIBUTING must describe the feature configuration"
+
+# db_routes: read-only TypeORM entities on the core base classes, no schema
+# changes, the core mappers with an explicit projection and the upstream's
+# unordered query, the feature as upper bound, the env list only narrowing,
+# and a request path that never waits on the database.
+grep -Fq "@Entity('country')" "$entities_ts" || fail "db_routes: CountryEntity must be declared on table country"
+grep -Fq 'class CountryEntity extends CountryBase {}' "$entities_ts" || fail "db_routes: CountryEntity must extend CountryBase of @dfx.swiss/api-core"
+grep -Fq "@Entity('language')" "$entities_ts" || fail "db_routes: LanguageEntity must be declared on table language"
+grep -Fq 'class LanguageEntity extends LanguageBase {}' "$entities_ts" || fail "db_routes: LanguageEntity must extend LanguageBase of @dfx.swiss/api-core"
+grep -Fq 'synchronize: false,' "$data_source_ts" || fail "db_routes: the database must never be synchronized"
+grep -Fq 'migrationsRun: false,' "$data_source_ts" || fail "db_routes: no migration may run"
+grep -Fq 'migrations: [],' "$data_source_ts" || fail "db_routes: no migration may be registered"
+grep -Fq 'max: 4,' "$data_source_ts" || fail "db_routes: the pool holds at most 4 connections"
+grep -Fq 'SQL_HOST set but SQL_PORT/SQL_DB/SQL_USERNAME/SQL_PASSWORD missing' "$data_source_ts" || fail "db_routes: an incomplete SQL_* set must stop the boot"
+grep -Fq 'selectColumns<CountryEntity>(COUNTRY_DTO_COLUMNS)' "$db_routes_ts" || fail "db_routes: the country read must select exactly COUNTRY_DTO_COLUMNS"
+grep -Fq 'CountryDtoMapper.entitiesToDto(' "$db_routes_ts" || fail "db_routes: the country body must come from the core mapper"
+grep -Fq 'LanguageDtoMapper.entitiesToDto(' "$db_routes_ts" || fail "db_routes: the language body must come from the core mapper"
+if grep -Eq 'order:|orderBy\(' "$db_routes_ts"; then
+  fail "db_routes: the reads must keep the upstream's unordered query (no order)"
+fi
+if grep -rEq "from 'pg'|require\('pg'\)|SET statement_timeout" "$src"; then
+  fail "db_routes: the raw pg read is replaced by the TypeORM data source"
+fi
+grep -Fq "export const DB_MASTER_DATA_FEATURE = 'dbMasterData';" "$db_read_ts" || fail "db_routes: the feature dbMasterData must gate the database routes"
+grep -Fq 'selectDbRoutes(features.isFeatureEnabled(DB_MASTER_DATA_FEATURE), dataSource !== null, config.dbRoutes)' "$db_read_ts" || fail "db_routes: feature, database and FRONT_API_DB_ROUTES must select the routes"
+grep -Fq "if (!featureOn) return { routes: [], ignored, reason: 'feature dbMasterData off' };" "$db_routes_ts" || fail "db_routes: the list must never switch on a route while the feature is off"
+grep -Fq "dbRoutes: orFallback(process.env.FRONT_API_DB_ROUTES, '')," "$config_ts" || fail "db_routes: FRONT_API_DB_ROUTES unset must name no route"
+grep -Fq 'dbRefreshMs: +(orFallback(process.env.FRONT_API_DB_REFRESH_MS, 30000)),' "$config_ts" || fail "db_routes: background read every 30 s by default"
+grep -Fq 'if (now - snapshot.readAt > this.config.cacheTtlMs) return null;' "$db_read_ts" || fail "db_routes: a database body older than CACHE_TTL_MS must not be served"
+grep -Fq 'setInterval(() => void this.refresh(), this.config.dbRefreshMs).unref();' "$db_read_ts" || fail "db_routes: the database is read in the background only"
+grep -Fq 'this.dbRead.startBackgroundRefresh();' "$front_server" || fail "db_routes: the background read starts after listen"
+answer_listed=$(awk '/^  answerListed\(/,/^  }$/' "$listed_controller")
+[ "$(echo "$answer_listed" | grep -n 'this.dbRead.servesPath(path)' | cut -d: -f1)" -lt "$(echo "$answer_listed" | grep -n 'this.listedCache.getCached(key)' | cut -d: -f1)" ] || fail "db_routes: a database route must not answer from the upstream cache"
+echo "$answer_listed" | grep -Fq "sendJson(res, 200, body, 'db');" || fail "db_routes: database answers carry x-front-api: db"
+if echo "$answer_listed" | grep -Eq 'await|\.then\('; then
+  fail "db_routes: a request must never wait on the database"
+fi
+grep -Fq 'const buf = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body, null, 2) ' "$src/http/response.ts" || fail "db_routes: a serialized body must be sent byte for byte (compact like the upstream)"
+grep -Fq '"typeorm": "0.3.27"' "$pkg" || fail "db_routes: typeorm must be 0.3.27 like the core peer"
+grep -Fq '"@dfx.swiss/api-core": "0.1.0"' "$pkg" || fail "db_routes: the process must depend on the core package"
+grep -Fq '`FRONT_API_DB_ROUTES`' "$repo_root/README.md" || fail "db_routes: README must document FRONT_API_DB_ROUTES"
+grep -Fq 'only narrow' "$repo_root/README.md" || fail "db_routes: README must say the list only narrows the feature"
+grep -Fq 'Database routes' "$repo_root/CONTRIBUTING.md" || fail "db_routes: CONTRIBUTING must state the rules of the database routes"
+test -f "$repo_root/test/db-routes.test.js" || fail "db_routes: test/db-routes.test.js missing"
+# The shadow comparison is tooling under test/ (outside the coverage gate and
+# the image, like scripts/) and compares all four master-data prefixes.
+shadow_js="$repo_root/test/shadow/compare-master-data.js"
+test -f "$shadow_js" || fail "db_routes: test/shadow/compare-master-data.js missing"
+grep -Fq "const PREFIXES = ['/v1/asset', '/v1/fiat', '/v1/country', '/v1/language'];" "$shadow_js" || fail "db_routes: the shadow comparison must cover asset, fiat, country and language"
+grep -Fq "'/swagger-json'" "$shadow_js" || fail "db_routes: the shadow comparison must read the nested paths from the upstream swagger snapshot"
+grep -Fq 'test/shadow/' "$repo_root/CONTRIBUTING.md" || fail "db_routes: CONTRIBUTING must document the shadow tooling exclude"
+if grep -q 'test' "$repo_root/Dockerfile"; then fail "db_routes: the image must not contain test/ (shadow tooling)"; fi
+# db_routes_pg: the heavy suite db-routes-pg.yml has a Postgres service and
+# runs the integration test; it starts only by hand (CI start rule), and the
+# light job test.yml has no service.
+pg_wf="$repo_root/.github/workflows/db-routes-pg.yml"
+test -f "$pg_wf" || fail "db_routes_pg: .github/workflows/db-routes-pg.yml missing"
+grep -Fq 'image: postgres:17' "$pg_wf" || fail "db_routes_pg: db-routes-pg.yml must start a postgres:17 service"
+grep -Fq 'TEST_SQL_HOST: 127.0.0.1' "$pg_wf" || fail "db_routes_pg: db-routes-pg.yml must point the integration test at the service"
+grep -Fq 'run: bash test/test-server.sh' "$pg_wf" || fail "db_routes_pg: db-routes-pg.yml must run test/test-server.sh"
+if grep -Eq '^\s+(services|container):' "$wf"; then fail "db_routes_pg: the light job test.yml must not start a service"; fi
+test -f "$repo_root/test/db-routes.pg.test.js" || fail "db_routes_pg: test/db-routes.pg.test.js missing"
+# The image builds and contains the core package the process loads.
+grep -Fxq 'COPY packages/core ./packages/core' "$repo_root/Dockerfile" || fail "db_routes: the image build must build packages/core"
+grep -Fxq 'COPY --from=0 /app/packages/core/dist ./packages/core/dist' "$repo_root/Dockerfile" || fail "db_routes: the image must contain the built core package"
 
 shutdown_ts="$src/shutdown/shutdown.service.ts"
 shutdown_test="$repo_root/test/shutdown.test.js"
@@ -359,6 +436,8 @@ grep -Fq 'if (!closing && front.inFlight === 0 && Date.now() - front.lastActivit
 grep -Fq 'if (this.draining) closeConnectionAfter(res);' "$front_server" || fail "graceful_shutdown: responses during the drain must carry Connection: close"
 grep -Fq "writeHead(status, { ...headers, connection: 'close' })" "$front_server" || fail "graceful_shutdown: Connection: close must win over a forwarded connection header"
 grep -Fq 'if (forced) server.closeAllConnections();' "$shutdown_ts" || fail "graceful_shutdown: connections open after the grace must be cut"
+grep -Fq 'void this.dbRead.stopBackgroundRefresh();' "$shutdown_ts" || fail "graceful_shutdown: the drain must stop the database read and close its pool"
+grep -Fq 'await dataSource.destroy();' "$db_read_ts" || fail "graceful_shutdown: stopping the database read must close the connection pool"
 grep -Fq 'streams += this.walletForward.endStreams();' "$shutdown_ts" || fail "graceful_shutdown: event streams started during the drain must be ended"
 awk '/^  endStreams\(\): number \{$/,/^  \}$/' "$wallet_ts" | grep -Fq 'this.streams.delete(res);' || fail "graceful_shutdown: endStreams must remove each stream it ends, or a client that does not read is ended and counted on every tick"
 grep -Fq 'SHUTDOWN_GRACE_MS' "$repo_root/README.md" || fail "graceful_shutdown: README must document SHUTDOWN_GRACE_MS"
@@ -376,6 +455,14 @@ npx c8 --reporter=text --reporter=text-summary node test/server.test.js || fail 
 bash "$repo_root/test/run-main-coverage.sh" || fail "require.main coverage run failed"
 
 npx c8 --clean=false --reporter=none node test/features.test.js || fail "feature_config: node test/features.test.js failed"
+
+npx c8 --clean=false --reporter=none node test/db-routes.test.js || fail "db_routes: node test/db-routes.test.js failed"
+
+if [ -n "${TEST_SQL_HOST:-}" ]; then
+  npx c8 --clean=false --reporter=none node test/db-routes.pg.test.js || fail "db_routes_pg: node test/db-routes.pg.test.js failed"
+else
+  echo "skip db_routes_pg: TEST_SQL_HOST unset (the heavy suite db-routes-pg.yml runs it by hand against its postgres service)"
+fi
 
 npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"
 
@@ -397,5 +484,8 @@ npm run coverage:report || fail "coverage 100% gate failed"
 node "$repo_root/test/local-start.test.js" || fail "local_start: node test/local-start.test.js failed"
 
 node "$repo_root/test/routing-matrix.test.js" || fail "routing_matrix: node test/routing-matrix.test.js failed"
+
+# The shared core package (packages/core) has its own suite and 100% gate.
+bash "$repo_root/test/core-suite.sh" || fail "core_package: bash test/core-suite.sh failed"
 
 echo "ok front-api server"

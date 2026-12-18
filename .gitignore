@@ -3,3 +3,5 @@ node_modules/
 .DS_Store
 coverage/
 dist/
+packages/core/dist/
+packages/core/build-test/

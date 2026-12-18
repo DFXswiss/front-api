@@ -68,7 +68,8 @@ const MAX_SAMPLES = 20;
 // arithmetic mean of the samples; a file without a sample shows `—`.
 // Counts at the cutoff: 20 samples each for a38-guard.yml, a38-pr-event.yml, auto-release-pr.yaml,
 // ci-after-review-1.yml, front-api-dev.yaml, release-source-branch.yml and test.yml; front-api-stg.yaml 4,
-// front-api-prd.yaml 3, cancel-light-test.yml 0 (its only job is always skipped).
+// front-api-prd.yaml 3, cancel-light-test.yml 0 (its only job is always skipped). core-publish.yaml and
+// db-routes-pg.yml are new with this branch and have no run yet (0).
 // Reproduce: repeat the queries with the same filters and cutoff; later runs change the sample, so a new measurement
 // replaces a whole entry here and its table cell together. Limits: the samples are small for workflows that run
 // rarely, runner speed varies, and a run's work depends on its event (the guard's schedule sweep reads every open
@@ -100,6 +101,7 @@ const MEASUREMENTS = {
     [48396981193, 'push', 5], [48376260991, 'push', 6], [48362081102, 'push', 6], [48361972038, 'push', 12],
   ],
   'cancel-light-test.yml': [],
+  'core-publish.yaml': [],
   'ci-after-review-1.yml': [
     [50164775579, 'issue_comment', 11], [50162568247, 'issue_comment', 5], [50162131344, 'issue_comment', 6],
     [50047787638, 'issue_comment', 3], [50032071735, 'issue_comment', 4], [50032039004, 'issue_comment', 6],
@@ -109,6 +111,7 @@ const MEASUREMENTS = {
     [49336094681, 'issue_comment', 5], [49333753658, 'issue_comment', 6], [49332349230, 'issue_comment', 10],
     [49330576504, 'issue_comment', 7], [49296930242, 'issue_comment', 10],
   ],
+  'db-routes-pg.yml': [],
   'front-api-dev.yaml': [
     [50169306974, 'push', 26], [49453636854, 'push', 21], [49436467263, 'push', 20], [49341772798, 'push', 26],
     [49322128641, 'push', 21], [49240107236, 'push', 26], [49011379899, 'push', 22], [49011289865, 'push', 18],
@@ -153,6 +156,10 @@ const WORKFLOWS = {
   'auto-release-pr.yaml': { ...cells(NONE, 'push', 'push'), digest: '1752b9f8c6e0f52b' },
   'cancel-light-test.yml': { ...OFF, digest: '752eae41d2d750b1' },
   'ci-after-review-1.yml': { ...cells(NONE, NONE, 'PR after Review 1'), digest: '6880b1a2a8ed116a' },
+  // A push to main publishes the core package; otherwise only by hand.
+  'core-publish.yaml': { ...cells('push', NONE, NONE), digest: 'c6e759732234280d' },
+  // The Postgres integration suite starts only by hand.
+  'db-routes-pg.yml': { ...OFF, digest: '097e053c98d748ba' },
   'front-api-dev.yaml': { ...cells(NONE, NONE, 'push'), digest: 'aba857a275ec6ea6' },
   'front-api-prd.yaml': { ...cells('push', NONE, NONE), digest: '987ee577799b4daf' },
   'front-api-stg.yaml': { ...cells(NONE, 'push', NONE), digest: '3f0d30757a60e44d' },

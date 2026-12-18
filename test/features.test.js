@@ -111,6 +111,12 @@ if (!FEATURES.every((name) => real.test[name] === true)) fail('test.json must sw
 if (!Array.isArray(FEATURES)) fail('FEATURES must be a list');
 if (new Set(FEATURES).size !== FEATURES.length) fail('FEATURES must not repeat a name');
 
+// The feature list: dbMasterData (database routes, src/db-read/) and
+// walletLoginMetrics (wallet login records, src/wallet-login-metrics/). Their
+// values per environment are not pinned here: switching one is the one-line
+// pull request of CONTRIBUTING.md, Switch changes, and needs no pin.
+if (!sameJson(FEATURES, ['dbMasterData', 'walletLoginMetrics'])) fail('FEATURES must be dbMasterData, walletLoginMetrics');
+
 // The file check: missing key, extra key, non-boolean, not an object.
 const list = ['alpha', 'beta'];
 throwsWith(() => checkFeatureConfig({ alpha: true }, list, 'dev'), 'missing key beta', 'missing key');
@@ -133,8 +139,8 @@ const empty = selectFeatureConfig('', list);
 if (empty.env !== null || !sameJson(empty.config, { alpha: false, beta: false })) fail('empty must select every feature off');
 const defaultUnset = selectFeatureConfig(undefined);
 if (defaultUnset.env !== null || !sameJson(defaultUnset.config, allFeaturesOff(FEATURES))) fail('unset with the real list');
-for (const bad of ['production', 'PRD', 'Prd', ' prd', 'TEST', 'tests', 'local', 'staging', 'develop', '0', 'true']) {
-  throwsWith(() => selectFeatureConfig(bad), 'FEATURE_ENV must be one of loc, dev, stg, prd, test','unknown environment ' + JSON.stringify(bad));
+for (const bad of ['production', 'PRD', 'Prd', ' prd', 'TEST', 'tst', 'tests', 'local', 'staging', 'develop', '0', 'true']) {
+  throwsWith(() => selectFeatureConfig(bad), 'FEATURE_ENV must be one of loc, dev, stg, prd, test', 'unknown environment ' + JSON.stringify(bad));
 }
 for (const env of FEATURE_ENVIRONMENTS) {
   const sel = selectFeatureConfig(env);

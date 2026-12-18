@@ -7,7 +7,9 @@ name: test
 # current head (a draft also needs the label `ci`). It starts by itself only on
 # a push to develop, staging or main and on the release pull requests
 # develop -> staging and staging -> main of this repository, which get no review
-# comments. No label starts it.
+# comments. No label starts it. The one heavy suite of this repository,
+# `db routes pg` (db-routes-pg.yml, the Postgres integration test), starts
+# only by hand.
 on:
   push:
     branches: [develop, staging, main]

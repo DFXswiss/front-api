@@ -18,12 +18,15 @@ export interface FeatureSelection {
 // stg.json and prd.json. stg.json always equals prd.json in every
 // switch, so an activation or deactivation changes both files together;
 // test/features.test.js fails on any difference.
-export const FEATURES: string[] = [
-  // POST /v1/telemetry/wallet-login answered here: one privacy-safe outcome
-  // record per browser wallet login attempt of the app, logged for the
-  // aggregate monitoring (src/wallet-login-metrics/); off means not listed
-  'walletLoginMetrics',
-];
+//
+// dbMasterData: GET/HEAD /v1/country and /v1/language may be answered from
+// the database (src/db-read/); FRONT_API_DB_ROUTES names which of them are.
+//
+// walletLoginMetrics: POST /v1/telemetry/wallet-login answered here: one
+// privacy-safe outcome record per browser wallet login attempt of the app,
+// logged for the aggregate monitoring (src/wallet-login-metrics/); off means
+// not listed.
+export const FEATURES: string[] = ['dbMasterData', 'walletLoginMetrics'];
 
 // `test` is the switch set of test harnesses (E2E stacks): every feature on.
 // It is never deployed; Staging equals Production stays the rule for stg/prd.
