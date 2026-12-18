@@ -29,6 +29,7 @@
 #   SIGTERM/SIGINT drain: keep serving with Connection: close, exit after a quiet window or the grace  graceful_shutdown
 #   regtest wallet routes (also live) forwarded unchanged, uncached, never to the backend  wallet_regtest_forward
 #   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
+#   an upstream answer that breaks off mid-body is answered 503 at once, not left to time out  upstream_break
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -117,6 +118,13 @@ grep -Fq ", 'wallet'," "$wallet_ts" || fail "wallet_forward: via pin missing"
 grep -Fq 'proxyWallet(req: http.IncomingMessage, res: http.ServerResponse): void {' "$wallet_ts" || fail "wallet_forward: proxy missing"
 grep -Fq "path === '/v1/wallet'" "$wallet_ts" || fail "wallet_forward: path missing"
 grep -Fq "path.startsWith('/v1/wallet/')" "$wallet_ts" || fail "wallet_forward: prefix missing"
+response_ts="$src/http/response.ts"
+grep -Fq 'export function onUpstreamBreak(up: IncomingMessage, res: ServerResponse, answerUnavailable: () => void): void {' "$response_ts" || fail "upstream_break: the break handler is missing"
+grep -Fq 'if (up.complete) return;' "$response_ts" || fail "upstream_break: only an answer that did not end may count as broken"
+[ "$(grep -roF 'onUpstreamBreak(up, res, () => {' "$src" | wc -l)" -eq 2 ] || fail "upstream_break: both buffered paths (backend and wallet) must handle a broken answer"
+grep -Fq 'onUpstreamBreak(up, res, () => {' "$forward_ts" || fail "upstream_break: the backend forward must handle a broken answer"
+grep -Fq 'onUpstreamBreak(up, res, () => {' "$wallet_ts" || fail "upstream_break: the wallet forward must handle a broken answer"
+grep -q 'upstream_break' "$test_js" || fail "upstream_break: pin missing"
 grep -Fq 'await walletRegtestChecks(port, seen, s);' "$test_js" || fail "wallet_regtest_forward: pin missing"
 grep -Fq "'/v1/wallet/waystone/regtest/prepare'" "$test_js" || fail "wallet_regtest_forward: prepare route pin missing"
 grep -Fq "'/v1/wallet/waystone/regtest/verify'" "$test_js" || fail "wallet_regtest_forward: verify route pin missing"

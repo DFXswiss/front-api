@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import * as http from 'http';
 import { URL } from 'url';
 import { backendPortFor } from '../config/config';
-import { canWrite, sendJson } from '../http/response';
+import { canWrite, onUpstreamBreak, sendJson } from '../http/response';
 import { requestPath } from '../listed-route/allowlist';
 
 export function isWalletPath(url?: string): boolean {
@@ -35,6 +35,13 @@ export function streamWallet(req: http.IncomingMessage, res: http.ServerResponse
   });
 }
 
+export function answerWalletUnavailable(res: http.ServerResponse): void {
+  sendJson(res, 503, { statusCode: 503, message: 'wallet-api unavailable', retryAfter: 30 }, 'wallet', {
+    connection: 'close',
+    'retry-after': '30',
+  });
+}
+
 // /v1/wallet and paths under it go to WALLET_API_URL, never to BACKEND_URL.
 // Without a valid WALLET_API_URL they are answered 503 `wallet-api unavailable`.
 @Injectable()
@@ -62,10 +69,7 @@ export class WalletForwardService {
     try {
       target = new URL(process.env.WALLET_API_URL as string);
     } catch {
-      sendJson(res, 503, { statusCode: 503, message: 'wallet-api unavailable', retryAfter: 30 }, 'wallet', {
-        connection: 'close',
-        'retry-after': '30',
-      });
+      answerWalletUnavailable(res);
       return;
     }
     if (!canWrite(res)) return;
@@ -93,12 +97,13 @@ export class WalletForwardService {
         res.writeHead(up.statusCode as number, headers);
         res.end(body);
       });
+      onUpstreamBreak(up, res, () => {
+        console.error('wallet error', req.method, requestPath(req.url), 'upstream closed before the end of its answer');
+        answerWalletUnavailable(res);
+      });
     });
     p.on('error', () => {
-      sendJson(res, 503, { statusCode: 503, message: 'wallet-api unavailable', retryAfter: 30 }, 'wallet', {
-        connection: 'close',
-        'retry-after': '30',
-      });
+      answerWalletUnavailable(res);
     });
     res.on('finish', () => p.destroy());
     res.on('close', () => p.destroy());
