@@ -22,6 +22,7 @@
 #   c8 --all includes every new production .js file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
 #   wallet text/event-stream answers are streamed, not buffered  wallet_stream
+#   regtest wallet routes (also live) forwarded unchanged, uncached, never to the backend  wallet_regtest_forward
 #   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 set -euo pipefail
 
@@ -73,6 +74,16 @@ grep -Fq 'res.flushHeaders();' "$server_js" || fail "wallet_stream: the head mus
 grep -Fq 'if (!res.writableEnded) p.destroy();' "$server_js" || fail "wallet_stream: a client that left must stop the upstream request"
 grep -Fq "console.error('wallet stream'" "$server_js" || fail "wallet_stream: every stream must be logged with its duration"
 grep -q 'wallet_stream' "$test_js" || fail "wallet_stream: pin missing"
+grep -Fq 'await walletRegtestChecks(port, seen);' "$test_js" || fail "wallet_regtest_forward: pin missing"
+grep -Fq "'/v1/wallet/waystone/regtest/prepare'" "$test_js" || fail "wallet_regtest_forward: prepare route pin missing"
+grep -Fq "'/v1/wallet/waystone/regtest/verify'" "$test_js" || fail "wallet_regtest_forward: verify route pin missing"
+for live in address faucet account prepare submit; do
+  grep -Fq "'/v1/wallet/waystone/regtest/live/${live}'" "$test_js" || fail "wallet_regtest_forward: live ${live} route pin missing"
+done
+grep -Fq "'ab'.repeat(50000)" "$test_js" || fail "wallet_regtest_forward: large submit body pin missing"
+grep -Fq 'WALLET_LARGE_BODY, WALLET_MALFORMED_BODY]' "$test_js" || fail "wallet_regtest_forward: large submit body not used"
+grep -Fq "bodies: ['{\"to\":\"bcrt1pexample\",\"amount\":5000}', WALLET_MALFORMED_BODY]," "$test_js" || fail "wallet_regtest_forward: malformed body not used for live prepare"
+grep -Fq "bodies: ['{\"signedTx\":\"0200000001aa\"}', WALLET_LARGE_BODY, WALLET_MALFORMED_BODY]," "$test_js" || fail "wallet_regtest_forward: malformed body not used for live submit"
 grep -Fq 'never named' "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must forbid naming unknown routes"
 grep -Fq 'maxMs === undefined ? 100 : maxMs' "$test_js" || fail "known_local: helper 100ms cap is known routes only"
 grep -q 'ttl_expire' "$test_js" || fail "ttl_expire: pin missing"
