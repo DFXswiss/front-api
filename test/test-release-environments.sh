@@ -47,6 +47,7 @@
 #   no secret read outside jobs (workflow-level env)   workflow_secrets
 #   jobs use the 2-space layout this check reads       job_layout
 #   prd, stg and dev publish from main, staging, develop  image_workflows
+#   image workflows: one build step, revision label       image_workflows
 #   the checker catches unbound fixtures               self_check
 #   README lists the admin settings                    admin_docs
 set -euo pipefail
@@ -311,6 +312,16 @@ check_image() {
   if grep -E '^    environment:' "$wf_dir/$file" | grep -Fvxq "    environment: ${envname}"; then
     fail "image_workflows: $file names another environment"
   fi
+  # The one docker/build-push-action step labels the image with its commit (the deploy gate compares it).
+  local label='          labels: org.opencontainers.image.revision=${{ github.sha }}'
+  [ "$(grep -c 'uses: docker/build-push-action@' "$wf_dir/$file")" = 1 ] || fail "image_workflows: $file must have exactly one docker/build-push-action step"
+  [ "$(grep -Fxc "$label" "$wf_dir/$file")" = 1 ] || fail "image_workflows: $file must label the image with its commit exactly once"
+  awk -v label="$label" '
+    /^      - / { in_build = 0 }
+    /uses: docker\/build-push-action@/ { in_build = 1 }
+    $0 == label { found = in_build }
+    END { exit found ? 0 : 1 }
+  ' "$wf_dir/$file" || fail "image_workflows: $file must set the revision label in the docker/build-push-action step"
 }
 check_image front-api-prd.yaml production main latest
 check_image front-api-stg.yaml staging staging stg
