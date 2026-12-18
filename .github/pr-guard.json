@@ -30,6 +30,9 @@
     "required_workflows": [
       ".github/workflows/test.yml"
     ],
+    "light_workflows": [
+      ".github/workflows/test.yml"
+    ],
     "ignored_workflows": [
       ".github/workflows/cancel-light-test.yml"
     ],
