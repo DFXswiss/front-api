@@ -161,7 +161,8 @@ workflow on the head branch with the inputs `pr` and `head`, as
 `gh workflow run <file> --ref <head branch> -f pr=<number> -f head=<head sha>`
 does.
 The Hub dispatches exactly the workflows that `lifecycle.light_workflows` of `.github/pr-guard.json` lists, `.github/workflows/test.yml` and no other, and passes exactly the inputs each declares among `pr`, `head` and `base`.
-A person with write access may still start them by hand with `gh workflow run` (below). It dispatches nothing for a fork, for a pull request into another base
+A person with write access may still start them by hand with `gh workflow run` (below).
+The Hub dispatches nothing for a fork, for a pull request into another base
 than `develop` (the dispatched run's group is its head branch, and only the
 close of a pull request into `develop` uses that group) and for a back-merge
 whose head is `develop`, `staging` or `main` in any case (the run would join

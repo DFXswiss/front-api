@@ -108,6 +108,7 @@ light_list=$(node -e '
 [ "$light_list" = '[".github/workflows/test.yml"]' ] || fail "pr_guard: lifecycle.light_workflows must be exactly [\".github/workflows/test.yml\"], is ${light_list}"
 grep -Fxq '      pr:' "$test_wf" || fail "pr_guard: test.yml must declare the workflow_dispatch input pr (the Hub passes it)"
 grep -Fq 'The Hub dispatches exactly the workflows that `lifecycle.light_workflows` of `.github/pr-guard.json` lists, `.github/workflows/test.yml` and no other, and passes exactly the inputs each declares among `pr`, `head` and `base`.' "$contrib" || fail "pr_guard: CONTRIBUTING must say the Hub dispatches exactly lifecycle.light_workflows"
+grep -Fq 'The Hub dispatches nothing for a fork, for a pull request into another base than `develop`' <<<"$(tr -s '[:space:]' ' ' <"$contrib")" || fail "pr_guard: CONTRIBUTING must name the Hub, not the person, as the one that dispatches nothing for a fork"
 # The canceller is no check to wait for: it must be in
 # lifecycle.ignored_workflows (parsed, not only named somewhere).
 ignored=.github/workflows/cancel-light-test.yml
