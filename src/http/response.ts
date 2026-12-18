@@ -8,9 +8,6 @@ export function canWrite(res: ServerResponse): boolean {
   return !res.headersSent && !res.writableEnded && !res.destroyed;
 }
 
-// A Buffer body is JSON this process serialized already and is sent byte for
-// byte (the database routes send the compact JSON the upstream sends); any
-// other body is the process's own answer and is pretty-printed.
 // An upstream answer that breaks off before its end (its connection closed in
 // the middle of the body) emits neither 'end' nor a request error. The client is
 // answered at once instead of waiting for its own timeout: with the given 503
@@ -26,6 +23,9 @@ export function onUpstreamBreak(up: IncomingMessage, res: ServerResponse, answer
   });
 }
 
+// A Buffer body is JSON this process serialized already and is sent byte for
+// byte (the database routes send the compact JSON the upstream sends); any
+// other body is the process's own answer and is pretty-printed.
 export function sendJson(res: ServerResponse, status: number, body: unknown, via: string, extraHeaders?: OutgoingHttpHeaders): void {
   if (!canWrite(res)) return;
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body, null, 2) + '\n');
