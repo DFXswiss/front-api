@@ -31,7 +31,8 @@ ADR-1191, "every API call answers within 100 ms"). DFXswiss/app holds it for its
    proposal that its opening and its answer once the awaited event is there hold the bound and the wait itself does
    not count. The open calls are listed in DFXswiss/app, `docs/100-ms-inventory.md`.
 5. A violation is a product defect, repaired in a pull request of its own with the figures before and after. It is
-   never explained with the noise of a CI runner and never answered with a higher bound. A pull request that changes a
+   never repaired behind a feature switch, and the repair never waits for another feature. It is never explained with
+   the noise of a CI runner and never answered with a higher bound. A pull request that changes a
    call shows that it holds the bound at a volume like production's.
 
 ## What the rule requires of its enforcement
@@ -53,8 +54,10 @@ this process (network time zero, the browser's own queueing included):
   with `Authorization` or a query string is forwarded (README, "Local answers"), and the browser's figure per path
   does not tell the two apart. A local answer alone: `GET /v1/asset` 1.5 ms by `curl` without `Authorization` on the
   same machine.
-- Every call the app made, local or forwarded: the slowest 77.5 ms, every other one at most 49.7 ms; DFXswiss/app,
-  `docs/100-ms-inventory.md`, has the figures per call (this repository names no forwarded route).
+- Every call the app made, local or forwarded, in the third of three runs: the slowest 77.5 ms, every other one at
+  most 49.7 ms. The first two runs had two forwarded requests of about 5 s, a known violation that DFXswiss/app,
+  `docs/100-ms-inventory.md`, lists with its repair, together with the figures per call (this repository names no
+  forwarded route).
 
 In production, from Zurich through Cloudflare, the listed routes answered within 3 ms of the median of a forwarded 404
 (23.7 ms), network included.
