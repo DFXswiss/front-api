@@ -93,7 +93,7 @@ test('each push starts the workflows docs/ci-runner-budget.md measured, within 6
   const starts = (branch, labels) =>
     Object.keys(WORKFLOWS).filter((f) => WORKFLOWS[f][branch].split(' + ').some((l) => labels.includes(l)));
   const push = (branch, target) =>
-    [...new Set([...starts(branch, ['push']), ...(target ? starts(target, ['PR', 'release PR']) : [])])].sort();
+    [...new Set([...starts(branch, ['push', 'CI run']), ...(target ? starts(target, ['PR', 'release PR']) : [])])].sort();
   assert.deepEqual(push('develop', 'staging'), [
     'auto-release-pr.yaml',
     'front-api-dev.yaml',
