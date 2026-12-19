@@ -28,9 +28,9 @@ helper round-trip over 100ms is a red job, not a review note.
   run itself until a Review 1 comment names its current head (a draft also needs the
   label `ci`). Check runs belong to the commit, so its head may already show a
   `test` check of another run of the same commit; that does not count. Green means a real `success` run of `test` on the head as its
-  newest `test` check, dispatched by the gate `ci after review 1` or started
+  newest `test` check, dispatched by the Hub of agent.dfx.swiss or started
   by a person for that head. A `test` that failed in its first step because
-  its branch moved after the gate's check is red, not a defect of the change:
+  its branch moved after the Hub's check is red, not a defect of the change:
   that head needs its own Review 1 comment. A pull request held Ready whose newest `test` check is skipped must not be merged.
   It first gets a Review 1 comment for its head (or a person's dispatch of
   `test` for that head) and a real `success` run.
@@ -73,21 +73,25 @@ repository hygiene rule in CONTRIBUTING.md.
 
 ## 6. Tests cover the change
 
-New or changed branches in `server.js` (503 vs 200, cache hit/miss, allowlist,
+New or changed branches in `src/` (503 vs 200, cache hit/miss, allowlist,
 timeout, 100ms deadline on known routes, unknown forwarding, poller gate) have a pin in `test/test-server.sh`. Workflow-gate
 changes have a pin in `test/test-release-source-branch.sh`. Automatic
 release-PR changes have a pin in `test/test-auto-release-pr.sh`.
-A38 guard workflow changes have a pin in `test/test-a38-guard.sh`.
+CI workflow, CI start rule and A38 manifest changes have a pin in `test/test-a38-guard.sh`.
 Changes to the image workflows, which jobs read publishing secrets, their
 environments or their branch checks have a pin in
 `test/test-release-environments.sh`.
 A change to which requests are answered here versus forwarded updates the
 expected rule in `test/routing-matrix.test.js`.
-Green CI without a pin for a behaviour change is fail. Every production `*.js` file
-must report 100% statements, branches, functions and lines; a new script
-under the coverage include that is untested fails CI.
-Feature configuration changes have a pin in `test/features.test.js`, and a
-new feature has tests for both positions of its switch.
+Green CI without a pin for a behaviour change is fail. Every production `*.ts` file
+in `src/` must report 100% statements, branches, functions and lines; a new
+file under the coverage include that is untested fails CI.
+Feature configuration changes (a switch added or removed, its selection) have
+a pin in `test/features.test.js`, and a new feature has tests for both
+positions of its switch. Switching an existing switch on or off needs no pin;
+tests check the mechanism of the switches and never the shipped value of a
+real switch per environment, so a test that copies such a value is fail
+(CONTRIBUTING.md, Switch changes).
 
 ## 7. Secrets and boot config
 
@@ -118,9 +122,13 @@ keeps its `environment:` (`production` / `staging` / `development`) and its
 
 Only what the pull request claims. No drive-by cleanup that violates
 CONTRIBUTING.md or lands untested. A pull request that activates or
-deactivates a feature changes only `config/features/*.json` and the test pins
-and documents that state the value of that switch, and names the explicit
-order of a person.
+deactivates a feature changes exactly the line of that switch in each
+`config/features/*.json` file the step needs and nothing else, and names the
+explicit order of a person (CONTRIBUTING.md, Switch changes). Review guards
+the value: check each changed line against that order. A switch pull request
+that also changes a test, fixture, contract, snapshot or document is fail; it
+shows a bug (a value pin, a position statement or a value copied elsewhere), which is fixed in a pull
+request of its own.
 
 ## 10. Outward behaviour of this layer
 
@@ -131,7 +139,10 @@ it is said in the PR body, a pin is present, and the swagger allowlist matches.
 
 [offered-routes.json](offered-routes.json) lists every path this process
 answers itself. Each row has `usedIn` and `e2e`. A pointer is either a
-public repo + file, or `unidentified: true` plus a note. CI already fails
+public repo + file (`repo` + `path` on the default branch, `repo` +
+`branch` + `path`, or `repo` + `pullRequest` + `path` for the head of that
+pull request, also from a fork; never both `branch` and `pullRequest`), or
+`unidentified: true` plus a note. CI already fails
 when a served path has no row or a row has empty fields. That is not
 enough to merge.
 
@@ -176,9 +187,11 @@ Forwarding a listed route is a hard fail.
 
 Fail if the code forwards a listed GET/HEAD (a listed prefix itself, `/`,
 `/version`, `/v1/statistic/status`, or a nested path known from the loaded
-swagger snapshot) that has no `Authorization` and no query string, or if it
-answers a request with `Authorization` or a query string from the local cache
-instead of forwarding it. Fail if a nested path under a listed prefix that this
+swagger snapshot) that has no non-empty `Authorization` and no query string, or if it
+answers a request with a non-empty `Authorization` or a query string from the
+local cache instead of forwarding it. An empty or whitespace-only
+`Authorization` counts as absent (decided by the owner); fail if such a request is
+forwarded instead of answered locally. Fail if a nested path under a listed prefix that this
 process cannot fill (not in the loaded swagger snapshot) is answered `503`
 `not served` instead of being forwarded.
 
