@@ -50,29 +50,25 @@ name: release gate
 # cancel its own run). The admin ruleset "Require workflows to pass" pins this
 # file on the default branch for pull requests into main; its result is the
 # one verdict a workflow on another branch cannot forge (CONTRIBUTING.md,
-# Test and review protocol). Comment, manual and sweep runs end green and
-# leave the verdict in the check runs.
+# Test and review protocol). Manual runs end green and leave the verdict in
+# the check runs.
 #
 # Triggers: the release pull request into main (opened, synchronize,
-# reopened); a record comment (created, edited, deleted) of a human GitHub
-# user (type User, never a bot or App) with the association OWNER, MEMBER,
-# COLLABORATOR or CONTRIBUTOR; a manual run for a pull request number, only
-# from the default branch (a dispatch from another branch would run that
-# branch's copy of this file); and a sweep every 15 minutes over the open
-# release pull requests into main, since a run of the heavy suite in another
-# repository starts nothing here: a later run withdraws a success within 15
-# minutes. GitHub compares the job condition without case, so a pull_request
-# of a branch Staging into main (or staging into Main) runs the verdict job;
-# its step then fails it, case-sensitively, and never ends green. On a comment
-# or manual run for a pull request whose base is not main it writes nothing.
+# reopened) and a manual run for a pull request number, only from the default
+# branch (a dispatch from another branch would run that branch's copy of this
+# file). Nothing else starts it: no comment, no schedule and no finished run
+# (develop's rule, CONTRIBUTING.md). A record comment or a run of the heavy
+# suite in another repository therefore starts nothing here: after the
+# records are posted or the E2E run finished, a person runs this workflow by
+# hand for the pull request, or closes and reopens the release pull request.
+# GitHub compares the job condition without case, so a pull_request of a
+# branch Staging into main (or staging into Main) runs the verdict job; its
+# step then fails it, case-sensitively, and never ends green. On a manual run
+# for a pull request whose base is not main it writes nothing.
 on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
-  issue_comment:
-    types: [created, edited, deleted]
-  schedule:
-    - cron: '4,19,34,49 * * * *'
   workflow_dispatch:
     inputs:
       pr:
@@ -84,57 +80,23 @@ on:
 permissions: {}
 
 jobs:
-  release-prs:
-    # The sweep: the open release pull requests staging -> main of this
-    # repository, as a JSON list of numbers for the matrix of the gate job.
-    name: release gate sweep
-    permissions:
-      pull-requests: read
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    outputs:
-      prs: ${{ steps.list.outputs.prs }}
-    steps:
-      - name: List the open release pull requests into main
-        id: list
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          prs=$(gh api "repos/${REPO}/pulls?state=open&base=main&per_page=100" | jq -c --arg repo "$REPO" '[.[] | select(.head.ref == "staging" and .head.repo.full_name == $repo) | .number | tostring]')
-          echo "Open release pull requests into main: ${prs}"
-          echo "prs=${prs}" >>"$GITHUB_OUTPUT"
-
   release-gate:
     # Not the name of a check run of the gate: a skipped job of that name
-    # would count as passed.
+    # would count as passed. The manual run: one pull request by its number.
     name: release gate evaluation
-    needs: release-prs
     permissions:
       checks: write
       contents: read
       issues: read
       pull-requests: read
-    if: >-
-      !cancelled() && (needs.release-prs.result == 'success' || needs.release-prs.result == 'skipped') && (
-      (github.event_name == 'schedule' && needs.release-prs.outputs.prs != '[]')
-      || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, 'A38-RELEASE-RECORD:v1') || contains(github.event.changes.body.from, 'A38-RELEASE-RECORD:v1')) && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)))
-    # One pull request per matrix entry: every trigger, the sweep included,
-    # judges one pull request in the group of its number.
-    strategy:
-      fail-fast: false
-      matrix:
-        pr: ${{ fromJSON(github.event_name == 'schedule' && needs.release-prs.outputs.prs || format('["{0}"]', github.event.issue.number || inputs.pr)) }}
-    # One queue per pull request at job level, the same for every trigger and
-    # the verdict job, so a skipped run of an ordinary comment never enters
-    # it. A run in progress is never cancelled; a newer run replaces a waiting
-    # one, and the newest run judges last. No group is shared with the heavy
-    # suite (it runs in another repository), so this gate never cancels it.
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # One queue per pull request at job level, the same for the manual run and
+    # the verdict job. A run in progress is never cancelled; a newer run
+    # replaces a waiting one, and the newest run judges last. No group is
+    # shared with the heavy suite (it runs in another repository), so this gate
+    # never cancels it.
     concurrency:
-      group: release-gate-main-pr-${{ matrix.pr }}
+      group: release-gate-main-pr-${{ inputs.pr }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -143,7 +105,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          PR: ${{ matrix.pr }}
+          PR: ${{ inputs.pr }}
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           RUN_ID: ${{ github.run_id }}
@@ -208,8 +170,8 @@ jobs:
           fi
           # The check runs of the gate on the head. One is posted only when its
           # state or its text differs from the newest check run of that name
-          # on the head (a check run in progress is pending), so the sweep does
-          # not add check runs every 15 minutes to an unchanged head. An item
+          # on the head (a check run in progress is pending), so a repeated run
+          # adds no check runs to an unchanged head. An item
           # that links a run of its own (the deciding E2E run) compares its
           # link too, so it never keeps the link of a run that no longer
           # decides; a check run that links the gate's own run does not
@@ -589,8 +551,7 @@ jobs:
           done
           post "$GATE" "$overall" "$overall_text" "$RUN_URL"
           judged=yes
-          # Comment, manual and sweep runs end green: their verdict is the
-          # check runs. The verdict run of the release pull request ends by the
+          # Manual runs end green: their verdict is the check runs. The verdict run of the release pull request ends by the
           # overall state.
           if [ "$EVENT_NAME" != "pull_request" ]; then
             exit 0
