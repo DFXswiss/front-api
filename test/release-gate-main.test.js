@@ -2,7 +2,7 @@
 // Behaviour of the release gate (.github/workflows/release-gate-main.yml,
 // CONTRIBUTING.md, Test and review protocol): arm release_gate_main of
 // test/test-a38-guard.sh. It runs the gate's step, as written in the workflow
-// (the job release-gate for comment, manual and sweep runs, the job
+// (the job release-gate for manual runs, the job
 // release-verdict for the release pull request's own pull_request run),
 // against a fake `gh` and checks the check runs it writes on the head: one per
 // item ("release gate / Full-stack E2E", "release gate / release review",
@@ -16,8 +16,7 @@
 // green only on success, red on a failure, and cancels its own run while the
 // gate is pending. The gate reads no repository file and starts nothing: the
 // fake gh records any read of a file and any call that is not an API read or
-// one of the gate's writes. The job conditions, triggers, the sweep and the
-// groups are checked in test/ci-start-rule.test.js.
+// one of the gate's writes. The job conditions, triggers and the groups are checked in test/ci-start-rule.test.js.
 //
 // Run directly, it also proves every condition with a mutation matrix: each
 // mutation alone, applied to a copy of the workflow, must make the case named
@@ -246,8 +245,7 @@ const CASES = [
   { name: 'a pending verdict run cancels its own run and fails when the cancel does not land', event: 'pull_request', comments: [comment(securityReview())], runs: [run()], expect: PENDING, exit: 1, cancel: true, stdout: /The run was not cancelled within 0 seconds; pending is no success/ },
   { name: 'a pending verdict run whose cancel is refused fails', event: 'pull_request', fake: 'cancel-down', comments: [comment(securityReview())], runs: [run()], expect: PENDING, exit: 1, stdout: /The run could not cancel itself; pending is no success/ },
   { name: 'a pending verdict run without E2E cancels itself', event: 'pull_request', comments: ALL(), runs: [], expect: PENDING, exit: 1, cancel: true },
-  { name: 'a pending sweep run ends green and cancels nothing', event: 'schedule', comments: [comment(securityReview())], runs: [run()], expect: PENDING },
-  { name: 'a failing sweep run ends green (the verdict is the check run)', event: 'schedule', comments: [comment(releaseReview({ result: 'fail' })), comment(securityReview())], runs: [run()], expect: FAILURE },
+  { name: 'a pending manual run ends green and cancels nothing', event: 'workflow_dispatch', comments: [comment(securityReview())], runs: [run()], expect: PENDING },
   { name: 'a failing manual run ends green', event: 'workflow_dispatch', comments: [comment(releaseReview({ result: 'fail' })), comment(securityReview())], runs: [run()], expect: FAILURE },
   { name: 'a maintainer counts', comments: ALL(), perms: { alice: PERM.maintain }, runs: [run()], expect: SUCCESS },
   { name: 'an admin counts', comments: ALL(), perms: { alice: PERM.admin }, runs: [run()], expect: SUCCESS },
@@ -274,11 +272,11 @@ const CASES = [
   { name: 'a pull_request run of a head Staging (case variant) fails without a check run', event: 'pull_request', pr: prJson({ ref: 'Staging' }), comments: ALL(), runs: [run()], expect: null, exit: 1, stdout: /Only the release pull request DFXswiss\/front-api:staging -> main runs this gate on pull_request \(names are case-sensitive\)/ },
   { name: 'a pull_request run of a base Main (case variant) fails, never green', event: 'pull_request', pr: prJson({ base: 'Main' }), comments: ALL(), runs: [run()], expect: null, exit: 1 },
   { name: 'a pull_request run of a head repository in another case fails without a check run', event: 'pull_request', pr: prJson({ repo: 'dfxswiss/front-api' }), comments: ALL(), runs: [run()], expect: null, exit: 1 },
-  { name: 'a comment run on a base Main writes nothing and ends green', event: 'issue_comment', pr: prJson({ base: 'Main' }), comments: ALL(), runs: [run()], expect: null, stdout: /does not target main/ },
+  { name: 'a manual run on a base Main writes nothing and ends green', event: 'workflow_dispatch', pr: prJson({ base: 'Main' }), comments: ALL(), runs: [run()], expect: null, stdout: /does not target main/ },
   // a pull_request run judges exactly the head of its event
   { name: 'a pull_request run whose event head is older than the pull request head judges nothing and fails', event: 'pull_request', prHead: OTHER, comments: ALL(), runs: [run()], expect: null, exit: 1 },
   { name: 'a pull_request run of the current head judges it', event: 'pull_request', prHead: HEAD, comments: ALL(), runs: [run()], expect: SUCCESS },
-  { name: 'a comment run judges the current head whatever an event head would be', event: 'issue_comment', prHead: OTHER, comments: ALL(), runs: [run()], expect: SUCCESS },
+  { name: 'a manual run judges the current head whatever an event head would be', event: 'workflow_dispatch', prHead: OTHER, comments: ALL(), runs: [run()], expect: SUCCESS },
   { name: 'the matching run is found among others', comments: ALL(), runs: [run({ id: 1, frontApi: OTHER }), run({ id: 2 })], expect: SUCCESS, summary: e2ePassed(2) },
   // the release review: none -> pending, pass -> success, fail -> failure
   { name: 'no release review is pending', comments: [comment(securityReview())], runs: [run()], expect: PENDING, summary: [RELEASE_PENDING, SECURITY_OK, /^gate: pending: waiting for: release review$/m] },
@@ -513,7 +511,7 @@ function gateStep(workflowText, event) {
 // One run of a case's step in a fresh fake; latest: the newest check run per
 // key, as the second run of a case sees them.
 function runOnce(workflowText, c, latest) {
-  const event = c.event ?? 'issue_comment';
+  const event = c.event ?? 'workflow_dispatch';
   const { script, env } = gateStep(workflowText, event);
   const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'release-gate-'));
   fs.mkdirSync(path.join(fake, 'bin'));
@@ -962,7 +960,7 @@ const CATCH = {
   'closed-pr-green': 'a pull_request run of a closed pull request fails without a check run',
   'error-leaves-pass': 'a failed read of the E2E runs fails closed',
   'no-exit-trap': 'a failed read of the E2E runs fails closed',
-  'base-any': 'a comment run on a base Main writes nothing and ends green',
+  'base-any': 'a manual run on a base Main writes nothing and ends green',
   'pr-number-leading-zero': 'a pull request number with a leading zero (070) fails without a check run',
   'closed-judged': 'a closed pull request gets no check run',
   'starts-the-e2e': 'a pending verdict run without E2E cancels itself',
