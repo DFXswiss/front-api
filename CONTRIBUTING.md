@@ -245,11 +245,14 @@ Heavy suites of this repository: `db routes pg`
 database routes (`test/db-routes.pg.test.js`), only by hand. The full-stack E2E of the product runs
 by hand in the public app repository (its CONTRIBUTING.md, "Tests on
 demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
-`workflow_call` if another manual workflow reuses it) only, with a
-branch-keyed group and a runner-free canceller like `cancel-light-test.yml`
-(push with `branches-ignore: [develop, staging, main]` and `pull_request`
-closed, `permissions: {}`, one job skipped by `if: false`, never a required
-check name). Suite and canceller carry the same literal group with
+`workflow_call` if another manual workflow reuses it) only. A suite without a
+canceller, like `db routes pg`, may keep its own group
+`${{ github.workflow }}-${{ github.ref }}`, so only a newer manual run on the
+same ref cancels it. A suite that a push or the close of a pull request should
+cancel gets a runner-free canceller like `cancel-light-test.yml` (push with
+`branches-ignore: [develop, staging, main]` and `pull_request` closed,
+`permissions: {}`, one job skipped by `if: false`, never a required check
+name). Suite and canceller then carry the same literal group with
 `cancel-in-progress: true`:
 
 ```yaml
@@ -266,12 +269,12 @@ cancels a manual run on a branch of the same name. `github.workflow` differs
 between the two workflows, and on a closed pull request `github.ref` is the
 merge ref or, after a merge, the base branch, so neither may be part of the
 key; the branch-only key `${{ github.head_ref || github.ref_name }}` is
-refused. The suite needs no entry in
-`test/ci-start-rule.test.js`; its canceller is listed there in
+refused. Such a canceller is listed in `test/ci-start-rule.test.js` in
 `CANCELLER_KEYS` (`<file>:<job>`), `HEAVY_CANCELLERS` (canceller file to
-suite file; the test checks that both carry that group), `TRIGGER_ALLOWLIST`
-(its exact triggers) and `EXACT_PERMISSIONS` (`{}`), and not in `CANCELLERS`, which maps the
-cancellers of the light workflows to their light group. It is started with
+suite file; the test checks that both exist and carry that group),
+`TRIGGER_ALLOWLIST` (its exact triggers) and `EXACT_PERMISSIONS` (`{}`), and
+not in `CANCELLERS`, which maps the cancellers of the light workflows to their
+light group. A suite is started with
 `gh workflow run <file> --ref <branch>` or in Actions → the workflow → Run
 workflow.
 
@@ -399,15 +402,17 @@ and classic branch protection is off. README.md step 5, once an admin applies
 it, makes only `Release source branch` a required check of `staging` and
 `main`. `test` is intended to be required as well (on `develop`, and on
 `staging` and `main` the run of the release pull request's head), but no
-setting requires it yet. A skipped job of a required check counts as passed,
-which is why `test` and `Release source branch` run (fail closed) instead of
-being skipped. Both are light or control checks; the CI start rule made no
-check optional. Until a setting requires them, the review (REVIEW.md, item 2)
-and the person who merges enforce them. Check runs belong to a commit, not to a pull request:
+branch setting requires it yet; `lifecycle.required_checks` of
+`.github/pr-guard.json` names it for the Hub, which is no branch setting. A
+skipped job of a required check counts as passed, which is why `test` and
+`Release source branch` run (fail closed) instead of being skipped. Both are
+light or control checks; the CI start rule made no check optional. Until a
+branch setting requires them, the review (REVIEW.md, item 2) and whoever
+merges enforce them. Check runs belong to a commit, not to a pull request:
 before its Review 1 comment an ordinary pull request starts no `test` run
-itself, but its head commit may already show a `test` check, for example a run
-on another branch or pull request with the same commit, and GitHub may then
-show it green.
+itself, but its head commit may already show a `test` check, for example a
+run on another branch or pull request with the same commit, and GitHub may
+then show it green.
 Such a check does not count for the review or the merge: only a `test` run on that head dispatched by the Hub of agent.dfx.swiss or started by a person for that head counts (REVIEW.md, item 2).
 The release pull requests
 are opened with `GITHUB_TOKEN` as drafts, so their `pull_request` runs are
