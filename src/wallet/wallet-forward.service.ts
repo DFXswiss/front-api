@@ -2,11 +2,15 @@ import { Injectable } from '@nestjs/common';
 import * as http from 'http';
 import { URL } from 'url';
 import { backendPortFor } from '../config/config';
+import { forwardHeaders } from '../http/request-target';
 import { canWrite, onUpstreamBreak, sendJson } from '../http/response';
 import { requestPath } from '../listed-route/allowlist';
 
-export function isWalletPath(url?: string): boolean {
-  const path = requestPath(url);
+// Case-insensitive because upstream route matching is case-insensitive; the
+// forwarded path keeps its case. `url` is the target checked by
+// applyCanonicalTarget.
+export function isWalletPath(url: string): boolean {
+  const path = requestPath(url).toLowerCase();
   return path === '/v1/wallet' || path.startsWith('/v1/wallet/');
 }
 
@@ -31,7 +35,7 @@ export function streamWallet(req: http.IncomingMessage, res: http.ServerResponse
     if (!up.complete) res.destroy();
   });
   res.on('close', () => {
-    console.error('wallet stream', req.method, requestPath(req.url), Date.now() - started + 'ms');
+    console.error('wallet stream', req.method, requestPath(req.url as string), Date.now() - started + 'ms');
   });
 }
 
@@ -76,9 +80,10 @@ export class WalletForwardService {
     const opts = {
       hostname: target.hostname,
       port: backendPortFor(target),
+      // The target checked by applyCanonicalTarget.
       path: req.url,
       method: req.method,
-      headers: { ...req.headers, host: target.host },
+      headers: forwardHeaders(req, target.host),
     };
     const p = http.request(opts, (up) => {
       if (isEventStream(up.headers)) {
@@ -98,7 +103,7 @@ export class WalletForwardService {
         res.end(body);
       });
       onUpstreamBreak(up, res, () => {
-        console.error('wallet error', req.method, requestPath(req.url), 'upstream closed before the end of its answer');
+        console.error('wallet error', req.method, requestPath(req.url as string), 'upstream closed before the end of its answer');
         answerWalletUnavailable(res);
       });
     });
