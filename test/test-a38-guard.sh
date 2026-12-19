@@ -353,9 +353,14 @@ grep -Fq 'A person with write access takes the change into a branch of this repo
 if grep -Eq 'refs/heads/fork-pr-|--ref fork-pr-' "$contrib"; then
   fail "ci_start_rule: CONTRIBUTING must not document pushing a fork head into this repository and dispatching it"
 fi
-# No comment and no finished run starts a workflow here; the Hub reads the
-# review comments and reports agent/approval.
-grep -Fq 'No comment and no finished run starts a workflow of this repository, with one exception, `release gate` (stage 3 of the release, below): no other workflow has an `issue_comment` or `schedule` trigger, and no workflow has a `workflow_run` trigger.' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must say no comment and no finished run starts a workflow, except the release gate"
+# No comment, no schedule and no finished run starts a workflow here, the
+# release gate included; the Hub reads the review comments and reports
+# agent/approval.
+grep -Fq 'No comment, no schedule and no finished run starts a workflow of this repository: no workflow has an `issue_comment`, `schedule` or `workflow_run` trigger, also not `release gate` (stage 3 of the release, below).' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must say no comment, no schedule and no finished run starts a workflow, the release gate included"
+if grep -Fq 'with one exception, `release gate`' <<<"$contrib_flat"; then
+  fail "ci_start_rule: CONTRIBUTING must not name the release gate as an exception to the trigger rule"
+fi
+grep -Fq 'a person runs the release gate again by hand (`gh workflow run release-gate-main.yml -f pr=<number>` from the default branch) or closes and reopens the release pull request' <<<"$contrib_flat" || fail "release_gate_main: CONTRIBUTING must say a person re-runs the gate after the records or the E2E run"
 grep -Fq 'A condition that contains `${{` counts only when it is exactly `${{ … }}` with nothing before or after it, not even a space or the trailing newline of a `|` block scalar' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse text outside the one template of a later-step condition"
 grep -Fq 'Unbalanced parentheses are refused.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse unbalanced parentheses"
 grep -Fq 'After one outer `${{ }}` around the whole condition is removed, a condition that still contains `${{` or `}}` anywhere, also inside a string' "$contrib" || fail "ci_start_rule: CONTRIBUTING must refuse templates inside a later-step condition"
@@ -588,7 +593,7 @@ expected_limits=(
   "auto-release-pr.yaml|4"
   "core-publish.yaml|4"
   "db-routes-pg.yml|5"
-  "release-gate-main.yml|3;3;6"
+  "release-gate-main.yml|3;6"
 )
 for file in "${workflows[@]}"; do
   base=$(basename "$file")
