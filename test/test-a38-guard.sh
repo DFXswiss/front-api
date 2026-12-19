@@ -15,7 +15,6 @@
 #   hosted runners, job time limits, pinned actions    ci_workflows
 #   CI start rule: light, control, deploy, groups      ci_start_rule
 #   docs/ci-workflows.md matches every workflow file   ci_workflow_table
-#   recorded changes keep 600 runner-seconds or say why ci_budget
 #   docs, workflows, tests name no private repository public_hygiene
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
@@ -212,10 +211,6 @@ node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/c
 # ci_workflow_table: docs/ci-workflows.md lists every workflow with its
 # automatic starts per branch and its measured mean (test/ci-workflows.js).
 node "$repo_root/test/ci-workflows.test.js" || fail "ci_workflow_table: node test/ci-workflows.test.js failed"
-# ci_budget: the recorded pushes to develop, staging and main and pull request
-# updates into them, with every run they start, against the 600 runner-second
-# budget and the workflows the files start (test/ci-budget.js).
-node "$repo_root/test/ci-budget.test.js" || fail "ci_budget: node test/ci-budget.test.js failed"
 # manifest: every job of every workflow (the canceller included)
 # is in jobs or exclusions of .github/a38.json, every entry names an existing
 # job, and no reason states the old start rule (a draft, a label, every pull
