@@ -207,14 +207,16 @@ feature branch and the close of a pull request start `cancel older test run`, wh
 `front-api DEV` and `front-api PRD` limit 4, `front-api STG` limit 2;
 `Auto Release PR` on `develop` and `staging`, limit 4).
 
-No comment, no schedule and no finished run starts a workflow of this repository: no workflow has an `issue_comment`, `schedule` or `workflow_run` trigger, also not `release gate` (stage 3 of the release, below).
-A release record comment and a finished run of the heavy suite in DFXswiss/app therefore start nothing here: after the records are posted or the E2E run finished, a person runs the release gate again by hand (`gh workflow run release-gate-main.yml -f pr=<number>` from the default branch) or closes and reopens the release pull request.
-The Hub
+No comment and no finished run starts a workflow of this repository: no
+workflow has an `issue_comment`, `schedule` or `workflow_run` trigger. The Hub
 of agent.dfx.swiss reads the A38 review and local-report comments itself,
 judges A38 with its gate's check run `agent/approval` (it replaces
 `A38 / report`). Draft and Ready are the author's: the Hub moves no pull
 request between them, and nothing returns a pull request to draft by itself;
 a Review 2 with defects blocks the merge instead.
+
+This rule holds for `release gate` (stage 3 of the release, below) as well; it is no exception.
+A release record comment and a finished run of the heavy suite in DFXswiss/app therefore start nothing here: after the records are posted or the E2E run finished, a person runs the release gate again by hand (`gh workflow run release-gate-main.yml -f pr=<number>` from the default branch) or closes and reopens the release pull request.
 
 Held runs: GitHub holds the `pull_request` runs of a pull request from a fork
 for approval (the release pull requests, opened with `GITHUB_TOKEN`, start no

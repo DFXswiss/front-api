@@ -353,10 +353,11 @@ grep -Fq 'A person with write access takes the change into a branch of this repo
 if grep -Eq 'refs/heads/fork-pr-|--ref fork-pr-' "$contrib"; then
   fail "ci_start_rule: CONTRIBUTING must not document pushing a fork head into this repository and dispatching it"
 fi
-# No comment, no schedule and no finished run starts a workflow here, the
-# release gate included; the Hub reads the review comments and reports
-# agent/approval.
-grep -Fq 'No comment, no schedule and no finished run starts a workflow of this repository: no workflow has an `issue_comment`, `schedule` or `workflow_run` trigger, also not `release gate` (stage 3 of the release, below).' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must say no comment, no schedule and no finished run starts a workflow, the release gate included"
+# No comment and no finished run starts a workflow here (develop's rule,
+# unchanged), the release gate included; the Hub reads the review comments
+# and reports agent/approval.
+grep -Fq 'No comment and no finished run starts a workflow of this repository: no workflow has an `issue_comment`, `schedule` or `workflow_run` trigger.' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must say no comment and no finished run starts a workflow"
+grep -Fq 'This rule holds for `release gate` (stage 3 of the release, below) as well; it is no exception.' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must say the trigger rule holds for the release gate as well"
 if grep -Fq 'with one exception, `release gate`' <<<"$contrib_flat"; then
   fail "ci_start_rule: CONTRIBUTING must not name the release gate as an exception to the trigger rule"
 fi

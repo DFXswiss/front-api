@@ -138,7 +138,7 @@ const WORKFLOWS = {
   'front-api-stg.yaml': { ...cells(NONE, 'push', NONE), digest: '3f0d30757a60e44d' },
   // The release gate of main: its verdict job on the release pull request staging -> main; its gate job (a reviewed
   // whole job) only by hand from the default branch, which is no label.
-  'release-gate-main.yml': { ...cells('release PR', NONE, NONE), digest: 'TODO_DIGEST' },
+  'release-gate-main.yml': { ...cells('release PR', NONE, NONE), digest: '909bc4cb27fcbbd2' },
   // No job condition: every pull request into staging or main starts it (the fail-closed source check).
   'release-source-branch.yml': { ...cells('PR', 'PR', NONE), digest: '7faec80eaa52e92e' },
   'test.yml': {
@@ -289,14 +289,14 @@ const clauseHash = (text) => crypto.createHash('sha256').update(text).digest('he
 // `hash` is jobHash of its `if` and `needs`, `starts` the events it admits, each one of schedule, issue_comment and
 // workflow_dispatch: GitHub takes them from the default branch's file, so they count for the develop cell only, a
 // comment as `comment` (never as the gate) and a dispatch as no label. It admits no push and no pull request. Its
-// narrowing (which comment, which sweep result, which ref) is not read: any change of the condition or of `needs`
+// narrowing (which comment, which needed job's result, which ref) is not read: any change of the condition or of `needs`
 // changes the hash and fails until it is reviewed again and listed here.
 // - release-gate-main.yml:release-gate, the gate job of the release gate of main (CONTRIBUTING.md, Test and review
 //   protocol): only a manual run from the default branch; no comment, no schedule, never a pull request (that is the
 //   verdict job's) and never a push. test/ci-start-rule.test.js pins its condition exactly.
 const REVIEWED_JOBS = {
   'release-gate-main.yml:release-gate': {
-    hash: 'TODO_HASH',
+    hash: '9a090665f2e93b9f',
     starts: ['workflow_dispatch'],
   },
 };
