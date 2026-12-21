@@ -33,6 +33,7 @@
       "e2e": [
         {
           "repo": "DFXswiss/app",
+          "pullRequest": 2321,
           "path": "e2e-stack/specs/front-api-version.spec.ts",
           "note": "The harness browser opens the version page of front-api through the real front-api and checks the build commit (40-hex or null) and startedAt (DFXswiss/app#2321)."
         }
