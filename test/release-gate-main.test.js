@@ -19,7 +19,8 @@
 // one of the gate's writes. The job conditions, triggers and the groups are checked in test/ci-start-rule.test.js.
 //
 // Run directly, it also proves every condition with a mutation matrix: each
-// mutation alone, applied to a copy of the workflow, must make the case named
+// mutation alone, applied to a copy of the workflow (to the script of both
+// jobs, which write it out byte for byte), must make the case named
 // for it in CATCH fail (`RELEASE_GATE_MATRIX=1 node
 // test/release-gate-main.test.js` prints it). Cases and matrix run in one
 // worker process per CPU, so both fit the light job `test` (3 minutes). With a
@@ -717,7 +718,7 @@ const MUTATIONS = [
   // the accepted E2E run tested the release stack
   { id: 'e2e-any-branch-line', from: 'grep -Eq "Branch staging: app', to: 'grep -Eq "Branch (develop|staging|main): app' },
   { id: 'e2e-branch-env-unchecked', from: "            grep -Eq '^[^ ]+ +BRANCH: staging$' \"$1\" || return 1\n", to: '' },
-  { id: 'e2e-overrides-unchecked', from: "if grep -Eq '^[^ ]+ +(APP|WALLET_API|BACKEND): *[^ ]' \"$1\"; then", to: 'if false; then' },
+  { id: 'e2e-overrides-unchecked', from: "if grep -Eq '^[^ ]+ +(APP|WALLET_API|BACKEND):[ ]*[^ ]' \"$1\"; then", to: 'if false; then' },
   { id: 'e2e-api-override-unchecked', from: '(APP|WALLET_API|BACKEND)', to: '(APP|WALLET_API)' },
   { id: 'e2e-wallet-override-unchecked', from: '(APP|WALLET_API|BACKEND)', to: '(APP|BACKEND)' },
   { id: 'e2e-front-api-input-any', from: '[ -z "$front_api_input" ] || [ "$front_api_input" = "$head_sha" ] || return 1', to: 'true' },
@@ -966,16 +967,31 @@ const CATCH = {
   'starts-the-e2e': 'a pending verdict run without E2E cancels itself',
 };
 
+// The workflow writes the gate script out in both jobs (no YAML alias, so the
+// line checks of test/test-release-environments.sh read it). A mutation
+// changes the script, so it is applied to the copy of each job: the text up to
+// the verdict job holds the gate job's copy, the rest the verdict job's.
+const VERDICT_JOB_KEY = '\n  release-verdict:\n';
+function jobParts(text) {
+  const at = text.indexOf(VERDICT_JOB_KEY);
+  return at < 0 || text.indexOf(VERDICT_JOB_KEY, at + 1) >= 0 ? null : [text.slice(0, at), text.slice(at)];
+}
+
 // One mutation: { row, failure } (failure null when its case catches it).
 function runMutation(text, m) {
-  // one replacement, or several (pairs) for a change in two places
+  // one replacement, or several (pairs) for a change in two places, in the
+  // script of each job
   const pairs = m.pairs ?? [[m.from, m.to]];
-  const missing = pairs.find(([from]) => !text.includes(from));
-  if (missing) return { failure: `mutation ${m.id} not applied: '${missing[0]}' is not in the workflow` };
+  const parts = jobParts(text);
+  if (!parts) return { failure: `mutation ${m.id} not applied: the workflow has not exactly one job key release-verdict` };
+  for (const [i, part] of parts.entries()) {
+    const missing = pairs.find(([from]) => !part.includes(from));
+    if (missing) return { failure: `mutation ${m.id} not applied: '${missing[0]}' is not in the script of the ${i === 0 ? 'gate' : 'verdict'} job` };
+  }
   const by = CATCH[m.id];
   const c = CASES.find((x) => x.name === by);
   if (by !== 'static' && !c) return { failure: `mutation ${m.id} names no case of CASES in CATCH (${by})` };
-  const mutated = pairs.reduce((t, [from, to]) => t.replace(from, to), text);
+  const mutated = parts.map((part) => pairs.reduce((t, [from, to]) => t.replace(from, to), part)).join('');
   const fromStatic = staticProblems(mutated);
   const caught = fromStatic.length > 0 || !c ? fromStatic : runCases(mutated, { cases: [c] });
   return { row: `${m.id}: ${caught[0] ?? 'NOT CAUGHT'}`, failure: caught.length === 0 ? `mutation ${m.id} is not caught by its case in CATCH (${by})` : null };

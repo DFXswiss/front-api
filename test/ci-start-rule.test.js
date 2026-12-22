@@ -449,6 +449,9 @@ const RELEASE_GATE_FILE = 'release-gate-main.yml';
 const RELEASE_GATE = `${RELEASE_GATE_FILE}:release-gate`;
 const RELEASE_VERDICT = `${RELEASE_GATE_FILE}:release-verdict`;
 const RELEASE_GATE_JOBS = new Set([RELEASE_GATE, RELEASE_VERDICT]);
+// The verdict job's key line: it splits the workflow into the copies of the
+// gate script of the two jobs (mutations with script: true).
+const RELEASE_VERDICT_JOB_KEY = '\n  release-verdict:\n';
 const RELEASE_GATE_WORKFLOW_NAME = 'release gate';
 const RELEASE_GATE_CHECK = 'release gate';
 const RELEASE_GATE_CHECKS = [RELEASE_GATE_CHECK, 'release gate / Full-stack E2E', 'release gate / release review', 'release gate / Cloudflare security review'];
@@ -544,7 +547,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    needs a visible update of this table in the same pull request. test.yml
 //    keeps its structural checks instead.
 const FILE_PINS = {
-  'release-gate-main.yml': '2dfeac0ceb869690f3793ce1bd15155a1079c025c9ab409a9bff1975c5869986',
+  'release-gate-main.yml': '7aa47309bf6e278db198bbdb4ad3b822b2f087556bc2851a4632b8670c54d4c3',
   'cancel-light-test.yml': '76a267e55f8d764bfe918f542c7143f0b6d413030a43dc03845fc373610dcedf',
   'release-source-branch.yml': '44e2391aa67fca539fb7d0f5e771a65273f118b9b50fb9b95b2128fd2d9ec068',
 };
@@ -874,7 +877,9 @@ function check(dir) {
           fail('b', `${RELEASE_VERDICT} job permissions must be exactly ${JSON.stringify(RELEASE_VERDICT_PERMISSIONS)} (found ${JSON.stringify(verdict.permissions)})`);
         }
         if (workflow.env !== undefined || body.env !== undefined || verdict.env !== undefined) fail('b', `${file} must have no workflow or job env`);
-        // both judging jobs run the one gate script (the verdict job by alias)
+        // both judging jobs run the one gate script (written out in each job,
+        // no YAML alias: the line checks of test/test-release-environments.sh
+        // read every line)
         if (String(body.steps?.[0]?.run ?? '') !== String(verdict.steps?.[0]?.run ?? '-')) fail('b', `${RELEASE_VERDICT} must run exactly the script of ${RELEASE_GATE}`);
         // the verdict job: only the pull_request run of the release pull
         // request, no needs, no matrix, the queue of its pull request number
@@ -1284,7 +1289,7 @@ const MUTATIONS = [
   { id: 'rg-gate-on-pull-request', file: RELEASE_GATE_FILE, from: "    if: github.event_name == 'workflow_dispatch' && ", to: "    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && ", rule: 'c' },
   { id: 'cond-rg-gate-on-pull-request', file: RELEASE_GATE_FILE, from: "    if: github.event_name == 'workflow_dispatch' && ", to: "    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && ", cond: true },
   { id: 'rg-verdict-on-comment', file: RELEASE_GATE_FILE, from: "    if: github.event_name == 'pull_request' && ", to: "    if: github.event_name == 'issue_comment' || github.event_name == 'pull_request' && ", rule: 'c' },
-  { id: 'rg-verdict-own-script', file: RELEASE_GATE_FILE, from: '        run: *release-gate-script\n', to: '        run: |\n          exit 0\n', rule: 'b' },
+  { id: 'rg-verdict-own-script', file: RELEASE_GATE_FILE, from: '        # The script of the gate job, byte for byte (no alias; see there).\n        run: |\n', to: '        # The script of the gate job, byte for byte (no alias; see there).\n        run: |\n          exit 0\n', rule: 'b' },
   { id: 'rg-verdict-no-actions-write', file: RELEASE_GATE_FILE, from: '      actions: write\n      checks: write\n', to: '      checks: write\n', rule: 'b' },
   { id: 'rg-gate-actions-write', file: RELEASE_GATE_FILE, from: '    permissions:\n      checks: write\n      contents: read\n', to: '    permissions:\n      actions: write\n      checks: write\n      contents: read\n', rule: 'b' },
   { id: 'rg-verdict-cancels', file: RELEASE_GATE_FILE, from: 'group: release-gate-main-pr-${{ github.event.pull_request.number }}\n      cancel-in-progress: false', to: 'group: release-gate-main-pr-${{ github.event.pull_request.number }}\n      cancel-in-progress: true', rule: 'd' },
@@ -1294,11 +1299,11 @@ const MUTATIONS = [
   { id: 'rg-workflow-name-a38', file: RELEASE_GATE_FILE, from: 'name: release gate\n', to: 'name: A38 release gate\n', rule: 'f' },
   { id: 'rg-job-name-a38', file: RELEASE_GATE_FILE, from: '    name: release gate evaluation\n', to: '    name: A38 release gate evaluation\n', rule: 'f' },
   // the printed start hint is exempt only as the one quoted data line
-  { id: 'rg-start-hint-runs', file: RELEASE_GATE_FILE, from: 'e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"', to: 'e2e_start_hint="not started - start by hand: $(gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging)"', rule: 'b' },
-  { id: 'rg-start-hint-twice', file: RELEASE_GATE_FILE, from: '          if [ -z "$e2e_run" ]; then\n', to: '          if [ -z "$e2e_run" ]; then\n          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"\n', rule: 'b' },
+  { id: 'rg-start-hint-runs', file: RELEASE_GATE_FILE, script: true, from: 'e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"', to: 'e2e_start_hint="not started - start by hand: $(gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging)"', rule: 'b' },
+  { id: 'rg-start-hint-twice', file: RELEASE_GATE_FILE, script: true, from: '          if [ -z "$e2e_run" ]; then\n', to: '          if [ -z "$e2e_run" ]; then\n          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"\n', rule: 'b' },
   // the hint without the input branch starts a run of develop, which never counts
-  { id: 'rg-start-hint-default-branch', file: RELEASE_GATE_FILE, from: ' --ref staging -f branch=staging"', to: ' --ref staging"', rule: 'b' },
-  { id: 'rg-start-unquoted', file: RELEASE_GATE_FILE, from: '          if [ -z "$e2e_run" ]; then\n', to: '          if [ -z "$e2e_run" ]; then\n            gh workflow run "$E2E_WORKFLOW" --repo "$E2E_REPO" --ref staging\n', rule: 'b' },
+  { id: 'rg-start-hint-default-branch', file: RELEASE_GATE_FILE, script: true, from: ' --ref staging -f branch=staging"', to: ' --ref staging"', rule: 'b' },
+  { id: 'rg-start-unquoted', file: RELEASE_GATE_FILE, script: true, from: '          if [ -z "$e2e_run" ]; then\n', to: '          if [ -z "$e2e_run" ]; then\n            gh workflow run "$E2E_WORKFLOW" --repo "$E2E_REPO" --ref staging\n', rule: 'b' },
   // no comment, schedule or finished run starts the gate (develop's rule)
   { id: 'rg-issue-comment', file: RELEASE_GATE_FILE, from: 'on:\n', to: 'on:\n  issue_comment:\n    types: [created, edited, deleted]\n', rule: 'c' },
   { id: 'rg-schedule', file: RELEASE_GATE_FILE, from: 'on:\n', to: "on:\n  schedule:\n    - cron: '4,19,34,49 * * * *'\n", rule: 'c' },
@@ -1318,10 +1323,10 @@ const MUTATIONS = [
   { id: 'rg-no-queue', file: RELEASE_GATE_FILE, from: '    concurrency:\n      group:', to: '    xconcurrency:\n      group:', rule: 'd' },
   { id: 'rg-workflow-permissions', file: RELEASE_GATE_FILE, from: '\npermissions: {}\n', to: '\npermissions:\n  checks: write\n', rule: 'k' },
   { id: 'rg-job-write-all', file: RELEASE_GATE_FILE, from: '    permissions:\n      checks: write\n', to: '    permissions:\n      actions: write\n      checks: write\n', rule: 'b' },
-  { id: 'rg-starts-workflow', file: RELEASE_GATE_FILE, from: '          case "$PR" in', to: '          gh workflow run full-stack-e2e.yml --repo DFXswiss/app\n          case "$PR" in', rule: 'b' },
+  { id: 'rg-starts-workflow', file: RELEASE_GATE_FILE, script: true, from: '          case "$PR" in', to: '          gh workflow run full-stack-e2e.yml --repo DFXswiss/app\n          case "$PR" in', rule: 'b' },
   { id: 'rg-checkout', file: RELEASE_GATE_FILE, from: '    steps:\n', to: '    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n', rule: 'b' },
   { id: 'rg-env-repo', file: RELEASE_GATE_FILE, from: '          E2E_REPO: DFXswiss/app\n', to: '          E2E_REPO: someone/app\n', rule: 'b' },
-  { id: 'rg-text-changed', file: RELEASE_GATE_FILE, from: '[ "$head" = "$head_sha" ] || continue', to: 'true', rule: 'i' },
+  { id: 'rg-text-changed', file: RELEASE_GATE_FILE, script: true, from: '[ "$head" = "$head_sha" ] || continue', to: 'true', rule: 'i' },
   { id: 'checks-write-elsewhere', file: 'auto-release-pr.yaml', from: 'permissions:\n', to: 'permissions:\n  checks: write\n', rule: 'k' },
   { id: 'checks-write-all-elsewhere', file: 'front-api-dev.yaml', from: 'jobs:\n  build-and-push:\n', to: 'jobs:\n  build-and-push:\n    permissions: write-all\n', rule: 'k' },
   { id: 'no-workflow-permissions', file: 'auto-release-pr.yaml', from: 'permissions:\n', to: 'xpermissions:\n', rule: 'k' },
@@ -1645,6 +1650,19 @@ function applyMutation(source, target, m) {
       text = text.replace(from, to);
     }
     fs.writeFileSync(p, text);
+    return null;
+  }
+  if (m.script) {
+    // a change of the release gate's script: the workflow writes it out in
+    // both judging jobs (no YAML alias), so the change goes into the copy of
+    // each job, the text before the verdict job and the text from it on
+    const p = path.join(target, m.file);
+    const text = fs.readFileSync(p, 'utf8');
+    const at = text.indexOf(RELEASE_VERDICT_JOB_KEY);
+    if (at < 0 || text.indexOf(RELEASE_VERDICT_JOB_KEY, at + 1) >= 0) return `${m.file} has not exactly one job key release-verdict`;
+    const parts = [text.slice(0, at), text.slice(at)];
+    if (parts.some((part) => !part.includes(m.from))) return `'${m.from}' is not in the script of both jobs of ${m.file}`;
+    fs.writeFileSync(p, parts.map((part) => part.replace(m.from, m.to)).join(''));
     return null;
   }
   if (m.both) {

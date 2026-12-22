@@ -223,9 +223,11 @@ gate_wf="$repo_root/.github/workflows/release-gate-main.yml"
 grep -Fxq 'name: release gate' "$gate_wf" || fail "release_gate_main: the workflow must be named release gate"
 grep -Fxq "          GATE='release gate'" "$gate_wf" || fail "release_gate_main: the overall check run must be named release gate"
 # The gate starts no workflow run: the one exception is the quoted data line
-# that prints the manual start of the heavy suite as a pending text.
+# that prints the manual start of the heavy suite as a pending text, once in
+# the gate script of each of the two jobs (written out there, no YAML alias).
 start_hint='          e2e_start_hint="not started - start by hand: gh workflow run ${E2E_WORKFLOW} --repo ${E2E_REPO} --ref staging -f branch=staging"'
-[ "$(grep -Fxc -- "$start_hint" "$gate_wf")" = "1" ] || fail "release_gate_main: the printed start hint must be exactly one data line"
+[ "$(grep -Fxc -- "$start_hint" "$gate_wf")" = "2" ] || fail "release_gate_main: the printed start hint must be exactly one data line in the script of each of the two jobs"
+[ "$(sed -n '/^  release-verdict:$/q;p' "$gate_wf" | grep -Fxc -- "$start_hint")" = "1" ] || fail "release_gate_main: the printed start hint must be exactly one data line in the script of the gate job"
 if grep -Fxv -- "$start_hint" "$gate_wf" | grep -Eq 'gh (workflow|run) '; then
   fail "release_gate_main: the release gate must start no workflow run; the heavy suite stays a manual start"
 fi
