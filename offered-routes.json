@@ -110,9 +110,8 @@
         {
           "repo": "DFXswiss/app",
           "path": "e2e-stack/specs/kyc.spec.ts",
-          "pullRequest": 1948,
           "test": "/kyc without session loads countries and languages from front-api database routes",
-          "note": "Head branch e2e-front-api-db-routes-2 of DFXswiss/app#1948, test '/kyc without session loads countries and languages from front-api database routes': the browser's GET /v1/country carries the SDK's empty Authorization, is answered locally with 200 and x-front-api: db from the database route, and its body deep-equals the upstream's answer. This process's own tests cover the other cases: a non-empty Authorization (a token) is forwarded to the upstream unchanged, and without a fresh database read the answer is 503 not served, never forwarded."
+          "note": "Full-stack E2E on develop of DFXswiss/app (from the closed #1948), test '/kyc without session loads countries and languages from front-api database routes'. On develop it is still test.fixme; DFXswiss/app#2038 switches it back to test, and until then it does not run. Once it runs: the browser's GET /v1/country carries the SDK's empty Authorization, is answered locally with 200 and x-front-api: db from the database route, and its body deep-equals the upstream's answer. This process's own tests cover the other cases: a non-empty Authorization (a token) is forwarded to the upstream unchanged, and without a fresh database read the answer is 503 not served, never forwarded."
         }
       ]
     },
