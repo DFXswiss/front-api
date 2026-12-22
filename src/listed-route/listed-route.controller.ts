@@ -29,7 +29,7 @@ export class ListedRouteController {
 
   @Get('*')
   answerListed(@Req() req: IncomingMessage, @Res() res: ServerResponse): void {
-    const path = requestPath(req.url);
+    const path = requestPath(req.url as string);
     // A switched-on database route answers only from its last database read
     // (src/db-read/), never from the upstream cache.
     if (this.dbRead.servesPath(path)) {
