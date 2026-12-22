@@ -12,6 +12,7 @@ import {
   LanguageBase,
   RealUnitNationality,
   RealUnitResidence,
+  TaxTinRequirement,
 } from '../src';
 
 type ColumnSpec = [property: string, mode: string, options: Record<string, unknown>];
@@ -93,7 +94,13 @@ test('country base columns', () => {
     ['realunitIpExisting', 'regular', optionalFlag],
     ['realunitTaxEnable', 'regular', optionalFlag],
     ['realunitTaxExisting', 'regular', optionalFlag],
+    ['taxTinIndividual', 'regular', { length: 256, default: TaxTinRequirement.REQUIRED, type: 'String' }],
+    ['taxTinEntity', 'regular', { length: 256, default: TaxTinRequirement.REQUIRED, type: 'String' }],
+    ['taxTinFormat', 'regular', { length: 256, nullable: true, type: 'String' }],
+    ['taxTinFormatDescription', 'regular', { length: 256, nullable: true, type: 'String' }],
   ]);
+  // The backend owns the CHECK constraints of the requirement columns.
+  assert.equal(getMetadataArgsStorage().checks.filter((check) => check.target === CountryBase).length, 0);
 });
 
 test('fiat base columns', () => {

@@ -99,8 +99,14 @@ database instead of the upstream cache. The rows are read with read-only
 TypeORM entities on the base classes of `@dfx.swiss/api-core` (`src/db-read/`)
 and mapped with its mappers, so the body is the JSON the upstream backend
 returns for the same rows: the same keys in the same order (country with
-`symbol3` and `realunit`), the same row order, compact as the upstream sends
-it. A path is a database route only while all three hold:
+`symbol3`, `realunit` and the TIN settings `tinIndividual`, `tinEntity`,
+`tinFormat`, `tinFormatDescription`), the same row order, compact as the
+upstream sends it. The country read selects the four TIN columns of the
+upstream's schema: against a `country` table that lacks them the read fails,
+is logged (`db read /v1/country ...`) and `/v1/country` answers `503` `not
+served` (no fallback to the cache); removing `/v1/country` from
+`FRONT_API_DB_ROUTES` switches it back to the cache. A path is a database
+route only while all three hold:
 
 1. the feature `dbMasterData` is on in the selected feature configuration
    (`FEATURE_ENV`; its value per environment is in `config/features/`; off
