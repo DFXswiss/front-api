@@ -662,7 +662,9 @@ Missing any applicable item = changes requested.
   Forwarding an unknown route does not make it a listed route. Unknown routes are **never named**
   in this repository: they are only the complement of the listed allowlist.
   Forwarded requests have **no** 100ms rule. Do not attach the 100ms budget
-  to the forward path.
+  to the forward path. That concerns the deadline of this process; the 100 ms
+  rule of app.dfx.swiss measures a forwarded call end to end here without
+  cutting it ([docs/100-ms-rule.md](docs/100-ms-rule.md)).
 - The swagger snapshot is an **allowlist** of paths this process serves, not a
   denylist. It is read in the background only to find listed nested paths to
   pre-fill; this process no longer serves it. When the upstream exposes no
