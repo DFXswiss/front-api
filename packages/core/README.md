@@ -20,7 +20,12 @@ Contents:
 - Entity base classes: `CoreEntity` (`id`, `updated`, `created`),
   `LanguageBase`, `CountryBase`, `FiatBase`, `AssetBase`, with the enums their
   columns use (`Blockchain`, `AssetType`, `AssetCategory`, `RealUnitResidence`,
-  `RealUnitNationality`).
+  `RealUnitNationality`, `TaxTinRequirement`). `CountryBase` holds the TIN
+  settings of the tax self-certification (`taxTinIndividual`, `taxTinEntity`,
+  `taxTinFormat`, `taxTinFormatDescription`), which `CountryDto` carries as
+  `tinIndividual`, `tinEntity`, `tinFormat` and `tinFormatDescription`; the
+  CHECK constraints on the two requirement columns stay with the backend, which
+  owns its migrations.
 - DTOs and mappers: `LanguageDto`/`LanguageDtoMapper`,
   `CountryDto`/`CountryDtoMapper` (with `COUNTRY_DTO_COLUMNS`),
   `FiatDto`/`FiatDetailDto`/`FiatDtoMapper`,

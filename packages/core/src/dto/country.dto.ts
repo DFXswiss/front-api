@@ -1,5 +1,6 @@
 import { CountryBase } from '../entity/country.base';
 import { RealUnitNationality, RealUnitResidence } from '../entity/realunit.enum';
+import { TaxTinRequirement } from '../entity/tax-tin.enum';
 
 export class CountryRealUnitDto {
   residence: RealUnitResidence;
@@ -27,6 +28,10 @@ export class CountryDto {
   cardAllowed: boolean;
   cryptoAllowed: boolean;
   realunit: CountryRealUnitDto;
+  tinIndividual: TaxTinRequirement;
+  tinEntity: TaxTinRequirement;
+  tinFormat: string | null;
+  tinFormatDescription: string | null;
 }
 
 // The columns CountryDtoMapper reads; a consumer may select only these.
@@ -52,6 +57,10 @@ export const COUNTRY_DTO_COLUMNS: (keyof CountryBase)[] = [
   'realunitIpExisting',
   'realunitTaxEnable',
   'realunitTaxExisting',
+  'taxTinIndividual',
+  'taxTinEntity',
+  'taxTinFormat',
+  'taxTinFormatDescription',
 ];
 
 export class CountryDtoMapper {
@@ -82,6 +91,10 @@ export class CountryDtoMapper {
       cardAllowed: country.checkoutEnable && country.fatfEnable,
       cryptoAllowed: country.cryptoEnable,
       realunit: Object.assign(new CountryRealUnitDto(), realunit),
+      tinIndividual: country.taxTinIndividual,
+      tinEntity: country.taxTinEntity,
+      tinFormat: country.taxTinFormat ?? null,
+      tinFormatDescription: country.taxTinFormatDescription ?? null,
     };
 
     return Object.assign(new CountryDto(), dto);

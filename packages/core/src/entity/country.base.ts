@@ -1,6 +1,7 @@
 import { Column } from 'typeorm';
 import { CoreEntity } from './core.entity';
 import { RealUnitNationality, RealUnitResidence } from './realunit.enum';
+import { TaxTinRequirement } from './tax-tin.enum';
 
 // Public columns of a country. Consumers declare @Entity('country').
 export abstract class CountryBase extends CoreEntity {
@@ -69,4 +70,21 @@ export abstract class CountryBase extends CoreEntity {
 
   @Column({ nullable: true })
   realunitTaxExisting?: boolean;
+
+  // The tax self-certification settings of the country: whether a tax
+  // residence there is declared with a TIN, for individuals and for entities
+  // (TaxTinRequirement), and the format a given TIN must match (a regular
+  // expression matched whole; NULL: no format check) with its description.
+  // The backend owns the CHECK constraints on the two requirement columns.
+  @Column({ length: 256, default: TaxTinRequirement.REQUIRED })
+  taxTinIndividual: TaxTinRequirement;
+
+  @Column({ length: 256, default: TaxTinRequirement.REQUIRED })
+  taxTinEntity: TaxTinRequirement;
+
+  @Column({ length: 256, nullable: true })
+  taxTinFormat?: string;
+
+  @Column({ length: 256, nullable: true })
+  taxTinFormatDescription?: string;
 }

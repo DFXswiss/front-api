@@ -286,6 +286,15 @@ allowlist_check=$(node -e '
 if grep -Ev '^(export enum [A-Za-z]+ \{|  [A-Z_0-9]+ = '"'"'[A-Za-z0-9]+'"'"',|\}|)$' src/entity/realunit.enum.ts; then
   fail "core_architecture: src/entity/realunit.enum.ts must hold enum members only"
 fi
+# The TIN requirement of the country columns: enum members only, exported from
+# the package root (the backend's CHECK constraints stay in the backend).
+if grep -Ev '^(export enum [A-Za-z]+ \{|  [A-Z_0-9]+ = '"'"'[A-Za-z0-9]+'"'"',|\}|)$' src/entity/tax-tin.enum.ts; then
+  fail "core_architecture: src/entity/tax-tin.enum.ts must hold enum members only"
+fi
+grep -Fxq "export * from './entity/tax-tin.enum';" src/index.ts || fail "core_architecture: src/index.ts must export TaxTinRequirement"
+if grep -Eq '@Check|Check\(' src/entity/country.base.ts; then
+  fail "core_architecture: CountryBase declares no CHECK constraint; the backend owns its constraints"
+fi
 fixtures=$(mktemp -d)
 trap 'rm -rf "$fixtures"' EXIT
 # The published README describes the forbidden areas and shows imports, so
