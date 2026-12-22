@@ -38,13 +38,13 @@ export class ListedRouteCacheService {
 
   cacheKey(req: Omit<RequestLine, 'headers'>): string {
     const method = req.method === 'HEAD' ? 'GET' : req.method;
-    return method + ' ' + requestPath(req.url);
+    return method + ' ' + requestPath(req.url as string);
   }
 
   isCacheable(req: RequestLine): boolean {
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
     if ((req.headers.authorization ?? '').trim() !== '') return false;
-    const path = requestPath(req.url);
+    const path = requestPath(req.url as string);
     if (path === '/') return false;
     return this.allowlist.isLocallyFilledPath(path);
   }

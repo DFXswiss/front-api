@@ -98,6 +98,17 @@ node -e '
   process.exit(ok ? 0 : 1);
 ' "$guard_cfg" || fail "pr_guard: lifecycle.enabled true, lifecycle.auto_ready false and workflow_approval.enabled false expected"
 grep -Fq '".github/workflows/test.yml"' "$guard_cfg" || fail "pr_guard: test workflow missing"
+# The Hub of agent.dfx.swiss dispatches exactly lifecycle.light_workflows after a
+# defect-free Review 1 (the job of the retired gate): test.yml and no other, and
+# each listed file declares workflow_dispatch with the inputs pr and head.
+light_list=$(node -e '
+  const cfg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  process.stdout.write(JSON.stringify((cfg.lifecycle && cfg.lifecycle.light_workflows) || null));
+' "$guard_cfg") || fail "pr_guard: could not read lifecycle.light_workflows"
+[ "$light_list" = '[".github/workflows/test.yml"]' ] || fail "pr_guard: lifecycle.light_workflows must be exactly [\".github/workflows/test.yml\"], is ${light_list}"
+grep -Fxq '      pr:' "$test_wf" || fail "pr_guard: test.yml must declare the workflow_dispatch input pr (the Hub passes it)"
+grep -Fq 'The Hub dispatches exactly the workflows that `lifecycle.light_workflows` of `.github/pr-guard.json` lists, `.github/workflows/test.yml` and no other, and passes exactly the inputs each declares among `pr`, `head` and `base`.' "$contrib" || fail "pr_guard: CONTRIBUTING must say the Hub dispatches exactly lifecycle.light_workflows"
+grep -Fq 'The Hub dispatches nothing for a fork, for a pull request into another base than `develop`' <<<"$(tr -s '[:space:]' ' ' <"$contrib")" || fail "pr_guard: CONTRIBUTING must name the Hub, not the person, as the one that dispatches nothing for a fork"
 # The canceller is no check to wait for: it must be in
 # lifecycle.ignored_workflows (parsed, not only named somewhere).
 ignored=.github/workflows/cancel-light-test.yml
@@ -280,6 +291,7 @@ while IFS= read -r sentence; do
   grep -Fq -- "$sentence" <<<"$review_flat" || fail "ci_start_rule: REVIEW.md item 2 must state: ${sentence}"
 done <<'SENTENCES'
 - `skipped` and a missing `test` check do not count as green.
+By the CI start rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test` run itself until a Review 1 comment names its current head (a draft also needs the label `ci`).
 Check runs belong to the commit, so its head may already show a `test` check of another run of the same commit; that does not count.
 Green means a real `success` run of `test` on the head as its newest `test` check, dispatched by the Hub of agent.dfx.swiss or started by a person for that head.
 SENTENCES

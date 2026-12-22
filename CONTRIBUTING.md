@@ -134,10 +134,11 @@ workflow of this repository:
      keep their light checks automatically, with no Review 1 comment and no
      label.
    - Second, narrow exception, a fail-closed exception submitted to the owner for confirmation: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds).
-     Such a pull request is not allowed. `Release source branch` is a
-     required check of `staging` and `main`; a skipped job would count as
-     passed and let it through, and no runner-free way keeps it blocked, so
-     the check runs there fail closed. Nothing else runs on it, with one bounded case:
+     Such a pull request is not allowed. No branch of this repository
+     requires a status check today; once an admin applies README.md step 5,
+     `Release source branch` is a required check of `staging` and `main`,
+     and a skipped job would then count as passed and let it through. No
+     runner-free way keeps it blocked, so the check runs there fail closed. Nothing else runs on it, with one bounded case:
      a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job condition of `test`, because GitHub compares strings in expressions without case, and its first step, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test` and `Release source branch`, nothing else: no other run follows.
 
 A Review 1 comment for the head is an issue comment on the pull request by
@@ -159,7 +160,10 @@ request into `develop` whose head is a branch of this repository, and on a
 draft only with the label `ci`, its CI controller dispatches every light
 workflow on the head branch with the inputs `pr` and `head`, as
 `gh workflow run <file> --ref <head branch> -f pr=<number> -f head=<head sha>`
-does. It dispatches nothing for a fork, for a pull request into another base
+does.
+The Hub dispatches exactly the workflows that `lifecycle.light_workflows` of `.github/pr-guard.json` lists, `.github/workflows/test.yml` and no other, and passes exactly the inputs each declares among `pr`, `head` and `base`.
+A person with write access may still start them by hand with `gh workflow run` (below).
+The Hub dispatches nothing for a fork, for a pull request into another base
 than `develop` (the dispatched run's group is its head branch, and only the
 close of a pull request into `develop` uses that group) and for a back-merge
 whose head is `develop`, `staging` or `main` in any case (the run would join
@@ -174,7 +178,7 @@ The claim that a dispatch reaching a moved head fails in its first step holds on
 Changes to workflow files (`.github/workflows/`) therefore need the review of a person before they are merged, also when no CI ran on them.
 Skip instructions in commit messages (`[skip ci]` and the others listed in the canceller limits below) stop the cancellers; such markers must not be used in this repository.
 
-Old branches and required checks: a branch created from `develop` before the light workflow had the inputs `pr` and `head` cannot take a dispatch with them, so the required check `test` does not run on that branch. Its pull request events use the workflows of the merge with `develop` (no run before Review 1).
+Old branches and required checks: a branch created from `develop` before the light workflow had the inputs `pr` and `head` cannot take a dispatch with them, so the intended required check `test` does not run on that branch. Its pull request events use the workflows of the merge with `develop` (no run before Review 1).
 For such a branch the owner's order is to take `develop` into it once (a merge of `develop`), then post Review 1 for the new head.
 
 **How to start CI on a pull request:**
@@ -227,7 +231,7 @@ Each workflow and its decision:
 |---|---|---|
 | `test` (`test.yml`), light | only by the Hub of agent.dfx.swiss (`workflow_dispatch` of the head) or a person, and on the release pull requests | no `pull_request` trigger for ordinary pull requests; `pull_request` only into `staging` and `main`, and its job checks the release head; push to `develop`, `staging`, `main`; no `labeled` trigger |
 | `cancel older test run` (`cancel-light-test.yml`), canceller | on the close of a pull request, and on a push to other branches; its job is always skipped (no runner) | enters the light group so a newer commit or the close cancels the light run (not while a pull request has a merge conflict: GitHub then starts no `pull_request` run; skip instructions and branches created before this rule are further limits, see the canceller) |
-| `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | it is the required check that rejects a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception submitted to the owner for confirmation); an ordinary pull request into `develop` never starts it |
+| `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | it is the check that rejects (a required check once an admin applies README.md step 5; no branch requires a status check today) a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception submitted to the owner for confirmation); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | runs on a push to `develop` or `staging` and by hand; no pull request event |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer run (push or dispatch) replaces a still waiting run, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` fails its branch check, so the workflow is then run again on `staging` |
 | `core publish` (`core-publish.yaml`), deploy | never (push, dispatch) | runs on every push to `main` (no paths filter) and by hand; `build` then `publish`, which publishes the shared core package only when its version is new and refuses every branch except `main`; no group, so every run goes to its end |
@@ -244,11 +248,36 @@ Heavy suites of this repository: `db routes pg`
 database routes (`test/db-routes.pg.test.js`), only by hand. The full-stack E2E of the product runs
 by hand in the public app repository (its CONTRIBUTING.md, "Tests on
 demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
-`workflow_call` if another manual workflow reuses it) only, with a
-branch-keyed group (`concurrency: group: ${{ github.workflow }}-${{ github.ref }}`,
-`cancel-in-progress: true`) and a runner-free canceller like
-`cancel-light-test.yml` (push and `pull_request` closed, one skipped job,
-never a required check name); it is started with
+`workflow_call` if another manual workflow reuses it) only. A suite without a
+canceller, like `db routes pg`, may keep its own group
+`${{ github.workflow }}-${{ github.ref }}`, so only a newer manual run on the
+same ref cancels it. A suite that a push or the close of a pull request should
+cancel gets a runner-free canceller like `cancel-light-test.yml` (push with
+`branches-ignore: [develop, staging, main]` and `pull_request` closed,
+`permissions: {}`, one job skipped by `if: false`, never a required check
+name). Suite and canceller then carry the same literal group with
+`cancel-in-progress: true`:
+
+```yaml
+concurrency:
+  group: heavy-<suite>-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(fromJSON('["develop","staging","main"]'), github.head_ref)) && format('pr:{0}', github.event.pull_request.number) || github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+```
+
+`<suite>` is the suite's own fixed name. The key is the branch: a push to it
+and the close of its pull request cancel a manual run on it. The close of a
+pull request from a fork, or with head `develop`, `staging` or `main` (a
+release pull request), gets the key `pr:<number>` instead, so it never
+cancels a manual run on a branch of the same name. `github.workflow` differs
+between the two workflows, and on a closed pull request `github.ref` is the
+merge ref or, after a merge, the base branch, so neither may be part of the
+key; the branch-only key `${{ github.head_ref || github.ref_name }}` is
+refused. Such a canceller is listed in `test/ci-start-rule.test.js` in
+`CANCELLER_KEYS` (`<file>:<job>`), `HEAVY_CANCELLERS` (canceller file to
+suite file; the test checks that both exist and carry that group),
+`TRIGGER_ALLOWLIST` (its exact triggers) and `EXACT_PERMISSIONS` (`{}`), and
+not in `CANCELLERS`, which maps the cancellers of the light workflows to their
+light group. A suite is started with
 `gh workflow run <file> --ref <branch>` or in Actions → the workflow → Run
 workflow.
 
@@ -341,6 +370,9 @@ Choose automatic checks by the risk of the change, the value of early feedback a
 Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
 manually triggered workflows. Required checks remain required even when run manually.
 
+The measured pushes of `develop`, `staging` and `main` and how to reproduce a total are in
+[docs/ci-runner-budget.md](docs/ci-runner-budget.md).
+
 ### CI runs
 
 Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
@@ -369,13 +401,23 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   by `repository_dispatch`. That starts a run in another repository, outside
   this repository and outside these chains.
 
-Required checks: `test` on `develop`; on `staging` and `main` `test` (the
-run of the release pull request's head) and `Release source branch`. All of
-them are light or control checks; the CI start rule made no required check
-optional. Check runs belong to a commit, not to a pull request: before its
-Review 1 comment an ordinary pull request starts no `test` run itself, but its
-head commit may already show a `test` check, for example a run on another
-branch or pull request with the same commit, and GitHub's required check may
+Required checks: no branch of this repository requires a status check today.
+The rules of `develop`, `staging` and `main` hold only deletion,
+non-fast-forward and pull request rules, no ruleset requires a status check,
+and classic branch protection is off. README.md step 5, once an admin applies
+it, makes only `Release source branch` a required check of `staging` and
+`main`. `test` is intended to be required as well (on `develop`, and on
+`staging` and `main` the run of the release pull request's head), but no
+branch setting requires it yet; `lifecycle.required_checks` of
+`.github/pr-guard.json` names it for the Hub, which is no branch setting. A
+skipped job of a required check counts as passed, which is why `test` and
+`Release source branch` run (fail closed) instead of being skipped. Both are
+light or control checks; the CI start rule made no check optional. Until a
+branch setting requires them, the review (REVIEW.md, item 2) and whoever
+merges enforce them. Check runs belong to a commit, not to a pull request:
+before its Review 1 comment an ordinary pull request starts no `test` run
+itself, but its head commit may already show a `test` check, for example a
+run on another branch or pull request with the same commit, and GitHub may
 then show it green.
 Such a check does not count for the review or the merge: only a `test` run on that head dispatched by the Hub of agent.dfx.swiss or started by a person for that head counts (REVIEW.md, item 2).
 The release pull requests
@@ -417,8 +459,14 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
 - Commits must be GitHub-verified (signed with the author's GitHub-mapped
   identity). Do not rewrite already-pushed commits to re-sign.
 - Open feature pull requests as drafts against `develop`.
-- Squash-and-merge when merging to `develop` — the squash keeps only the PR
-  title.
+- Squash-and-merge when merging to `develop`. GitHub's default squash message
+  of a pull request with several commits holds the PR title and every commit
+  message. A skip instruction in any of them (`[skip ci]`, `[ci skip]`,
+  `[no ci]`, `[skip actions]`, `[actions skip]`, or the trailer
+  `skip-checks: true`) would land in the `develop` commit and skip its push
+  runs (`test`, `front-api DEV`, `Auto Release PR`), so whoever merges removes
+  such markers from the squash message. After the merge, check that these
+  push runs of the merge commit started, and start a missing one by hand.
 - Release PRs (`develop` → `staging` and `staging` → `main`) are created
   automatically by `.github/workflows/auto-release-pr.yaml` — never open them
   manually. They are merged with a merge commit, never squashed or rebased.
@@ -620,7 +668,9 @@ Missing any applicable item = changes requested.
   Forwarding an unknown route does not make it a listed route. Unknown routes are **never named**
   in this repository: they are only the complement of the listed allowlist.
   Forwarded requests have **no** 100ms rule. Do not attach the 100ms budget
-  to the forward path.
+  to the forward path. That concerns the deadline of this process; the 100 ms
+  rule of app.dfx.swiss measures a forwarded call end to end here without
+  cutting it ([docs/100-ms-rule.md](docs/100-ms-rule.md)).
 - The swagger snapshot is an **allowlist** of paths this process serves, not a
   denylist. It is read in the background only to find listed nested paths to
   pre-fill; this process no longer serves it. When the upstream exposes no
@@ -636,6 +686,28 @@ Missing any applicable item = changes requested.
   of a known route exceed 100ms. `REQUEST_TIMEOUT_MS` may only lower
   background outbound waits for cache/swagger refresh, never raise them
   above 100ms. Do not attach that budget to forwarded unknown requests.
+- Every HTTP request and upgrade path passes `applyCanonicalTarget`
+  (`src/http/request-target.ts`, the only caller of `canonicalRequestTarget`
+  on `req.url`) before routing: `FrontServerService.handleRequest` calls it
+  right after the in-flight and drain bookkeeping, `handleUpgrade` as its
+  first step. An unsafe path (not starting with `/`, `//`, a `.` or `..`
+  segment, `%2f`, `%2e` or `%5c` in any case, a backslash, a `#`, a `;`, any
+  other character outside the RFC 3986 path characters `PATH_CHARS` such as a
+  space, `[`, `]` or U+00A0, a `%` not followed by two hex digits) is a local
+  `400` `invalid path` (`rejectInvalidPath`) and is never forwarded; an unsafe
+  upgrade is closed locally and never tunnelled. Unreserved escapes are
+  decoded exactly once; a path that still holds an unreserved escape after
+  that decode is rejected, never decoded again. Routing decisions read the
+  same target that is forwarded; do not route on one form of the path and
+  forward another. Code after that step reads the checked `req.url` and adds
+  no missing-URL fallback (no `?? '/'` outside `splitRequestTarget`, also not
+  in `requestPath`, `isKnownLocalRequest`, `cacheKey` or `isCacheable`).
+- Forwarded requests (`BackendForwardService.proxy` with its retry,
+  `WalletForwardService.proxyWallet` including streamed answers) and
+  tunnelled upgrades (`BackendForwardService.tunnel`) get their headers from
+  `forwardHeaders`: client `X-Forwarded-For`, `X-Real-IP` and `Forwarded` are
+  dropped and `X-Forwarded-For` is the socket address. `CF-Connecting-IP` is
+  passed unchanged.
 - Do not expose internals in responses (SQL credentials, backend hosts, or
   other secrets).
 - Database routes (`src/db-read/`, README.md Database routes) keep the
@@ -690,7 +762,10 @@ prefix row, the method, `Authorization` (absent, empty, whitespace, set), the qu
 and the swagger snapshot, once with every feature off and once with the switch
 `walletLoginMetrics` on through a test fixture (never through the position of an
 environment file). For each row it asserts `isKnownLocalRequest` and the
-real round-trip: a local answer without a backend call, or exactly one forward.
+real round-trip: a local answer without a backend call, exactly one forward,
+or, for a path the path check rejects (the literal swagger template with `{`
+and `}`), a local `400` `invalid path` without a backend call; the encoded
+template `%7Bid%7D` is forwarded.
 `isKnownLocalRequest` is the one predicate that decides local versus forwarded;
 prefix membership or a cache entry alone never makes a request local. A change
 to which requests are answered here updates the expected rule in that file in
@@ -757,13 +832,13 @@ repository cannot meet a point today, the deviations after the list name it.
 - Branch flow: feature branch → `develop` → `staging` → `main`. `develop`
   deploys Develop (DEV) only, `staging` deploys Staging (STG) only, and `main`
   is the branch of Production.
-- Deployments to Develop and Staging are automatic today: no manual step and
-  no approval between a merge and the rollout to the environment of that
-  branch. Planned: a two-key gate for all environments, Develop and Staging
-  included (decided by the owner on 2026-12-12). Production is rolled out only
-  after two valid approvals from whitelisted keys (decided by the owner on
-  2026-12-14); a merge into `main` is not the production rollout (Production
-  rollout, below).
+- Deployments to Develop and Staging are automatic: no manual step and no
+  approval between a merge and the rollout to the environment of that branch.
+  There is no two-key gate and no other approval for Develop and Staging, and
+  none is planned (decided by the owner on 2026-12-15). Production is rolled
+  out only after two valid approvals from whitelisted keys (decided by the
+  owner on 2026-12-14); a merge into `main` is not the production rollout
+  (Production rollout, below).
 - The release pull requests `develop` → `staging` and `staging` → `main` are
   opened only by the repository's release automation, never by hand and never
   by an AI agent, also not through the API.
@@ -1068,8 +1143,8 @@ Every pull request targets `develop`. The release path is `develop` -> `staging`
 Each push to one of these branches publishes the image of its environment
 only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
 with the git SHA) and notifies the deployment environment, with no manual
-step in between. For Develop and Staging that is the whole release today
-(planned: a two-key gate for all environments); for Production it is not
+step in between. For Develop and Staging that is the whole release, with no
+approval (decided by the owner on 2026-12-15); for Production it is not
 (see Production rollout below). Host names of the environments follow
 `<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
 names no host.
@@ -1083,7 +1158,9 @@ Deviations of today's state from this flow, outside this repository's files:
 - Each image workflow notifies the deployment environment only while
   `DISPATCH_TOKEN` and `DISPATCH_REPO` are set; otherwise it ends green with a
   warning. A published tag therefore does not show that an environment runs
-  it, and `/version` reports a fixed `commit` value, not the build. A test on
+  it. The proof is the running process: `/version` reports the build commit
+  as `commit` (from `GIT_COMMIT`, set by the image workflows), and the image
+  carries it as the label `org.opencontainers.image.revision`. A test on
   Develop or Staging counts as passed for a commit only with proof that the
   environment ran that commit.
 - The image workflows can also be started by hand (`workflow_dispatch`); only
@@ -1105,10 +1182,10 @@ whitelisted keys (decided by the owner on 2026-12-14). Nothing requires the
 two approvals to come from two different devices or two different persons. A
 merge into `main` by a person is not the production rollout.
 
-Today Develop and Staging deploy automatically from `develop` and `staging`,
-without an approval. Planned: Develop and Staging also need two key
-approvals; a two-key gate for all environments is designed and built in a
-task of its own (decided by the owner on 2026-12-12).
+Develop and Staging deploy automatically from `develop` and `staging`, without
+an approval; the two approvals apply to Production only (decided by the owner
+on 2026-12-15, replacing the plan of 2026-12-12 for a two-key gate in all
+environments).
 
 - `front-api PRD` (`.github/workflows/front-api-prd.yaml`) only publishes the
   image `:latest` with the git SHA. Publishing `:latest` is no production
