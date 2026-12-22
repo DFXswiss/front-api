@@ -367,6 +367,9 @@ Choose automatic checks by the risk of the change, the value of early feedback a
 Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
 manually triggered workflows. Required checks remain required even when run manually.
 
+The measured pushes of `develop`, `staging` and `main` and how to reproduce a total are in
+[docs/ci-runner-budget.md](docs/ci-runner-budget.md).
+
 ### CI runs
 
 Every workflow runs on GitHub-hosted runners (`ubuntu-latest`, and
