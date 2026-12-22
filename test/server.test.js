@@ -160,6 +160,7 @@ async function walletStreamChecks(frontPort) {
   const state = { ended: false, closedByClient: false, hits: 0 };
   const sse = http.createServer((req, res) => {
     state.hits += 1;
+    state.headers = req.headers;
     const mode = new URL(req.url, 'http://x').searchParams.get('mode');
     res.writeHead(200, {
       'content-type': 'text/event-stream',
@@ -194,18 +195,29 @@ async function walletStreamChecks(frontPort) {
   console.error = (...args) => {
     out.push(args.join(' '));
   };
-  const open = (mode) =>
+  const open = (mode, headers) =>
     new Promise((resolve, reject) => {
       const t0 = Date.now();
-      const r = http.get({ hostname: '127.0.0.1', port: frontPort, path: '/v1/wallet/events?mode=' + mode }, (res) => {
+      const r = http.get({ hostname: '127.0.0.1', port: frontPort, path: '/v1/wallet/events?mode=' + mode, headers }, (res) => {
         resolve({ req: r, res, t0, headersAt: Date.now() - t0 });
       });
       r.on('error', reject);
     });
   try {
-    // ok: head and first chunk arrive before the upstream ends
-    let got = await open('ok');
+    // ok: head and first chunk arrive before the upstream ends; the streamed
+    // forward also gets its headers from forwardHeaders (forwarded_for).
+    let got = await open('ok', {
+      'x-forwarded-for': '198.51.100.1',
+      'x-real-ip': '198.51.100.2',
+      forwarded: 'for=198.51.100.3',
+      'cf-connecting-ip': '203.0.113.7',
+    });
     if (got.res.statusCode !== 200) fail('wallet_stream: status');
+    if (state.headers['x-forwarded-for'] !== '127.0.0.1') fail('forwarded_for: wallet stream X-Forwarded-For from socket');
+    if (state.headers['x-real-ip'] !== undefined || state.headers.forwarded !== undefined) {
+      fail('forwarded_for: wallet stream X-Real-IP / Forwarded removed');
+    }
+    if (state.headers['cf-connecting-ip'] !== '203.0.113.7') fail('forwarded_for: wallet stream CF-Connecting-IP unchanged');
     if (got.res.headers['content-type'] !== 'text/event-stream') fail('wallet_stream: content-type');
     if (got.res.headers['x-accel-buffering'] !== 'no') fail('wallet_stream: x-accel-buffering');
     if (got.res.headers['cache-control'] !== 'no-cache') fail('wallet_stream: cache-control');
@@ -598,6 +610,7 @@ function jsonHandler(routes, seen) {
           body: Buffer.concat(chunks).toString('utf8'),
           contentType: req.headers['content-type'] ?? '',
           authorization: req.headers.authorization ?? '',
+          headers: req.headers,
         });
       }
       const hit = routes[p];
@@ -738,6 +751,13 @@ async function main() {
     UPSTREAM_STALE_MS,
     checkUpstream,
     checkUpstreams,
+    isSafePath,
+    applyCanonicalTarget,
+    decodeUnreservedEscapes,
+    hasUnreservedEscape,
+    canonicalRequestTarget,
+    rejectInvalidPath,
+    forwardHeaders,
   } = s;
 
   if (maybeExitAfterBoot() !== false) fail('maybeExitAfterBoot off');
@@ -773,7 +793,7 @@ async function main() {
   if (isServedPath('/swagger-json')) fail('isServedPath swagger-json must be removed');
   if (isServedPath('/v1/app')) fail('isServedPath /v1/app must be removed');
   if (isServedPath('/v1/other')) fail('isServedPath outside allowlist');
-  if (!isServedPath('/v1/asset') || !isServedPath(undefined)) fail('isServedPath');
+  if (!isServedPath('/v1/asset') || !isServedPath('/')) fail('isServedPath');
   if (!isServedPath('/v1/asset/1')) fail('isServedPath nested asset');
   if (!isServedPath('/v1/setting/infoBanner')) fail('isServedPath nested setting');
   if (!isServedPath('/v1/statistic/status')) fail('isServedPath nested statistic status');
@@ -803,14 +823,13 @@ async function main() {
   if (!isKnownLocalRequest({ method: 'GET', url: '/v1/statistic/status', headers: {} })) fail('known statistic status');
   if (!isKnownLocalRequest({ method: 'HEAD', url: '/v1/statistic/status', headers: {} })) fail('known statistic status HEAD');
   if (!DERIVED_GET_PATHS.includes('/v1/statistic/status')) fail('statistic status is a derived listed path');
-  if (!isLocallyFilledPath(undefined)) fail('isLocallyFilledPath undefined is GET /');
+  if (!isLocallyFilledPath('/')) fail('isLocallyFilledPath GET /');
   if (isLocallyFilledPath('/v1/other')) fail('isLocallyFilledPath outside scope');
 
   if (!isCacheable({ method: 'GET', url: '/v1/asset', headers: {} })) fail('cache GET');
   if (isCacheable({ method: 'GET', url: '/v1/asset/1', headers: {} })) fail('nested path without swagger snapshot is not cacheable');
   if (isCacheable({ method: 'GET', url: '/', headers: {} })) fail('GET / is not JSON cache');
   if (isCacheable({ method: 'HEAD', url: '/', headers: {} })) fail('HEAD / is not JSON cache');
-  if (isCacheable({ method: 'GET', url: undefined, headers: {} })) fail('undefined url GET / not cacheable');
   if (!isCacheable({ method: 'HEAD', url: '/v1/asset', headers: {} })) fail('cache HEAD asset');
   if (!isCacheable({ method: 'GET', url: '/version', headers: {} })) fail('cache version');
   if (isCacheable({ method: 'PUT', url: '/v1/asset', headers: {} })) fail('cache PUT');
@@ -821,8 +840,6 @@ async function main() {
   if (cacheKey({ method: 'GET', url: '/a' }) !== 'GET /a') fail('cacheKey');
   if (cacheKey({ method: 'HEAD', url: '/v1/asset' }) !== 'GET /v1/asset') fail('cacheKey HEAD shares GET');
   if (cacheKey({ method: 'GET', url: '/v1/asset?x=1' }) !== 'GET /v1/asset') fail('cacheKey query');
-  if (cacheKey({ method: 'GET', url: undefined }) !== 'GET /') fail('cacheKey empty');
-
   // version_commit: /version reports the build commit from GIT_COMMIT, and
   // null for anything that is not a full 40-hex commit.
   if (COMMIT !== TEST_COMMIT) fail('version_commit: COMMIT must come from GIT_COMMIT');
@@ -834,6 +851,126 @@ async function main() {
   for (const bad of [undefined, null, '', 'front-api', TEST_COMMIT.slice(1), TEST_COMMIT + '0', TEST_COMMIT.toUpperCase(), 42]) {
     if (commitFrom(bad) !== null) fail('version_commit: ' + String(bad) + ' must give null');
   }
+
+  // path_canonical: unsafe paths are rejected, the rest is routed on the
+  // forwarded target (src/http/request-target.ts).
+  for (const unsafe of [
+    'http://evil/v1/wallet/config',
+    '*',
+    '',
+    '//v1/wallet/config',
+    '/v1//wallet/config',
+    '/v1/wallet/../asset',
+    '/v1/asset/../wallet/config',
+    '/v1/./wallet/config',
+    '/v1/asset/..',
+    '/v1/asset/.',
+    '/v1%2fwallet/config',
+    '/v1%2Fwallet/config',
+    '/v1/%2e%2e/wallet/config',
+    '/v1/%2E./wallet/config',
+    '/v1%5cwallet/config',
+    '/v1%5Cwallet/config',
+    '/v1\\wallet/config',
+    '/v1/%%377allet/config',
+    '/v1/%%361sset',
+    '/v1/%%32fwallet/config',
+    '/v1/%7%37allet/config',
+    '/v1/%wallet/config',
+    '/v1/wallet%',
+    '/v1/wallet%4',
+    '/v1/%zzwallet',
+    '/v1/wallet#x',
+    '/v1/wallet#',
+    '/v1/%77allet#',
+    '/v1/asset#',
+    '/v1/wallet;x',
+    '/v1/wallet;',
+    '/v1/%77allet;x',
+    '/v1/asset;',
+    '/v1/wallet x',
+    '/v1/wallet ',
+    '/v1/wallet\t',
+    '/v1/wallet ',
+    '/v1/asset ',
+    '/v1/wallet[x]',
+    '/v1/wallet]',
+    '/v1/wallet|x',
+    '/v1/wallet"',
+    '/v1/walletä',
+  ]) {
+    if (isSafePath(unsafe)) fail('path_canonical: unsafe path accepted: ' + unsafe);
+    if (canonicalRequestTarget(unsafe) !== null) fail('path_canonical: unsafe target accepted: ' + unsafe);
+  }
+  for (const safe of [
+    '/',
+    '/v1/asset',
+    '/v1/wallet',
+    '/v1/wallet/',
+    '/v1/asset/x.json',
+    '/v1/asset/..x',
+    '/v1/asset/.x',
+    "/v1/a-b_c.d~e!f$g&h'i(j)k*l+m,n=o:p@q",
+    '/v1/a%20b%23c%3Bd',
+  ]) {
+    if (!isSafePath(safe)) fail('path_canonical: safe path rejected: ' + safe);
+    if (canonicalRequestTarget(safe) !== safe) fail('path_canonical: safe path changed: ' + safe);
+  }
+  if (canonicalRequestTarget('/v1/%%32fwallet/config') !== null) fail('path_canonical: decoding must not build %2f');
+  if (canonicalRequestTarget('/v1/%%32e%%32e/wallet') !== null) fail('path_canonical: decoding must not build %2e');
+  if (canonicalRequestTarget('/v1/%%377allet/config') !== null) fail('path_canonical: decoding must not build %77 (wallet)');
+  if (canonicalRequestTarget('/v1/%%361sset') !== null) fail('path_canonical: decoding must not build %61 (listed asset)');
+  if (canonicalRequestTarget('/v1/%2577allet/config') !== '/v1/%2577allet/config') {
+    fail('path_canonical: an escaped % stays escaped and is not decoded a second time');
+  }
+  if (!hasUnreservedEscape('/v1/%77allet') || !hasUnreservedEscape('/v1/%7e')) fail('path_canonical: unreserved escape left is detected');
+  if (hasUnreservedEscape('/v1/wallet') || hasUnreservedEscape('/v1/a%20b%25')) fail('path_canonical: reserved escapes are not unreserved');
+  if (canonicalRequestTarget(undefined) !== '/') fail('path_canonical: missing url is /');
+  if (canonicalRequestTarget('/v1/%77allet/config') !== '/v1/wallet/config') fail('path_canonical: unreserved escape decoded');
+  if (canonicalRequestTarget('/v1/%61sset') !== '/v1/asset') fail('path_canonical: unreserved escape decoded to a listed path');
+  if (canonicalRequestTarget('/V1/wallet/config') !== '/V1/wallet/config') fail('path_canonical: case kept');
+  if (decodeUnreservedEscapes('/a%20b%7E%2x%41') !== '/a%20b~%2xA') fail('path_canonical: only unreserved escapes decoded');
+  const keptQuery = '/v1/asset?next=%2Fa%2E%5C..//b&c=%77';
+  if (canonicalRequestTarget(keptQuery) !== keptQuery) fail('path_canonical: query string must stay unchanged');
+  if (canonicalRequestTarget('/v1/%77allet?x=%77') !== '/v1/wallet?x=%77') fail('path_canonical: query string not decoded');
+  if (canonicalRequestTarget('/v1/../x?y=1') !== null) fail('path_canonical: path before query is checked');
+  const noUrlTarget = { url: undefined };
+  if (!applyCanonicalTarget(noUrlTarget) || noUrlTarget.url !== '/') fail('path_canonical: missing url becomes the checked target /');
+  const encodedTarget = { url: '/v1/%77allet?x=%77' };
+  if (!applyCanonicalTarget(encodedTarget) || encodedTarget.url !== '/v1/wallet?x=%77') {
+    fail('path_canonical: req.url becomes the canonical target');
+  }
+  const unsafeTarget = { url: '/v1/../wallet' };
+  if (applyCanonicalTarget(unsafeTarget) || unsafeTarget.url !== '/v1/../wallet') {
+    fail('path_canonical: an unsafe target is rejected and left unchanged');
+  }
+  const badPathRes = fakeRes();
+  rejectInvalidPath(badPathRes);
+  if (badPathRes.status !== 400) fail('path_canonical: 400 status');
+  if (badPathRes.headers['content-type'].indexOf('application/json') < 0) fail('path_canonical: 400 is JSON');
+  if (badPathRes.headers['x-front-api'] !== 'local') fail('path_canonical: 400 is local');
+  const badPathBody = JSON.parse(String(badPathRes.body));
+  if (badPathBody.statusCode !== 400 || badPathBody.message !== 'invalid path') fail('path_canonical: 400 body');
+
+  // forwarded_for: client forwarding headers are replaced by the socket address.
+  const fwdIn = {
+    'x-forwarded-for': '198.51.100.1',
+    'x-real-ip': '198.51.100.2',
+    forwarded: 'for=198.51.100.3',
+    'cf-connecting-ip': '203.0.113.7',
+    accept: 'application/json',
+    host: 'client.example',
+  };
+  const fwd = forwardHeaders({ headers: fwdIn, socket: { remoteAddress: '192.0.2.9' } }, 'upstream:1');
+  if (fwd['x-forwarded-for'] !== '192.0.2.9') fail('forwarded_for: X-Forwarded-For from socket');
+  if (fwd['x-real-ip'] !== undefined || fwd.forwarded !== undefined) fail('forwarded_for: X-Real-IP / Forwarded removed');
+  if (fwd['cf-connecting-ip'] !== '203.0.113.7') fail('forwarded_for: CF-Connecting-IP unchanged');
+  if (fwd.host !== 'upstream:1' || fwd.accept !== 'application/json') fail('forwarded_for: other headers kept');
+  if (fwdIn['x-forwarded-for'] !== '198.51.100.1') fail('forwarded_for: request headers must not be mutated');
+  const fwdNoSocket = forwardHeaders({ headers: fwdIn }, 'upstream:1');
+  if (fwdNoSocket['x-forwarded-for'] !== undefined) fail('forwarded_for: no socket means no client X-Forwarded-For');
+  const fwdNoAddress = forwardHeaders({ headers: {}, socket: {} }, 'upstream:1');
+  if ('x-forwarded-for' in fwdNoAddress) fail('forwarded_for: unknown socket address is not set');
 
   // upstream_status: /version reports each upstream from the last background
   // probe; the /version request itself never waits on an upstream.
@@ -853,13 +990,31 @@ async function main() {
           res.end('{}');
           return;
         }
+        if (versionReply === 'slow') {
+          // Answers only after the probe's deadline (REQUEST_TIMEOUT_MS) has passed.
+          setTimeout(() => {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end('{"commit":"late","startedAt":"late"}');
+          }, REQUEST_TIMEOUT_MS + 100);
+          return;
+        }
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(versionReply === '' ? '' : JSON.stringify(versionReply));
       },
     }),
   );
   const versionStubUrl = 'http://127.0.0.1:' + (await listen(versionStub));
-  await checkUpstream({ name: 'backend', url: versionStubUrl });
+  // The probe keeps the suite's 50 ms deadline (REQUEST_TIMEOUT_MS). On a busy
+  // runner a single probe can miss it, and then the upstream rightly stays down
+  // (the slow case below pins that). So probe until one succeeds, at most
+  // UPSTREAM_PROBE_ATTEMPTS times, and check the state after that successful probe.
+  const UPSTREAM_PROBE_ATTEMPTS = 20;
+  let upstreamProbes = 0;
+  while (!upstreamSeen.has('backend') && upstreamProbes < UPSTREAM_PROBE_ATTEMPTS) {
+    await checkUpstream({ name: 'backend', url: versionStubUrl });
+    upstreamProbes += 1;
+  }
+  if (!upstreamSeen.has('backend')) fail('upstream_status: no probe of ' + UPSTREAM_PROBE_ATTEMPTS + ' succeeded');
   const upNow = localVersion().upstreams.backend;
   if (upNow.status !== 'up' || upNow.commit !== 'backend-sha' || upNow.startedAt !== '2026-01-01T00:00:00.000Z') {
     fail('upstream_status after a successful probe must be up');
@@ -874,6 +1029,9 @@ async function main() {
   if (upstreamSeen.has('non200')) fail('upstream_status non-200 must not count as seen');
   await checkUpstream({ name: 'refused', url: 'http://127.0.0.1:9' });
   if (upstreamSeen.has('refused')) fail('upstream_status error must not count as seen');
+  versionReply = 'slow';
+  await checkUpstream({ name: 'slow', url: versionStubUrl });
+  if (upstreamSeen.has('slow')) fail('upstream_status: an answer after the deadline must not count as seen');
   versionReply = { commit: 1, startedAt: ['x'] };
   await checkUpstream({ name: 'typed', url: versionStubUrl });
   if (upstreamSeen.get('typed').commit !== null || upstreamSeen.get('typed').startedAt !== null) {
@@ -1015,6 +1173,8 @@ async function main() {
     if (isWalletPath('/v1/walletfoo')) fail('isWalletPath prefix boundary');
     if (isWalletPath('/v1/asset')) fail('isWalletPath /v1/asset');
     if (isWalletPath('/v1/other')) fail('isWalletPath /v1/other');
+    if (!isWalletPath('/V1/Wallet/config')) fail('isWalletPath must match case-insensitively');
+    if (!isWalletPath('/V1/WALLET')) fail('isWalletPath root case-insensitive');
 
     let got;
     const walletHits = [];
@@ -1031,6 +1191,7 @@ async function main() {
           method: req.method,
           url: req.url,
           body: Buffer.concat(chunks).toString('utf8'),
+          headers: req.headers,
         });
         res.writeHead(201, { 'content-type': 'application/json' });
         res.end('{"ok":true}');
@@ -1055,6 +1216,84 @@ async function main() {
         fail('wallet forward request');
       }
       if (seen.some((row) => String(row.path).startsWith('/v1/wallet'))) fail('wallet must not hit backend');
+
+      // path_canonical: each measured bypass is a local 400 and reaches no upstream.
+      for (const target of [
+        '/v1/wallet/../asset',
+        '/v1/asset/../wallet/config',
+        '/v1/./wallet/config',
+        '/v1%2fwallet/config',
+        '/v1%2Fwallet/config',
+        '/v1/%2e%2e/wallet/config',
+        '/v1/%2E%2E/wallet/config',
+        '/v1%5cwallet/config',
+        '/v1%5Cwallet/config',
+        '/v1\\wallet/config',
+        '//v1/wallet/config',
+        '/v1//wallet/config',
+        'http://evil/v1/wallet/config',
+        '/v1/%%32fwallet/config',
+        '/v1/%%377allet/config',
+        '/v1/%%361sset',
+        '/v1/%wallet/config',
+        '/v1/wallet#x',
+        '/v1/%77allet#',
+        '/v1/asset#',
+        '/v1/wallet;x',
+        '/v1/asset;',
+      ]) {
+        const walletBefore = walletHits.length;
+        const backendBefore = seen.length;
+        for (const method of ['GET', 'POST']) {
+          const body = method === 'POST' ? { a: 1 } : undefined;
+          got = await request(port, method, target, body);
+          if (got.status !== 400) fail('path_canonical: ' + method + ' ' + target + ' must be 400, got ' + got.status);
+          if (got.headers['x-front-api'] !== 'local') fail('path_canonical: 400 is local for ' + target);
+          if (got.body.indexOf('invalid path') < 0) fail('path_canonical: 400 body for ' + target);
+        }
+        if (walletHits.length !== walletBefore) fail('path_canonical: ' + target + ' reached wallet-api');
+        if (seen.length !== backendBefore) fail('path_canonical: ' + target + ' reached the backend');
+      }
+      got = await request(port, 'HEAD', '/v1/asset/../wallet/config');
+      if (got.status !== 400 || got.body !== '') fail('path_canonical: HEAD 400 has an empty body');
+
+      // path_canonical: routing decides on the forwarded path.
+      const backendBeforeCanonical = seen.length;
+      got = await request(port, 'GET', '/V1/wallet/config', undefined, undefined, 0);
+      if (got.status !== 201 || walletHits[walletHits.length - 1].url !== '/V1/wallet/config') {
+        fail('path_canonical: /V1/wallet goes to wallet-api with its path unchanged');
+      }
+      got = await request(port, 'GET', '/v1/%77allet/config', undefined, undefined, 0);
+      if (got.status !== 201 || walletHits[walletHits.length - 1].url !== '/v1/wallet/config') {
+        fail('path_canonical: /v1/%77allet goes to wallet-api as /v1/wallet');
+      }
+      const walletQuery = '/v1/wallet/config?next=%2Fa%2E%5C..//b&c=%77';
+      got = await request(port, 'GET', walletQuery, undefined, undefined, 0);
+      if (got.status !== 201 || walletHits[walletHits.length - 1].url !== walletQuery) {
+        fail('path_canonical: wallet query string must pass unchanged');
+      }
+      if (seen.length !== backendBeforeCanonical) fail('path_canonical: wallet paths must not reach the backend');
+
+      // forwarded_for: wallet-api sees the socket address, not the client claim.
+      got = await request(
+        port,
+        'POST',
+        '/v1/wallet/register/begin',
+        { a: 2 },
+        {
+          'x-forwarded-for': '198.51.100.1',
+          'x-real-ip': '198.51.100.2',
+          forwarded: 'for=198.51.100.3',
+          'cf-connecting-ip': '203.0.113.7',
+        },
+        0,
+      );
+      const walletFwd = walletHits[walletHits.length - 1].headers;
+      if (walletFwd['x-forwarded-for'] !== '127.0.0.1') fail('forwarded_for: wallet X-Forwarded-For from socket');
+      if (walletFwd['x-real-ip'] !== undefined || walletFwd.forwarded !== undefined) {
+        fail('forwarded_for: wallet X-Real-IP / Forwarded removed');
+      }
+      if (walletFwd['cf-connecting-ip'] !== '203.0.113.7') fail('forwarded_for: wallet CF-Connecting-IP unchanged');
 
       delete process.env.WALLET_API_URL;
       got = await request(port, 'GET', '/v1/wallet/health');
@@ -1199,16 +1438,6 @@ async function main() {
     livePipe.headers = { host: '127.0.0.1' };
     const liveRes = fakeRes();
     proxy(livePipe, liveRes);
-    const noUrlProxy = new Readable({
-      read() {
-        this.push(null);
-      },
-    });
-    noUrlProxy.method = 'GET';
-    noUrlProxy.url = undefined;
-    noUrlProxy.headers = { host: '127.0.0.1' };
-    const noUrlProxyRes = fakeRes();
-    proxy(noUrlProxy, noUrlProxyRes);
     const raced = fakeRes();
     const racedReq = new Readable({
       read() {
@@ -1246,6 +1475,34 @@ async function main() {
     if (got.status !== 200 || got.body.indexOf('other') < 0) fail('unknown_forward put body');
     got = await request(port, 'GET', '/v1/other', undefined, undefined, 0);
     if (got.status !== 200 || got.body.indexOf('other') < 0) fail('unknown_forward get body');
+    const otherQuery = '/v1/other?next=%2Fa%2E%5C..//b&c=%77';
+    got = await request(port, 'GET', otherQuery, undefined, undefined, 0);
+    if (got.status !== 200 || seen[seen.length - 1].url !== otherQuery) {
+      fail('path_canonical: backend query string must pass unchanged');
+    }
+    got = await request(port, 'GET', '/v1/%6fther', undefined, undefined, 0);
+    if (got.status !== 200 || seen[seen.length - 1].url !== '/v1/other') {
+      fail('path_canonical: backend receives the canonical path routing decided on');
+    }
+    got = await request(
+      port,
+      'PUT',
+      '/v1/other',
+      { n: 2 },
+      {
+        'x-forwarded-for': '198.51.100.1',
+        'x-real-ip': '198.51.100.2',
+        forwarded: 'for=198.51.100.3',
+        'cf-connecting-ip': '203.0.113.7',
+      },
+      0,
+    );
+    const backendFwd = seen[seen.length - 1].headers;
+    if (backendFwd['x-forwarded-for'] !== '127.0.0.1') fail('forwarded_for: backend X-Forwarded-For from socket');
+    if (backendFwd['x-real-ip'] !== undefined || backendFwd.forwarded !== undefined) {
+      fail('forwarded_for: backend X-Real-IP / Forwarded removed');
+    }
+    if (backendFwd['cf-connecting-ip'] !== '203.0.113.7') fail('forwarded_for: backend CF-Connecting-IP unchanged');
     const assetIdBackendRequests = seen.filter((row) => row.method === 'GET' && row.path === '/v1/asset/1').length;
     got = await request(port, 'GET', '/v1/asset/1', undefined, undefined, 0);
     if (got.body.indexOf('not served') >= 0 || got.headers['x-front-api'] === 'local') {
@@ -1395,6 +1652,71 @@ async function main() {
     if (!listedUp.destroyed) fail('listed upgrade must close locally');
     if (seen.length !== listedUpConnects) fail('listed upgrade must not reach the backend');
 
+    // path_canonical: an upgrade routes on the same checked target as a request.
+    for (const unsafeUpUrl of [
+      '/v1/../socket',
+      '/socket%2f..',
+      '//socket',
+      '/v1/%%377allet/config',
+      '/v1/%%361sset',
+      '/v1/%%32fwallet/config',
+      '/v1/wallet#x',
+      '/v1/%77allet#',
+      '/v1/asset#',
+      '/v1/wallet;x',
+      '/v1/asset;',
+      '/v1/wallet x',
+      '/v1/wallet ',
+      '/v1/wallet[x]',
+    ]) {
+      const unsafeUp = new net.Socket();
+      const unsafeUpConnects = seen.length;
+      server.emit('upgrade', { method: 'GET', url: unsafeUpUrl, httpVersion: '1.1', headers: {} }, unsafeUp, Buffer.alloc(0));
+      await sleep(40);
+      if (!unsafeUp.destroyed) fail('path_canonical: unsafe upgrade must close locally: ' + unsafeUpUrl);
+      if (seen.length !== unsafeUpConnects) fail('path_canonical: unsafe upgrade must not reach the backend: ' + unsafeUpUrl);
+    }
+    const encodedListedUp = new net.Socket();
+    const encodedListedUpConnects = seen.length;
+    server.emit('upgrade', { method: 'GET', url: '/v1/%61sset', httpVersion: '1.1', headers: {} }, encodedListedUp, Buffer.alloc(0));
+    await sleep(40);
+    if (!encodedListedUp.destroyed) fail('path_canonical: encoded listed upgrade must close locally');
+    if (seen.length !== encodedListedUpConnects) fail('path_canonical: encoded listed upgrade must not reach the backend');
+
+    // forwarded_for: a tunnelled upgrade gets its headers from forwardHeaders,
+    // so the backend sees the socket address and none of the client claims.
+    const fwdUp = new net.Socket();
+    server.emit(
+      'upgrade',
+      {
+        method: 'GET',
+        url: '/socket?forwarded_for=1',
+        httpVersion: '1.1',
+        headers: {
+          'x-forwarded-for': '198.51.100.1',
+          'x-real-ip': '198.51.100.2',
+          forwarded: 'for=198.51.100.3',
+          'cf-connecting-ip': '203.0.113.7',
+        },
+        socket: { remoteAddress: '192.0.2.44' },
+      },
+      fwdUp,
+      Buffer.alloc(0),
+    );
+    await sleep(60);
+    const fwdUpRow = seen.find((row) => row.url === '/socket?forwarded_for=1');
+    if (!fwdUpRow) {
+      fail('forwarded_for: upgrade must be tunnelled to the backend');
+    } else {
+      if (fwdUpRow.headers['x-forwarded-for'] !== '192.0.2.44') fail('forwarded_for: upgrade X-Forwarded-For from socket');
+      if (fwdUpRow.headers['x-real-ip'] !== undefined || fwdUpRow.headers.forwarded !== undefined) {
+        fail('forwarded_for: upgrade X-Real-IP / Forwarded removed');
+      }
+      if (fwdUpRow.headers['cf-connecting-ip'] !== '203.0.113.7') fail('forwarded_for: upgrade CF-Connecting-IP unchanged');
+    }
+    fwdUp.destroy();
+    await sleep(20);
+
     const upClient = new net.Socket();
     server.emit(
       'upgrade',
@@ -1428,10 +1750,11 @@ async function main() {
     const sent = fakeRes();
     sent.headersSent = true;
     rejectUnserved(sent);
-    // A request line without a URL reads as `/`: known, and answered with the
-    // local 302. Node's HTTP parser always sets a URL, so this is checked on
-    // the predicate and the writer, not through the server.
-    if (!isKnownLocalRequest({ method: 'GET', url: undefined, headers: {} })) fail('request without url must read as GET /');
+    // A request line without a URL reads as `/` (applyCanonicalTarget, checked
+    // above): known, and answered with the local 302. Node's HTTP parser always
+    // sets a URL, so this is checked on the predicate and the writer, not
+    // through the server.
+    if (!isKnownLocalRequest({ method: 'GET', url: '/', headers: {} })) fail('request without url must read as GET /');
     const noUrl = fakeRes();
     s.listedRouteController.redirectToSwagger(noUrl);
     if (noUrl.status !== 302 || noUrl.headers.location !== 'swagger') fail('GET / writer must 302 to swagger');
@@ -1480,6 +1803,10 @@ async function main() {
     got = await request(port, 'HEAD', '/v1/asset');
     if (got.status !== 200 || got.headers['x-front-api'] !== 'hit') fail('HEAD must share GET cache');
     if (got.body !== '') fail('HEAD cache hit must have empty body');
+    got = await request(port, 'GET', '/v1/%61sset');
+    if (got.status !== 200 || got.headers['x-front-api'] !== 'hit') {
+      fail('path_canonical: an escaped listed path is routed on its canonical form');
+    }
     got = await request(port, 'GET', '/v1/asset');
     if (got.status !== 200 || got.body.indexOf('BTC') < 0) fail('ttl_expire: prime');
     got = await request(port, 'GET', '/v1/asset');

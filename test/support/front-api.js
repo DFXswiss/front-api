@@ -18,6 +18,7 @@ function dist(rel) {
 const config = dist('config/config.js');
 const features = dist('feature/features.js');
 const response = dist('http/response.js');
+const requestTarget = dist('http/request-target.js');
 const allowlist = dist('listed-route/allowlist.js');
 const dataSourceModule = dist('db-read/data-source.js');
 const upstreamClient = dist('upstream/upstream-client.js');
@@ -78,6 +79,13 @@ async function loadFrontApi(options) {
     refreshCache: refresh.refreshCache.bind(refresh),
     cacheRefreshPaths: refresh.cacheRefreshPaths.bind(refresh),
     rejectUnserved: response.rejectUnserved,
+    isSafePath: requestTarget.isSafePath,
+    decodeUnreservedEscapes: requestTarget.decodeUnreservedEscapes,
+    hasUnreservedEscape: requestTarget.hasUnreservedEscape,
+    canonicalRequestTarget: requestTarget.canonicalRequestTarget,
+    applyCanonicalTarget: requestTarget.applyCanonicalTarget,
+    rejectInvalidPath: requestTarget.rejectInvalidPath,
+    forwardHeaders: requestTarget.forwardHeaders,
     proxy: forward.proxy.bind(forward),
     isWalletPath: wallet.isWalletPath,
     proxyWallet: walletForward.proxyWallet.bind(walletForward),

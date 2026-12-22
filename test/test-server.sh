@@ -24,6 +24,8 @@
 #   known miss is 503 not served                     known_local
 #   nested path not fillable here is forwarded       nested_unfillable_forward
 #   method x Authorization x query x path x swagger table  routing_matrix
+#   unsafe path → 400; route on the forwarded path   path_canonical
+#   X-Forwarded-For from the socket, client copy off  forwarded_for
 #   c8 100% lines/functions/branches/statements      coverage_100
 #   c8 --all includes every new production source file  coverage_all
 #   versioned feature configuration selected at boot  feature_config
@@ -51,6 +53,7 @@ listed_controller="$src/listed-route/listed-route.controller.ts"
 deadline_ts="$src/deadline/deadline.service.ts"
 forward_ts="$src/forward/backend-forward.service.ts"
 wallet_ts="$src/wallet/wallet-forward.service.ts"
+request_target_ts="$src/http/request-target.ts"
 data_source_ts="$src/db-read/data-source.ts"
 db_routes_ts="$src/db-read/db-routes.ts"
 db_read_ts="$src/db-read/db-read.service.ts"
@@ -69,7 +72,7 @@ src_has() {
   grep -rFq -- "$1" "$src"
 }
 
-for f in "$main_ts" "$app_ts" "$config_ts" "$front_server" "$upstream_client" "$upstream_status" "$allowlist_ts" "$swagger_allowlist" "$cache_refresh" "$listed_controller" "$deadline_ts" "$forward_ts" "$wallet_ts" "$data_source_ts" "$db_routes_ts" "$db_read_ts" "$entities_ts" "$test_js"; do
+for f in "$main_ts" "$app_ts" "$config_ts" "$front_server" "$upstream_client" "$upstream_status" "$allowlist_ts" "$swagger_allowlist" "$cache_refresh" "$listed_controller" "$deadline_ts" "$forward_ts" "$wallet_ts" "$request_target_ts" "$data_source_ts" "$db_routes_ts" "$db_read_ts" "$entities_ts" "$test_js"; do
   [ -f "$f" ] || fail "missing: $f"
 done
 grep -q 'export function isServedPath' "$allowlist_ts" || fail "isServedPath missing"
@@ -125,6 +128,67 @@ grep -Fq ", 'wallet'," "$wallet_ts" || fail "wallet_forward: via pin missing"
 grep -Fq 'proxyWallet(req: http.IncomingMessage, res: http.ServerResponse): void {' "$wallet_ts" || fail "wallet_forward: proxy missing"
 grep -Fq "path === '/v1/wallet'" "$wallet_ts" || fail "wallet_forward: path missing"
 grep -Fq "path.startsWith('/v1/wallet/')" "$wallet_ts" || fail "wallet_forward: prefix missing"
+# path_canonical: every request and upgrade target is checked once, before
+# routing, in src/http/request-target.ts (README, "Request paths").
+rt="$request_target_ts"
+grep -Fq "const path = requestPath(url).toLowerCase();" "$wallet_ts" || fail "path_canonical: wallet decision must be case-insensitive"
+grep -q 'export function canonicalRequestTarget' "$rt" || fail "path_canonical: canonical target helper missing"
+grep -q 'export function isSafePath' "$rt" || fail "path_canonical: safe path check missing"
+grep -Fq 'const ENCODED_SEPARATOR = /%(2f|2e|5c)/i;' "$rt" || fail "path_canonical: %2f/%2e/%5c in any case must be rejected"
+grep -Fq "if (!path.startsWith('/')) return false;" "$rt" || fail "path_canonical: absolute request targets must be rejected"
+grep -Fq "if (path.includes('//')) return false;" "$rt" || fail "path_canonical: // must be rejected"
+grep -Fq "if (path.includes('\\\\')) return false;" "$rt" || fail "path_canonical: backslash must be rejected"
+grep -Fq "if (path.includes('#')) return false;" "$rt" || fail "path_canonical: # must be rejected"
+grep -Fq "if (path.includes(';')) return false;" "$rt" || fail "path_canonical: ; must be rejected"
+grep -Fq "const PATH_CHARS = /^[A-Za-z0-9\\-._~!\$&'()*+,=:@%/]*\$/;" "$rt" || fail "path_canonical: only RFC 3986 path characters without ; may pass"
+grep -Fq 'if (!PATH_CHARS.test(path)) return false;' "$rt" || fail "path_canonical: isSafePath must reject characters outside the path set"
+grep -Fq "if (ENCODED_SEPARATOR.test(path)) return false;" "$rt" || fail "path_canonical: isSafePath must reject encoded separators"
+grep -Fq "segment !== '.' && segment !== '..'" "$rt" || fail "path_canonical: dot segments must be rejected"
+grep -Fq 'const MALFORMED_ESCAPE = /%(?![0-9A-Fa-f]{2})/;' "$rt" || fail "path_canonical: a % without two hex digits must be rejected"
+grep -Fq 'if (MALFORMED_ESCAPE.test(path)) return false;' "$rt" || fail "path_canonical: isSafePath must reject malformed escapes"
+grep -Fq 'if (!isSafePath(path) || !isSafePath(decoded) || hasUnreservedEscape(decoded)) return null;' "$rt" || fail "path_canonical: decoded path must be checked again and decoded exactly once"
+grep -Fq "message: 'invalid path'" "$rt" || fail "path_canonical: 400 JSON body missing"
+grep -Fq "sendJson(res, 400, { statusCode: 400, message: 'invalid path' }, 'local');" "$rt" || fail "path_canonical: the 400 must be a local answer"
+grep -q 'export function applyCanonicalTarget' "$rt" || fail "path_canonical: single canonical target step missing"
+grep -Fq 'const canonicalTarget = canonicalRequestTarget(req.url);' "$rt" || fail "path_canonical: check must run before routing"
+grep -Fq 'req.url = canonicalTarget;' "$rt" || fail "path_canonical: routing and forwarding must use the same target"
+[ "$(grep -roF 'canonicalRequestTarget(req.url)' "$src" | wc -l)" -eq 1 ] || fail "path_canonical: request targets are checked in exactly one place"
+handle_request_rt=$(awk '/^  handleRequest\(/,/^  }$/' "$front_server")
+canonical_line=$(echo "$handle_request_rt" | grep -n 'if (!applyCanonicalTarget(req)) {' | cut -d: -f1)
+[ -n "$canonical_line" ] || fail "path_canonical: handleRequest must check the path"
+echo "$handle_request_rt" | sed -n "$((canonical_line + 1))p" | grep -Fq 'rejectInvalidPath(res);' || fail "path_canonical: an unsafe request must get the local 400"
+[ "$canonical_line" -gt "$(echo "$handle_request_rt" | grep -n 'if (this.draining) closeConnectionAfter(res);' | cut -d: -f1)" ] || fail "path_canonical: the in-flight and drain bookkeeping runs before the check"
+[ "$canonical_line" -lt "$(echo "$handle_request_rt" | grep -n 'isWalletPath(' | cut -d: -f1)" ] || fail "path_canonical: the path check must come before every routing decision"
+if ! awk '/^  handleUpgrade\(/,/^  }$/' "$front_server" | head -n 3 | grep -Fq 'if (!applyCanonicalTarget(req)) {'; then
+  fail "path_canonical: the path check must be the first step of the upgrade handler"
+fi
+[ "$(grep -roF "?? '/'" "$src" | wc -l)" -eq 1 ] || fail "path_canonical: routing after applyCanonicalTarget must not re-add a missing-url fallback"
+grep -Fq "const raw = url ?? '/';" "$rt" || fail "path_canonical: the one missing-url fallback (in splitRequestTarget) must use ??"
+grep -q 'path_canonical' "$test_js" || fail "path_canonical: pin missing"
+grep -Fq "'/v1/%%377allet/config'" "$test_js" || fail "path_canonical: decode-built wallet escape test missing"
+grep -Fq "'/v1/%%361sset'" "$test_js" || fail "path_canonical: decode-built listed escape test missing"
+grep -Fq "'/v1/wallet#x'" "$test_js" || fail "path_canonical: fragment wallet test missing"
+grep -Fq "'/v1/asset#'" "$test_js" || fail "path_canonical: fragment listed test missing"
+grep -Fq "'/v1/wallet;x'" "$test_js" || fail "path_canonical: path parameter wallet test missing"
+grep -Fq "'/v1/telemetry%2fwallet-login'" "$repo_root/test/wallet-login-metrics.test.js" || fail "path_canonical: non-canonical wallet login records path test missing"
+grep -Fq 'const INVALID_PATHS = new Set([SWAGGER_TEMPLATE]);' "$repo_root/test/routing-matrix.test.js" || fail "path_canonical: the routing matrix must expect the literal template as a local 400"
+grep -Fq "upgrade X-Forwarded-For from socket" "$test_js" || fail "forwarded_for: upgrade header test missing"
+grep -Fq "wallet stream X-Forwarded-For from socket" "$test_js" || fail "forwarded_for: wallet stream header test missing"
+grep -Fq "const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded'];" "$rt" || fail "forwarded_for: client forwarding headers must be dropped"
+grep -Fq "headers['x-forwarded-for'] = remoteAddress;" "$rt" || fail "forwarded_for: X-Forwarded-For must come from the socket"
+if grep -rqi "delete headers\['cf-connecting-ip'\]" "$src"; then
+  fail "forwarded_for: CF-Connecting-IP must pass unchanged"
+fi
+[ "$(grep -roF 'headers: forwardHeaders(req, target.host),' "$src" | wc -l)" -eq 2 ] || fail "forwarded_for: backend and wallet forwarding must both use forwardHeaders"
+grep -Fq 'headers: forwardHeaders(req, target.host),' "$forward_ts" || fail "forwarded_for: the backend forward must use forwardHeaders"
+grep -Fq 'headers: forwardHeaders(req, target.host),' "$wallet_ts" || fail "forwarded_for: the wallet forward must use forwardHeaders"
+if ! awk '/^  tunnel\(/,/^  }$/' "$forward_ts" | grep -Fq 'const headers = forwardHeaders(req, target.host);'; then
+  fail "forwarded_for: the upgrade tunnel must build its headers with forwardHeaders"
+fi
+if grep -rFq '...req.headers, host: target.host' "$src"; then
+  fail "forwarded_for: no forwarded request may copy the client headers past forwardHeaders"
+fi
+grep -q 'forwarded_for' "$test_js" || fail "forwarded_for: pin missing"
 response_ts="$src/http/response.ts"
 grep -Fq 'export function onUpstreamBreak(up: IncomingMessage, res: ServerResponse, answerUnavailable: () => void): void {' "$response_ts" || fail "upstream_break: the break handler is missing"
 grep -Fq 'if (up.complete) return;' "$response_ts" || fail "upstream_break: only an answer that did not end may count as broken"
@@ -243,7 +307,7 @@ grep -Fq 'const roots = [...CACHE_PREFIXES];' "$cache_refresh" || fail "known_lo
 grep -Fq 'cacheRefreshPaths(): string[] {' "$cache_refresh" || fail "known_local: GET cache refresh set must include roots and listed swagger paths"
 grep -Fq "req.method !== 'GET' && req.method !== 'HEAD'" "$swagger_allowlist" || fail "known_local: GET and HEAD must be listed and cacheable"
 grep -Fq "startsWith(prefix + '/')" "$allowlist_ts" || fail "known_local: CACHE_PREFIXES must scope nested paths for the swagger allowlist"
-grep -Fq 'isLocallyFilledPath(path?: string): boolean {' "$swagger_allowlist" || fail "nested_unfillable_forward: listed check must be limited to paths this process can fill"
+grep -Fq 'isLocallyFilledPath(path: string): boolean {' "$swagger_allowlist" || fail "nested_unfillable_forward: listed check must be limited to paths this process can fill"
 grep -Fq 'return this.isLocallyFilledPath(url);' "$swagger_allowlist" || fail "nested_unfillable_forward: isKnownLocalRequest must use isLocallyFilledPath"
 grep -Fq 'return this.swaggerListsGet(p);' "$swagger_allowlist" || fail "nested_unfillable_forward: nested paths are listed only from the loaded swagger snapshot"
 grep -Fq "'/v1/statistic/status'," "$allowlist_ts" || fail "nested_unfillable_forward: derived statistic status must be enumerated"
@@ -264,7 +328,6 @@ fi
 if src_has 'return isCacheable(req)' || src_has 'return this.isCacheable(req)'; then
   fail "known_local: listed check must not reuse isCacheable"
 fi
-grep -Fq "(url ?? '/')" "$allowlist_ts" || fail "known_local: request path fallback must use ??"
 grep -Fq "if (!this.allowlist.isKnownLocalRequest(req))" "$front_server" || fail "known_local: budget must not wrap forwarded requests"
 grep -Fq "forbidden** to" "$repo_root/CONTRIBUTING.md" || fail "known_local: CONTRIBUTING must forbid waiting on the backend for known routes"
 grep -Fq "no** 100ms" "$repo_root/CONTRIBUTING.md" || fail "unknown_forward: CONTRIBUTING must say forwarded requests have no 100ms rule"
@@ -398,7 +461,7 @@ if echo "$answer_listed" | grep -Eq 'await|\.then\('; then
 fi
 grep -Fq 'const buf = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body, null, 2) ' "$src/http/response.ts" || fail "db_routes: a serialized body must be sent byte for byte (compact like the upstream)"
 grep -Fq '"typeorm": "0.3.27"' "$pkg" || fail "db_routes: typeorm must be 0.3.27 like the core peer"
-grep -Fq '"@dfx.swiss/api-core": "0.1.0"' "$pkg" || fail "db_routes: the process must depend on the core package"
+grep -Fq '"@dfx.swiss/api-core": "0.3.0"' "$pkg" || fail "db_routes: the process must depend on the core package"
 grep -Fq '`FRONT_API_DB_ROUTES`' "$repo_root/README.md" || fail "db_routes: README must document FRONT_API_DB_ROUTES"
 grep -Fq 'only narrow' "$repo_root/README.md" || fail "db_routes: README must say the list only narrows the feature"
 grep -Fq 'Database routes' "$repo_root/CONTRIBUTING.md" || fail "db_routes: CONTRIBUTING must state the rules of the database routes"

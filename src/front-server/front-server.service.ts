@@ -8,6 +8,7 @@ import { FrontApiConfig } from '../config/config';
 import { DbReadService } from '../db-read/db-read.service';
 import { DeadlineService } from '../deadline/deadline.service';
 import { BackendForwardService } from '../forward/backend-forward.service';
+import { applyCanonicalTarget, rejectInvalidPath } from '../http/request-target';
 import { CacheRefreshService } from '../listed-route/cache-refresh.service';
 import { SwaggerAllowlistService } from '../listed-route/swagger-allowlist.service';
 import { UpstreamStatusService } from '../version/upstream-status.service';
@@ -93,7 +94,13 @@ export class FrontServerService {
       this.lastActivityAt = Date.now();
     });
     if (this.draining) closeConnectionAfter(res);
-    if (isWalletPath(req.url)) {
+    // The path check comes before any routing decision: an unsafe target is a
+    // local 400 and is never forwarded.
+    if (!applyCanonicalTarget(req)) {
+      rejectInvalidPath(res);
+      return;
+    }
+    if (isWalletPath(req.url as string)) {
       this.walletForward.proxyWallet(req, res);
       return;
     }
@@ -106,7 +113,12 @@ export class FrontServerService {
   }
 
   handleUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): void {
-    if (isWalletPath(req.url)) {
+    // An unsafe upgrade target is closed locally and never tunnelled.
+    if (!applyCanonicalTarget(req)) {
+      socket.destroy();
+      return;
+    }
+    if (isWalletPath(req.url as string)) {
       if (!socket.destroyed) socket.destroy();
       return;
     }

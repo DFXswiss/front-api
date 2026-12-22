@@ -4,6 +4,7 @@ export enum Blockchain {
   SPARK = 'Spark',
   ARKADE = 'Arkade',
   FIRO = 'Firo',
+  DASH = 'Dash',
   MONERO = 'Monero',
   ZANO = 'Zano',
   ETHEREUM = 'Ethereum',

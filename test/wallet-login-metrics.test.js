@@ -275,6 +275,21 @@ async function serverChecks() {
       JSON.stringify(['POST ' + WALLET_LOGIN_METRICS_PATH + '?x=1', 'GET ' + WALLET_LOGIN_METRICS_PATH, 'POST /v1/telemetry/other']),
     'a query, another method and another path are forwarded: ' + JSON.stringify(forwarded),
   );
+
+  // path_canonical: a non-canonical form of the records path is a local 400
+  // before routing, neither answered as a record nor forwarded.
+  forwarded.length = 0;
+  for (const target of ['/v1//telemetry/wallet-login', '/v1/telemetry/./wallet-login', '/v1/telemetry%2fwallet-login', '/v1/telemetry/wallet-login;x', '/v1/telemetry/%%377allet-login']) {
+    const bad = await send(on.port, 'POST', target, record());
+    assert(bad.status === 400 && bad.headers['x-front-api'] === 'local', 'non-canonical ' + target + ' is a local 400');
+    assert(JSON.parse(bad.body).message === 'invalid path', 'non-canonical ' + target + ' says invalid path');
+  }
+  assert(forwarded.length === 0, 'a non-canonical records path is never forwarded: ' + JSON.stringify(forwarded));
+  // An escaped unreserved character is decoded once: the canonical path is the
+  // records path. The wait lets the rate limit of the flood above refill.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const escaped = await send(on.port, 'POST', '/v1/telemetry/%77allet-login', record());
+  assert(escaped.status === 204 && escaped.headers['x-front-api'] === 'local', 'an escaped records path is answered on its canonical form');
   assert(!on.stderr.join('').includes('response exceeded'), 'no answer exceeded the 100ms');
   await stop(on);
 
