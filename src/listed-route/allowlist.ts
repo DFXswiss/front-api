@@ -1,14 +1,16 @@
 import { IncomingHttpHeaders } from 'http';
 
-// The request line fields the routing predicates read.
+// The request line fields the routing predicates read. `url` is the target
+// checked by applyCanonicalTarget (src/http/request-target.ts), which also
+// holds the one missing-URL fallback.
 export interface RequestLine {
   method?: string;
   url?: string;
   headers: IncomingHttpHeaders;
 }
 
-export function requestPath(url?: string): string {
-  return (url ?? '/').split('?')[0];
+export function requestPath(url: string): string {
+  return url.split('?')[0];
 }
 
 // Public GET list roots this layer may answer from cache. A request with a
@@ -39,7 +41,7 @@ export const DERIVED_GET_PATHS = [
 // Scope of the swagger allowlist: exact paths and everything under a listed
 // prefix. Being in scope does not make a nested path answered here; see
 // isLocallyFilledPath.
-export function isServedPath(path?: string): boolean {
+export function isServedPath(path: string): boolean {
   const p = requestPath(path);
   if (EXACT_GET_PATHS.includes(p)) return true;
   return CACHE_PREFIXES.some((prefix) => p === prefix || p.startsWith(prefix + '/'));

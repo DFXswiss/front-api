@@ -5,6 +5,7 @@ import { Duplex } from 'stream';
 import { URL } from 'url';
 import { FRONT_API_CONFIG } from '../config/boot.module';
 import { backendPortFor, FrontApiConfig } from '../config/config';
+import { forwardHeaders } from '../http/request-target';
 import { canWrite, onUpstreamBreak } from '../http/response';
 
 const BACKEND_RETRY_FIRST_DELAY_MS = 100;
@@ -42,7 +43,8 @@ export function answerBackendUnavailable(res: http.ServerResponse): void {
 }
 
 // Forwarding of every unlisted request to BACKEND_URL. The raw request is
-// piped unchanged (no body parsing, host rewritten), the upstream answer is
+// piped unchanged (no body parsing; host and client forwarding headers
+// rewritten by forwardHeaders), the upstream answer is
 // passed back without transfer-encoding. No response budget applies here.
 @Injectable()
 export class BackendForwardService {
@@ -54,9 +56,11 @@ export class BackendForwardService {
     const opts = {
       hostname: target.hostname,
       port: backendPortFor(target),
-      path: req.url ?? '/',
+      // The target checked by applyCanonicalTarget; the retry resends the same
+      // path and headers.
+      path: req.url as string,
       method: req.method,
-      headers: { ...req.headers, host: target.host },
+      headers: forwardHeaders(req, target.host),
     };
     const isRetryable = isRetryableForward(req);
     const route = logRoute(opts.path);
@@ -144,7 +148,7 @@ export class BackendForwardService {
         return;
       }
       const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
-      const headers = { ...req.headers, host: target.host };
+      const headers = forwardHeaders(req, target.host);
       for (const [k, v] of Object.entries(headers)) {
         if (v === undefined) continue;
         if (Array.isArray(v)) {

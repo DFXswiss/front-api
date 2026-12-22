@@ -2,6 +2,7 @@ export * from './entity/core.entity';
 export * from './entity/language.base';
 export * from './entity/country.base';
 export * from './entity/realunit.enum';
+export * from './entity/tax-tin.enum';
 export * from './entity/fiat.base';
 export * from './entity/fiat-payment-method.enum';
 export * from './entity/asset.base';

@@ -90,6 +90,34 @@ test('the recorded sample counts and means are the measured ones', () => {
   assert.equal(meanOf(MEASUREMENTS['cancel-light-test.yml']), null);
 });
 
+// The default CI budget (docs/ci-runner-budget.md): what one push to develop, staging or main starts, with the runs of
+// the release pull request it opens or updates. A change of this set needs a new measurement in that document.
+test('each push starts the workflows docs/ci-runner-budget.md measured, within 600 runner-seconds', () => {
+  const starts = (branch, labels) =>
+    Object.keys(WORKFLOWS).filter((f) => WORKFLOWS[f][branch].split(' + ').some((l) => labels.includes(l)));
+  const push = (branch, target) =>
+    [...new Set([...starts(branch, ['push', 'CI run']), ...(target ? starts(target, ['PR', 'release PR']) : [])])].sort();
+  assert.deepEqual(push('develop', 'staging'), [
+    'auto-release-pr.yaml',
+    'front-api-dev.yaml',
+    'release-source-branch.yml',
+    'test.yml',
+  ]);
+  assert.deepEqual(push('staging', 'main'), [
+    'auto-release-pr.yaml',
+    'front-api-stg.yaml',
+    'release-source-branch.yml',
+    'test.yml',
+  ]);
+  assert.deepEqual(push('main'), ['core-publish.yaml', 'front-api-prd.yaml', 'test.yml']);
+  // The sum of first-attempt job seconds; an unmeasured job (null) is never zero.
+  const within = (jobs) => jobs.every((s) => Number.isSafeInteger(s) && s >= 0) && jobs.reduce((a, s) => a + s, 0) <= 600;
+  assert.equal(within([84, 26, 6, 93, 6]), true); // develop 6160330 with release PR #92: 215 s
+  assert.equal(within([500, 100]), true);
+  assert.equal(within([500, 101]), false);
+  assert.equal(within([95, 18, 7, null, null]), false); // staging 60bf5b4: release PR #99 runs held
+});
+
 test('the real manual-only, disabled and skip-only workflows start nowhere automatically', () => {
   const files = repoFiles();
   assert.equal(isCanceller(files['cancel-light-test.yml']), true);

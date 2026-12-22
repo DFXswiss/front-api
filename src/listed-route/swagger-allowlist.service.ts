@@ -30,7 +30,7 @@ export class SwaggerAllowlistService {
   // A path is answered here only if this process can actually fill it: an exact
   // path, a listed prefix itself, a derived path, or a nested path with a GET in
   // the loaded swagger snapshot. Every other path is forwarded to BACKEND_URL.
-  isLocallyFilledPath(path?: string): boolean {
+  isLocallyFilledPath(path: string): boolean {
     const p = requestPath(path);
     if (EXACT_GET_PATHS.includes(p)) return true;
     if (CACHE_PREFIXES.includes(p)) return true;
@@ -49,7 +49,8 @@ export class SwaggerAllowlistService {
     // decision: the app's SDK sends an empty header for visitors without a
     // session); a request with a real token is still forwarded.
     if ((req.headers.authorization ?? '').trim() !== '') return false;
-    const url = req.url ?? '/';
+    // The target checked by applyCanonicalTarget.
+    const url = req.url as string;
     if (url.includes('?')) return false;
     return this.isLocallyFilledPath(url);
   }

@@ -280,6 +280,7 @@ test('asset enums keep their values', () => {
     'Spark',
     'Arkade',
     'Firo',
+    'Dash',
     'Monero',
     'Zano',
     'Ethereum',

@@ -90,6 +90,10 @@ CREATE TABLE country (
   "realunitIpExisting" BOOLEAN,
   "realunitTaxEnable" BOOLEAN,
   "realunitTaxExisting" BOOLEAN,
+  "taxTinIndividual" VARCHAR(256) NOT NULL DEFAULT 'Required' CHECK ("taxTinIndividual" IN ('Required', 'Optional', 'NotIssued')),
+  "taxTinEntity" VARCHAR(256) NOT NULL DEFAULT 'Required' CHECK ("taxTinEntity" IN ('Required', 'Optional', 'NotIssued')),
+  "taxTinFormat" VARCHAR(256),
+  "taxTinFormatDescription" VARCHAR(256),
   "internalNote" VARCHAR(256)
 );
 INSERT INTO language (symbol, name, "foreignName", enable) VALUES
@@ -101,6 +105,7 @@ INSERT INTO country (symbol, symbol3, name, "foreignName", "dfxEnable", "checkou
 -- An update writes a new row version at the end of the table: the rows are
 -- no longer in id order, like on a long-lived database.
 UPDATE country SET "foreignName" = 'Svizzera' WHERE id = 1;
+UPDATE country SET "taxTinIndividual" = 'Optional', "taxTinEntity" = 'NotIssued', "taxTinFormat" = '\\d{11}', "taxTinFormatDescription" = '11 digits' WHERE id = 2;
 UPDATE language SET enable = true WHERE id = 1;
 `;
 
@@ -170,6 +175,30 @@ async function main() {
     }
     if (!writeError || !/permission denied/.test(writeError.message)) fail('the role front_api must not write');
 
+    await s.server.close();
+    await s.app.close();
+    await dataSource.destroy();
+  });
+
+  // A country table without a column the core reads (a database before the
+  // upstream migration that adds it): the country read fails and is logged,
+  // /v1/country stays 503 not served (no fallback to the cache), and
+  // /v1/language is still answered from the database.
+  await db.query('ALTER TABLE country DROP COLUMN "taxTinFormatDescription"');
+  await withEnv(sqlEnv, async () => {
+    const dataSource = openDataSource();
+    const s = await loadFrontApi({ featureSelection: { env: 'dev', config: { dbMasterData: true } }, dataSource });
+    const port = await listen(s.server);
+    const errors = [];
+    const orig = console.error;
+    console.error = (...args) => errors.push(args.join(' '));
+    await s.dbRead.refresh();
+    console.error = orig;
+    if (!errors.some((line) => line.startsWith('db read /v1/country ') && line.includes('taxTinFormatDescription'))) fail('a missing column must be logged by the country read: ' + errors);
+    let got = await request(port, 'GET', '/v1/country');
+    if (got.status !== 503 || got.headers['x-front-api'] !== 'local' || !got.body.includes('not served')) fail('a missing column must leave /v1/country 503 not served: ' + got.status);
+    got = await request(port, 'GET', '/v1/language');
+    if (got.status !== 200 || got.headers['x-front-api'] !== 'db') fail('a missing country column must not stop /v1/language: ' + got.status);
     await s.server.close();
     await s.app.close();
     await dataSource.destroy();

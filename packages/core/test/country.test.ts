@@ -10,10 +10,14 @@ import {
   CountryRealUnitDto,
   RealUnitNationality,
   RealUnitResidence,
+  TaxTinRequirement,
 } from '../src';
 
 @Entity('country')
 class Country extends CountryBase {}
+
+// The TIN part of a country with the column defaults and no format.
+const TIN_DEFAULTS = '"tinIndividual":"Required","tinEntity":"Required","tinFormat":null,"tinFormatDescription":null';
 
 function country(values: Partial<Country>): Country {
   return Object.assign(new Country(), {
@@ -34,6 +38,8 @@ function country(values: Partial<Country>): Country {
     checkoutEnable: true,
     realunitResidence: RealUnitResidence.OTHER,
     realunitNationality: RealUnitNationality.OK,
+    taxTinIndividual: TaxTinRequirement.REQUIRED,
+    taxTinEntity: TaxTinRequirement.REQUIRED,
     ...values,
   });
 }
@@ -51,7 +57,9 @@ test('country dto keeps the key order of the API', () => {
       RealUnitResidence.OTHER +
       '","nationality":"' +
       RealUnitNationality.OK +
-      '","residenceExisting":null,"nationalityExisting":null,"ipEnable":true,"ipExisting":null,"taxEnable":null,"taxExisting":false}}',
+      '","residenceExisting":null,"nationalityExisting":null,"ipEnable":true,"ipExisting":null,"taxEnable":null,"taxExisting":false},' +
+      TIN_DEFAULTS +
+      '}',
   );
 });
 
@@ -193,6 +201,8 @@ test('country dto maps each source flag to its own field', () => {
         allowed +
         ',"realunit":' +
         REALUNIT_NULLS +
+        ',' +
+        TIN_DEFAULTS +
         '}',
     );
   }
@@ -253,6 +263,68 @@ test('realunit enums keep their values', () => {
   assert.deepEqual(Object.values(RealUnitNationality), ['Ok', 'Blocked', 'Exception']);
 });
 
+test('tin requirement keeps the values of the backend', () => {
+  assert.deepEqual(Object.entries(TaxTinRequirement), [
+    ['REQUIRED', 'Required'],
+    ['OPTIONAL', 'Optional'],
+    ['NOT_ISSUED', 'NotIssued'],
+  ]);
+});
+
+// Each requirement level for individuals and entities apart: the two columns
+// take different levels in every row, so swapped columns change a JSON.
+const TIN_LEVEL_ROWS: { flags: Partial<Country>; json: string }[] = [
+  {
+    flags: { taxTinIndividual: TaxTinRequirement.REQUIRED, taxTinEntity: TaxTinRequirement.OPTIONAL },
+    json: '"tinIndividual":"Required","tinEntity":"Optional"',
+  },
+  {
+    flags: { taxTinIndividual: TaxTinRequirement.OPTIONAL, taxTinEntity: TaxTinRequirement.NOT_ISSUED },
+    json: '"tinIndividual":"Optional","tinEntity":"NotIssued"',
+  },
+  {
+    flags: { taxTinIndividual: TaxTinRequirement.NOT_ISSUED, taxTinEntity: TaxTinRequirement.REQUIRED },
+    json: '"tinIndividual":"NotIssued","tinEntity":"Required"',
+  },
+];
+
+test('country dto maps each tin requirement level of individuals and entities', () => {
+  for (const { flags, json } of TIN_LEVEL_ROWS) {
+    const dto = CountryDtoMapper.entityToDto(country(flags));
+
+    assert.ok(JSON.stringify(dto).endsWith(',' + json + ',"tinFormat":null,"tinFormatDescription":null}'));
+  }
+});
+
+test('country dto keeps the tin format and its description, and maps no format to null', () => {
+  const withFormat = CountryDtoMapper.entityToDto(
+    country({ taxTinFormat: '\\d{3}\\.\\d{4}\\.\\d{4}\\.\\d{2}', taxTinFormatDescription: '756.XXXX.XXXX.XX' }),
+  );
+  assert.ok(
+    JSON.stringify(withFormat).endsWith(
+      ',"tinIndividual":"Required","tinEntity":"Required","tinFormat":"\\\\d{3}\\\\.\\\\d{4}\\\\.\\\\d{4}\\\\.\\\\d{2}",' +
+        '"tinFormatDescription":"756.XXXX.XXXX.XX"}',
+    ),
+  );
+
+  // Each format column on its own: one set, the other undefined or NULL.
+  const onlyFormat = CountryDtoMapper.entityToDto(country({ taxTinFormat: '\\d{9}' }));
+  assert.equal(onlyFormat.tinFormat, '\\d{9}');
+  assert.equal(onlyFormat.tinFormatDescription, null);
+  const onlyDescription = CountryDtoMapper.entityToDto(
+    country({ taxTinFormat: null, taxTinFormatDescription: '9 digits' } as unknown as Partial<Country>),
+  );
+  assert.equal(onlyDescription.tinFormat, null);
+  assert.equal(onlyDescription.tinFormatDescription, '9 digits');
+
+  for (const empty of [undefined, null]) {
+    const dto = CountryDtoMapper.entityToDto(
+      country({ taxTinFormat: empty, taxTinFormatDescription: empty } as unknown as Partial<Country>),
+    );
+    assert.ok(JSON.stringify(dto).endsWith(',' + TIN_DEFAULTS + '}'));
+  }
+});
+
 test('country dto columns are the columns the mapper reads', () => {
   assert.deepEqual(COUNTRY_DTO_COLUMNS, [
     'id',
@@ -276,5 +348,9 @@ test('country dto columns are the columns the mapper reads', () => {
     'realunitIpExisting',
     'realunitTaxEnable',
     'realunitTaxExisting',
+    'taxTinIndividual',
+    'taxTinEntity',
+    'taxTinFormat',
+    'taxTinFormatDescription',
   ]);
 });

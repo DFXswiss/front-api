@@ -6,6 +6,9 @@ Public HTTP layer in front of the DFX backend. Listed routes (`GET`/`HEAD /` 302
 
 The target for customer endpoints is [docs/target.md](docs/target.md). That page does not change the rules on this page. An endpoint follows these rules until it has moved.
 
+Every API call of app.dfx.swiss answers within 100 ms, measured end to end at this process, forwarded calls included,
+without a deadline on the forward path ([docs/100-ms-rule.md](docs/100-ms-rule.md)).
+
 ## Run
 
 The process is a NestJS application written in TypeScript (`src/`, compiled to `dist/`; Node.js 24). After cloning the repository, install the dependencies once, then start the front API and its loopback-only HTTP stub with one command:
@@ -57,14 +60,37 @@ is `503` `not served` until a background refresh succeeds — never an
 expired cache body, never a live backend wait on that request.
 
 Everything this process does not list is forwarded to `BACKEND_URL` with
-no 100ms rule. Those routes belong to the upstream HTTP backend, not to this process.
+no 100ms deadline of this process: a forwarded request is never cut. The 100 ms rule of app.dfx.swiss still measures
+it end to end here ([docs/100-ms-rule.md](docs/100-ms-rule.md)). Those routes belong to the upstream HTTP backend, not to this process.
 This repository does not name them.
-`/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`. An answer of `WALLET_API_URL` with the type `text/event-stream` is passed on event by event as it arrives, not after its end, and logged with its duration when it closes; a client that leaves stops the request to `WALLET_API_URL`.
+`/v1/wallet` and paths under `/v1/wallet/` are forwarded to `WALLET_API_URL`, or answered 503 when that URL is missing and not forwarded to `BACKEND_URL`. An answer of `WALLET_API_URL` with the type `text/event-stream` is passed on event by event as it arrives, not after its end, and logged with its duration when it closes; a client that leaves stops the request to `WALLET_API_URL`. The `/v1/wallet` prefix is matched without regard to case.
 
 Every **known** HTTP response must finish within 100ms. Forwarding a known
 route is forbidden because that cannot guarantee 100ms. A slower known
 response is a hard bug: the process answers `503` `response deadline
 exceeded`, emits an `ERROR` log, and CI fails.
+
+## Request paths
+
+Before routing, every HTTP request path is checked (`src/http/request-target.ts`). The process answers `400` with the JSON body `{"statusCode": 400, "message": "invalid path"}` and forwards nothing when the path:
+
+- does not start with `/` (for example an absolute request target `http://host/...`),
+- contains `//`,
+- has a `.` or `..` segment,
+- contains `%2f`, `%2e` or `%5c` in any case,
+- contains a backslash,
+- contains a `#` (for example `/v1/wallet#x`, which an upstream reads as `/v1/wallet`),
+- contains a `;` (for example `/v1/wallet;x`, which upstreams that strip path parameters read as `/v1/wallet`),
+- contains any other character outside the RFC 3986 path characters (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`, `!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`, `,`, `=`, `:`, `@`, `/`, `%`), for example a space, `[`, `]`, `|`, a control character or a non-ASCII character such as a no-break space; such characters must be percent-encoded,
+- contains a `%` that is not followed by two hex digits (for example `%%377`).
+
+A percent-encoded unreserved character (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`) is decoded once before routing, and the decoded path is checked again. The path is also rejected if the decoded path still holds an escape of an unreserved character, so no second decoding step by an upstream can turn the path into a different route. The local-or-forward decision, the wallet-or-backend decision and the wallet login records route are decided on that path, and exactly that path is forwarded. The query string is not checked and is forwarded unchanged.
+
+Upgrade requests (for example WebSocket) go through the same check. An upgrade with an invalid path is closed locally and is never tunnelled to `BACKEND_URL`.
+
+## Forwarding headers
+
+On every forwarded HTTP request (to `BACKEND_URL` and to `WALLET_API_URL`, streamed `text/event-stream` answers included), including upgrades tunnelled to `BACKEND_URL`, the client's `X-Forwarded-For`, `X-Real-IP` and `Forwarded` headers are removed, and `X-Forwarded-For` is set to the socket address of the connection. `CF-Connecting-IP` is forwarded unchanged.
 
 ## Database routes
 
@@ -73,8 +99,14 @@ database instead of the upstream cache. The rows are read with read-only
 TypeORM entities on the base classes of `@dfx.swiss/api-core` (`src/db-read/`)
 and mapped with its mappers, so the body is the JSON the upstream backend
 returns for the same rows: the same keys in the same order (country with
-`symbol3` and `realunit`), the same row order, compact as the upstream sends
-it. A path is a database route only while all three hold:
+`symbol3`, `realunit` and the TIN settings `tinIndividual`, `tinEntity`,
+`tinFormat`, `tinFormatDescription`), the same row order, compact as the
+upstream sends it. The country read selects the four TIN columns of the
+upstream's schema: against a `country` table that lacks them the read fails,
+is logged (`db read /v1/country ...`) and `/v1/country` answers `503` `not
+served` (no fallback to the cache); removing `/v1/country` from
+`FRONT_API_DB_ROUTES` switches it back to the cache. A path is a database
+route only while all three hold:
 
 1. the feature `dbMasterData` is on in the selected feature configuration
    (`FEATURE_ENV`; its value per environment is in `config/features/`; off
