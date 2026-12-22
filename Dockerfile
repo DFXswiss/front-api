@@ -15,6 +15,11 @@ RUN npm ci --omit=dev
 COPY --from=0 /app/packages/core/dist ./packages/core/dist
 COPY --from=0 /app/dist ./dist
 COPY config/features ./config/features
+# The commit the image is built from (the image workflows pass github.sha):
+# /version reports it, and the label lets the deployment environment read it.
+ARG GIT_COMMIT=""
+ENV GIT_COMMIT=${GIT_COMMIT}
+LABEL org.opencontainers.image.revision=${GIT_COMMIT}
 ENV PORT=3000
 EXPOSE 3000
 CMD ["node", "dist/main.js"]

@@ -59,8 +59,8 @@ export class UpstreamStatusService {
     return upstreams;
   }
 
-  localVersion(): { commit: string; startedAt: string; upstreams: Record<string, UpstreamState> } {
-    return { commit: 'front-api', startedAt: this.config.startedAt, upstreams: this.upstreamStatus(Date.now()) };
+  localVersion(): { commit: string | null; startedAt: string; upstreams: Record<string, UpstreamState> } {
+    return { commit: this.config.commit, startedAt: this.config.startedAt, upstreams: this.upstreamStatus(Date.now()) };
   }
 
   async checkUpstream(check: UpstreamCheck): Promise<void> {

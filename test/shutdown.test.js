@@ -258,7 +258,7 @@ async function inProcess() {
   const writeAt = Date.now();
   raw.write('GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n');
   await rawEnded;
-  if (!rawData.startsWith('HTTP/1.1 200') || !/\r\nconnection: close\r\n/i.test(rawData) || !rawData.includes('"commit": "front-api"')) {
+  if (!rawData.startsWith('HTTP/1.1 200') || !/\r\nconnection: close\r\n/i.test(rawData) || !rawData.includes('"startedAt": ')) {
     fail('the late request must get a full response with Connection: close: ' + JSON.stringify(rawData.slice(0, 200)));
   }
   await sleep(50);
