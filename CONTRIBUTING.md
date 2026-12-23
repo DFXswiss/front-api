@@ -56,8 +56,8 @@ the product runs on demand in the public app repository (its CONTRIBUTING.md,
 as override.
 Employees are not required to run it locally; those seven commands are the
 local equivalent (`npm ci` first if `c8` or `yaml` is missing; `jq` is needed
-by the CI start rule test). A pull request runs `test` only after its Review 1
-comment; see "CI start rule" below. No label starts a heavy suite; there is no
+by the CI start rule test). A pull request runs `test` only after the Review 1
+record of its head; see "CI start rule" below. No label starts a heavy suite; there is no
 `ci:full` label.
 
 ```bash
@@ -110,15 +110,15 @@ No CI before Review 1. The CI start rule applies to every
 workflow of this repository:
 
 1. On a pull request no run that takes a runner starts before a Review 1
-   comment for its **current head** exists on that pull request: no light
+   record for its **current head** exists for that pull request: no light
    check, no control workflow (`Release source branch`, analysis, review
    bots, notices), nothing started by a controller of the platform. This
    holds for drafts and for pull requests that are not drafts. The label `ci`
    does not lift this gate.
-   A new commit voids it until a Review 1 comment names the new head.
+   A new commit voids it until a Review 1 record names the new head.
    The two exceptions are in item 5.
-   The review process itself takes no runner of this repository: the Hub of agent.dfx.swiss reads the A38 review and local-report comments and reports its decision as the check run `agent/approval` (see "What still runs before Review 1").
-2. After that comment only the light checks start by themselves; a draft
+   The review process itself takes no runner of this repository: the Hub of agent.dfx.swiss reads the review records and the local CI record of the head from the Agent database and reports its decision as the check run `agent/approval` (see "What still runs before Review 1").
+2. After that record only the light checks start by themselves; a draft
    also needs the label `ci` (GitHub compares label names without case, so
    `CI` is the same label).
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a
@@ -130,8 +130,8 @@ workflow of this repository:
 5. Two exceptions, and no other:
    - The release pull requests `develop` → `staging` and `staging` → `main`,
      opened by the release automation from this repository's own branches.
-     By the rules of this repository they get no review comments, so they
-     keep their light checks automatically, with no Review 1 comment and no
+     By the rules of this repository they get no review records, so they
+     keep their light checks automatically, with no Review 1 record and no
      label.
    - Second, narrow exception, a fail-closed exception submitted to the owner for confirmation: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds).
      Such a pull request is not allowed. No branch of this repository
@@ -141,24 +141,20 @@ workflow of this repository:
      runner-free way keeps it blocked, so the check runs there fail closed. Nothing else runs on it, with one bounded case:
      a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job condition of `test`, because GitHub compares strings in expressions without case, and its first step, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test` and `Release source branch`, nothing else: no other run follows.
 
-A Review 1 comment for the head is an issue comment on the pull request by
-an author with write, maintain or admin permission on this repository, that
-holds `<!-- A38-REVIEW:v1 -->`, a first-review title of any reviewer, and in
-its JSON `"head":"<40-hex>"` equal to the current head SHA of the pull
-request and `"defects":0` (exactly one head value and no other defects
-value), and whose JSON is no second run. Every Review 1 comment the A38 rules
-count qualifies, not only those of the platform: the title starts with
-`First review with ` or `Erster Review mit ` followed by the reviewer; a local
-review run names its reviewer (for example a model name), the platform names
-`Review session <ID>`. A second run is a JSON with a lane `conformity-b` or
-`logic-b` or the key `blocks_merge` (the second-run fields of A38).
+A Review 1 record for the head is the record of the first review run that a
+session of agent.dfx.swiss gives with the operation `review.verdict` and its
+clear half, naming this repository, the pull request's number and its current
+head SHA, and that the Hub stores in the Agent database. It counts for the CI
+start rule only without a merge blocker. Only a review record counts, never a
+comment: a comment counts for nothing, also one that holds the former review
+marker `<!-- A38-REVIEW:v1 -->`. A head has at most one record per review run.
 
 **The Hub** of agent.dfx.swiss starts the light checks after Review 1; no
-workflow of this repository does (ADR-871 of DFXswiss/agent, phase 3). After a
-defect-free Review 1 comment that names the current head of an open pull
-request into `develop` whose head is a branch of this repository, and on a
-draft only with the label `ci`, its CI controller dispatches every light
-workflow on the head branch with the inputs `pr` and `head`, as
+workflow of this repository does (ADR-871 of DFXswiss/agent, phase 3). After
+the Hub stored the Review 1 record of the current head of an open pull
+request into `develop` whose head is a branch of this repository, without a
+merge blocker, and on a draft only with the label `ci`, its flow dispatches
+every light workflow on the head branch with the inputs `pr` and `head`, as
 `gh workflow run <file> --ref <head branch> -f pr=<number> -f head=<head sha>`
 does.
 The Hub dispatches exactly the workflows that `lifecycle.light_workflows` of `.github/pr-guard.json` lists, `.github/workflows/test.yml` and no other, and passes exactly the inputs each declares among `pr`, `head` and `base`.
@@ -169,11 +165,11 @@ close of a pull request into `develop` uses that group) and for a back-merge
 whose head is `develop`, `staging` or `main` in any case (the run would join
 the push group of that branch). A dispatch is never skipped, because a skipped required check counts as passed.
 When the branch moved between the Hub's check and the dispatch (`inputs.head` is not `github.sha`), the first step of `test`, before any checkout, fails the run: "the branch moved after the gate's check; post Review 1 for the new head".
-This costs seconds of a runner only in that race; the newer commit needs its own Review 1 comment.
-The failed run starts no further run: no workflow of this repository has a `workflow_run` trigger, so nothing listens to a light run. The accepted cost of the race is exactly one `test` job that takes a runner for a few seconds (its first step fails before any checkout) and a red `test` check on the newer commit until its own Review 1 comment gives the real run.
+This costs seconds of a runner only in that race; the newer commit needs its own Review 1 record.
+The failed run starts no further run: no workflow of this repository has a `workflow_run` trigger, so nothing listens to a light run. The accepted cost of the race is exactly one `test` job that takes a runner for a few seconds (its first step fails before any checkout) and a red `test` check on the newer commit until its own Review 1 record gives the real run.
 
 Where each run takes its workflow file from: a dispatch runs the file of the ref it names, so the Hub's dispatch of `test` runs the `test.yml` of the head branch. The canceller runs the file of the event's commit: on `push` the pushed commit, on `pull_request` closed the pull request's commit as for every `pull_request` event. A branch whose files lack the canceller therefore cancels nothing.
-A pull request's own changes to workflow files take effect before Review 1: the `push` and `pull_request` runs of a commit use the workflow files of that commit, so a commit that adds or changes a workflow with `push` or `pull_request` triggers can start a run that takes a runner before any Review 1 comment exists.
+A pull request's own changes to workflow files take effect before Review 1: the `push` and `pull_request` runs of a commit use the workflow files of that commit, so a commit that adds or changes a workflow with `push` or `pull_request` triggers can start a run that takes a runner before any Review 1 record exists.
 The claim that a dispatch reaching a moved head fails in its first step holds only while the new tip keeps that first step of `test`: a dispatch runs the workflow file of the branch's new tip, not the one the Hub checked.
 Changes to workflow files (`.github/workflows/`) therefore need the review of a person before they are merged, also when no CI ran on them.
 Skip instructions in commit messages (`[skip ci]` and the others listed in the canceller limits below) stop the cancellers; such markers must not be used in this repository.
@@ -183,12 +179,12 @@ For such a branch the owner's order is to take `develop` into it once (a merge o
 
 **How to start CI on a pull request:**
 
-- Post the Review 1 comment for the head. A pull request that is not a draft
+- Give the Review 1 record for the head. A pull request that is not a draft
   then gets its light checks from the Hub.
-- The order on a draft: set the label `ci` first, then post the Review 1 comment.
+- The order on a draft: set the label `ci` first, then give the Review 1 record.
   The label alone starts nothing, and no workflow triggers on `labeled` (it
   would take a runner when the label comes before Review 1). If the label
-  comes after the comment, the Hub starts the light checks once it finds the
+  comes after the record, the Hub starts the light checks once it finds the
   label, or a person starts the light workflow by hand (below).
 - A person can start a light workflow directly at any time:
   `gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>`
@@ -212,7 +208,7 @@ feature branch and the close of a pull request start `cancel older test run`, wh
 
 No comment and no finished run starts a workflow of this repository: no
 workflow has an `issue_comment`, `schedule` or `workflow_run` trigger. The Hub
-of agent.dfx.swiss reads the A38 review and local-report comments itself,
+of agent.dfx.swiss reads the review records and the local CI record itself,
 judges A38 with its gate's check run `agent/approval` (it replaces
 `A38 / report`). Draft and Ready are the author's: the Hub moves no pull
 request between them, and nothing returns a pull request to draft by itself;
@@ -223,7 +219,7 @@ and of the release pull requests (opened with `GITHUB_TOKEN`) for approval.
 Until the Hub releases held runs itself (`release_held_runs`, ADR-871 of
 DFXswiss/agent, phase 2), a maintainer with write access approves them
 ("Approve workflows to run"), for a fork's pull request only after its review
-comments exist.
+records exist.
 
 Each workflow and its decision:
 
@@ -381,7 +377,7 @@ Every run that a pull request, a comment or a push starts
 ends within ten minutes, together with the runs it starts and the waiting in
 concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 
-- After a Review 1 comment the Hub dispatches `test` (3): 3 minutes.
+- After a Review 1 record the Hub dispatches `test` (3): 3 minutes.
 - A release pull request starts `test` (3) and `Release source branch` (5),
   in parallel: 5 minutes.
 - A push to `staging` starts `test` (3; a newer push to the same branch
@@ -415,7 +411,7 @@ skipped job of a required check counts as passed, which is why `test` and
 light or control checks; the CI start rule made no check optional. Until a
 branch setting requires them, the review (REVIEW.md, item 2) and whoever
 merges enforce them. Check runs belong to a commit, not to a pull request:
-before its Review 1 comment an ordinary pull request starts no `test` run
+before its Review 1 record an ordinary pull request starts no `test` run
 itself, but its head commit may already show a `test` check, for example a
 run on another branch or pull request with the same commit, and GitHub may
 then show it green.
@@ -559,9 +555,7 @@ no speaker and carries no verbatim sentence; the reason and the date of a
 decision belong in the pull request that brings it, not in the rule text. The
 only exceptions are the `DE:` block of a pull request text, which is the German
 summary only (also in the release pull requests that
-`.github/workflows/auto-release-pr.yaml` opens), the bilingual EN/DE review
-comments on pull requests (for example the title `Erster Review mit `), and the
-sentences that `test/test-a38-guard.sh` requires word for word (for example
+`.github/workflows/auto-release-pr.yaml` opens), and the sentences that `test/test-a38-guard.sh` requires word for word (for example
 "the owner's order is to take `develop` into it once"), which change only
 together with that guard. A pull request brings every line it adds or changes
 in line with this rule; older text it does not touch is no defect of that pull
@@ -907,7 +901,7 @@ repository cannot meet a point today, the deviations after the list name it.
   release pull request from `develop` into `staging`. An AI agent merges once
   every condition is met on the current head of that pull request: the
   reviews the A38 process requires for that pull request (the Review 1 and
-  Review 2 comments) name exactly that head and report no blocking finding,
+  Review 2 records) name exactly that head and report no blocking finding,
   the local CI report is there where the A38 process requires one, every
   required check is green (red, error, cancelled, skipped or absent is not
   green), the pull request is out of draft and GitHub reports it mergeable
