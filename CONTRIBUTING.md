@@ -559,8 +559,13 @@ no speaker and carries no verbatim sentence; the reason and the date of a
 decision belong in the pull request that brings it, not in the rule text. The
 only exceptions are the `DE:` block of a pull request text, which is the German
 summary only (also in the release pull requests that
-`.github/workflows/auto-release-pr.yaml` opens), and the bilingual EN/DE review
-comments on pull requests (for example the title `Erster Review mit `).
+`.github/workflows/auto-release-pr.yaml` opens), the bilingual EN/DE review
+comments on pull requests (for example the title `Erster Review mit `), and the
+sentences that `test/test-a38-guard.sh` requires word for word (for example
+"the owner's order is to take `develop` into it once"), which change only
+together with that guard. A pull request brings every line it adds or changes
+in line with this rule; older text it does not touch is no defect of that pull
+request and is brought in line when it is next changed.
 
 ## PR Completeness
 
