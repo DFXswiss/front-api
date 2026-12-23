@@ -212,7 +212,7 @@ of agent.dfx.swiss reads the review records and the `local_ci` record itself,
 judges A38 with its gate's check run `agent/approval` (it replaces
 `A38 / report`). Draft and Ready are the author's: the Hub moves no pull
 request between them, and nothing returns a pull request to draft by itself;
-a Review 2 with defects blocks the merge instead.
+a Review 2 record with a merge blocker blocks the merge instead.
 
 Held runs: GitHub holds the `pull_request` runs of a pull request from a fork
 and of the release pull requests (opened with `GITHUB_TOKEN`) for approval.
@@ -513,7 +513,7 @@ The gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/appr
 The configuration is `.github/a38.json` and `.github/pr-guard.json`.
 This page is a pointer to that process, not a copy of it.
 Draft and Ready are the author's: the author marks the pull request Ready once the review record is valid and the required checks are green; `.github/pr-guard.json` keeps the lifecycle without auto-ready (`lifecycle.auto_ready` and `workflow_approval.enabled` are false).
-Nothing returns a pull request to draft by itself: a Review 2 with defects blocks the merge instead.
+Nothing returns a pull request to draft by itself: a Review 2 record with a merge blocker blocks the merge instead.
 
 - A pull request lands complete or it does not land. Findings raised in review
   on your own pull request are fixed in that pull request — never deferred to a

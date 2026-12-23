@@ -99,7 +99,7 @@ node -e '
 ' "$guard_cfg" || fail "pr_guard: lifecycle.enabled true, lifecycle.auto_ready false and workflow_approval.enabled false expected"
 grep -Fq '".github/workflows/test.yml"' "$guard_cfg" || fail "pr_guard: test workflow missing"
 # The Hub of agent.dfx.swiss dispatches exactly lifecycle.light_workflows after a
-# defect-free Review 1 (the job of the retired gate): test.yml and no other, and
+# Review 1 record without a merge blocker (the job of the retired gate): test.yml and no other, and
 # each listed file declares workflow_dispatch with the inputs pr and head.
 light_list=$(node -e '
   const cfg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
@@ -132,7 +132,7 @@ grep -Fq "The process is pinned at commit ${sha}." "$contrib" || fail "contribut
 grep -Fq 'The configuration is `.github/a38.json` and `.github/pr-guard.json`.' "$contrib" || fail "contributing: configuration sentence missing"
 grep -Fq 'This page is a pointer to that process, not a copy of it.' "$contrib" || fail "contributing: pointer sentence missing"
 grep -Fq 'Draft and Ready are the author'"'"'s: the author marks the pull request Ready once the review record is valid and the required checks are green' "$contrib" || fail "contributing: the author's Draft/Ready sentence missing"
-grep -Fq 'Nothing returns a pull request to draft by itself: a Review 2 with defects blocks the merge instead.' "$contrib" || fail "contributing: the no-return-to-draft sentence missing"
+grep -Fq 'Nothing returns a pull request to draft by itself: a Review 2 record with a merge blocker blocks the merge instead.' "$contrib" || fail "contributing: the no-return-to-draft sentence missing"
 grep -Fq 'The gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`, which replaces `A38 / report`' "$contrib" || fail "contributing: the Hub sentence (agent/approval) missing"
 grep -Fq 'a maintainer with write access approves them ("Approve workflows to run"), for a fork'"'"'s pull request only after its review records exist.' <<<"$(tr -s '[:space:]' ' ' <"$contrib")" || fail "contributing: the approver of held runs missing"
 hub_ready_claim='Hub (leaves draft|moves (a )?pull requests? (out of|into|between)|takes [^.]* out of draft)|moves Draft/Ready'
