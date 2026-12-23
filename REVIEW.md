@@ -25,8 +25,8 @@ helper round-trip over 100ms is a red job, not a review note.
 
 - `skipped` and a missing `test` check do not count as green. By the CI start
   rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test`
-  run itself until a Review 1 record names its current head (a draft also needs the
-  label `ci`). Check runs belong to the commit, so its head may already show a
+  run itself until a Review 1 record names its current head, draft or not,
+  without the label `ci`. Check runs belong to the commit, so its head may already show a
   `test` check of another run of the same commit; that does not count. Green means a real `success` run of `test` on the head as its
   newest `test` check, dispatched by the Hub of agent.dfx.swiss or started
   by a person for that head. A `test` that failed in its first step because

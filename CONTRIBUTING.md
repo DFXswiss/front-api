@@ -118,9 +118,8 @@ workflow of this repository:
    A new commit voids it until a Review 1 record names the new head.
    The two exceptions are in item 5.
    The review process itself takes no runner of this repository: the Hub of agent.dfx.swiss reads the review records and the `local_ci` record of the head from the Agent database and reports its decision as the check run `agent/approval` (see "What still runs before Review 1").
-2. After that record only the light checks start by themselves; a draft
-   also needs the label `ci` (GitHub compares label names without case, so
-   `CI` is the same label).
+2. After that record only the light checks start by themselves, draft or
+   not; the label `ci` is no condition.
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a
    person's explicit order). No suite is deleted; each stays runnable by hand.
 4. A newer commit cancels everything of the older one at once (the light
@@ -153,7 +152,7 @@ comment: a comment counts for nothing, also one that holds the review marker
 workflow of this repository does (ADR-871 of DFXswiss/agent, phase 3). After
 the Hub stored the Review 1 record of the current head of an open pull
 request into `develop` whose head is a branch of this repository, without a
-merge blocker, and on a draft only with the label `ci`, its flow dispatches
+merge blocker, draft or not, its flow dispatches
 every light workflow on the head branch with the inputs `pr` and `head`, as
 `gh workflow run <file> --ref <head branch> -f pr=<number> -f head=<head sha>`
 does.
@@ -181,11 +180,10 @@ For such a branch the owner's order is to take `develop` into it once (a merge o
 
 - Give the Review 1 record for the head. A pull request that is not a draft
   then gets its light checks from the Hub.
-- The order on a draft: set the label `ci` first, then give the Review 1 record.
-  The label alone starts nothing, and no workflow triggers on `labeled` (it
-  would take a runner when the label comes before Review 1). If the label
-  comes after the record, the Hub starts the light checks once it finds the
-  label, or a person starts the light workflow by hand (below).
+- On a draft the Review 1 record starts the light checks as on any other pull
+  request; the label `ci` is no condition and starts nothing. No workflow
+  triggers on `labeled` (it would take a runner when the label comes before
+  Review 1).
 - A person can start a light workflow directly at any time:
   `gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>`
   (or Actions → `test` → Run workflow with those inputs). Without the

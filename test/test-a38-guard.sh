@@ -269,7 +269,7 @@ done <<'SENTENCES'
 1. On a pull request no run that takes a runner starts before a Review 1 record for its **current head** exists for that pull request
 This holds for drafts and for pull requests that are not drafts. The label `ci` does not lift this gate.
 A new commit voids it until a Review 1 record names the new head.
-2. After that record only the light checks start by themselves; a draft also needs the label `ci`
+2. After that record only the light checks start by themselves, draft or not; the label `ci` is no condition.
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a person's explicit order). No suite is deleted; each stays runnable by hand.
 4. A newer commit cancels everything of the older one at once (the light group below). No deploy run in progress is cancelled: `front-api DEV`, `front-api PRD` and `core publish` have no group, so every run goes to its end; `front-api STG` queues in its group `front-api-stg`, where GitHub keeps one waiting run and a newer run (push or dispatch) replaces a still waiting one, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` can replace the waiting push run and then fails its branch check, so the workflow is then run again on `staging`.
 No workflow trigger has a `paths` or `paths-ignore` filter: on a release pull request or a pushed branch, a newer commit that drops every matching change would start no newer run, and the run of the older commit would not be cancelled.
@@ -291,7 +291,7 @@ while IFS= read -r sentence; do
   grep -Fq -- "$sentence" <<<"$review_flat" || fail "ci_start_rule: REVIEW.md item 2 must state: ${sentence}"
 done <<'SENTENCES'
 - `skipped` and a missing `test` check do not count as green.
-By the CI start rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test` run itself until a Review 1 record names its current head (a draft also needs the label `ci`).
+By the CI start rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test` run itself until a Review 1 record names its current head, draft or not, without the label `ci`.
 Check runs belong to the commit, so its head may already show a `test` check of another run of the same commit; that does not count.
 Green means a real `success` run of `test` on the head as its newest `test` check, dispatched by the Hub of agent.dfx.swiss or started by a person for that head.
 SENTENCES
@@ -508,10 +508,14 @@ done
 first_step=$(awk '/^    steps:$/ { s = 1; next } s && /^      - name: / { sub(/^      - name: /, ""); print; exit }' "$repo_root/.github/workflows/release-source-branch.yml")
 [ "$first_step" = 'Reject any head other than the previous branch of the release path' ] || fail "ci_start_rule: Release source branch must reject a wrong head in its first step, before checkout"
 grep -Fq 'Only a review record counts, never a comment: a comment counts for nothing, also one that holds the review marker `<!-- A38-REVIEW:v1 -->`.' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must say only a review record counts, never a comment"
-# The order on a draft (label ci first, then Review 1) and the remedy for the
-# reversed order; no labeled trigger replaces it.
-grep -Fq 'The order on a draft: set the label `ci` first, then give the Review 1 record.' "$contrib" || fail "ci_start_rule: CONTRIBUTING must state the order label ci, then Review 1"
-grep -Fq 'If the label comes after the record, the Hub starts the light checks once it finds the label, or a person starts the light workflow by hand (below).' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must state the remedy for the reversed order"
+# A draft needs no label ci: the Review 1 record starts its light checks; no
+# labeled trigger exists.
+grep -Fq 'On a draft the Review 1 record starts the light checks as on any other pull request; the label `ci` is no condition and starts nothing.' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must say a draft needs no label ci"
+for stale in 'The order on a draft' 'a draft also needs the label `ci`' 'on a draft only with the label `ci`'; do
+  if grep -Fq -- "$stale" <<<"$contrib_flat"; then
+    fail "ci_start_rule: CONTRIBUTING must not make the label ci a condition on a draft: ${stale}"
+  fi
+done
 grep -Fq "For such a branch the owner's order is to take \`develop\` into it once (a merge of \`develop\`), then post Review 1 for the new head" "$contrib" || fail "ci_start_rule: CONTRIBUTING must name the remedy for an old branch"
 grep -Fq 'cannot take that dispatch (its old light workflow has neither the inputs nor this step); take `develop` into it once.' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must say a branch without the inputs cannot take the dispatch"
 if grep -Fq 'still runs its old light workflow' "$contrib"; then
