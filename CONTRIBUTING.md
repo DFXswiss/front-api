@@ -106,7 +106,7 @@ excluded only because packages/core has its own 100% gate
 
 ### CI start rule
 
-No CI before Review 1. The owner's CI start rule applies to every
+No CI before Review 1. The CI start rule applies to every
 workflow of this repository:
 
 1. On a pull request no run that takes a runner starts before a Review 1
@@ -551,8 +551,16 @@ Full explanation.
 </details>
 ```
 
-This is a public repository: English in commit messages, code comments, and the
-details body. The `DE:` block is the German summary only.
+This is a public repository, and everything in it is written in English:
+documentation, rule texts, code comments, commit messages, pull request titles
+and texts (the details body included). A rule is stated as a rule, in the
+present tense, with what applies and to whom. It never quotes a person, names
+no speaker and carries no verbatim sentence; the reason and the date of a
+decision belong in the pull request that brings it, not in the rule text. The
+only exceptions are the `DE:` block of a pull request text, which is the German
+summary only (also in the release pull requests that
+`.github/workflows/auto-release-pr.yaml` opens), and the bilingual EN/DE review
+comments on pull requests (for example the title `Erster Review mit `).
 
 ## PR Completeness
 
@@ -640,8 +648,8 @@ Missing any applicable item = changes requested.
   forwarding list.
 - A GET/HEAD on a listed path is listed only without a non-empty `Authorization` and
   without a query string. An `Authorization` header that is empty or holds
-  only whitespace counts as absent (decided by the owner: the app's SDK sends an
-  empty header for visitors without a session); a non-empty `Authorization`
+  only whitespace counts as absent (the app's SDK sends an empty header for
+  visitors without a session); a non-empty `Authorization`
   still makes the request unlisted. With a non-empty `Authorization` or a
   query string it is unlisted and forwarded to
   `BACKEND_URL` like every other unlisted request, with no 100ms rule. A listed
@@ -729,10 +737,9 @@ Missing any applicable item = changes requested.
 
 ## Every API call of app.dfx.swiss within 100 ms
 
-Rule of the owner, verbatim: "die 100 ms regel will ich auch für app.dfx.swiss" and "Ich will keine RUnner Schwankungs
-ausreden, ich will eine top performante api"; made precise on 2026-12-23, verbatim: „in agent, wallet-api, front-api
-ist die 100ms Regel vollständig strikt umzusetzen“. The decision record is
-[docs/100-ms-rule.md](docs/100-ms-rule.md). In this repository the rule is fully strict:
+The 100 ms rule holds for every API call of app.dfx.swiss, and the noise of a runner never excuses a slow call. The
+decision record is [docs/100-ms-rule.md](docs/100-ms-rule.md). In this repository, as in the agent and the wallet API,
+the rule is fully strict:
 
 - **Every call within 100 ms.** No API call of app.dfx.swiss takes longer than 100 ms, for every single request,
   measured at this process from the request line and headers received to the last byte of the answer handed to the
@@ -746,8 +753,8 @@ ist die 100ms Regel vollständig strikt umzusetzen“. The decision record is
 - **A violation is a product defect and is repaired.** It is repaired in a pull request of its own with the figures
   before and after, never behind a feature switch, never explained with the noise of a CI runner and never answered
   with a higher bound; only the owner exempts a call. A forwarded call over the bound is repaired where its time is
-  spent; when that is in the upstream HTTP backend, whose rule is to document a violation (owner, 2026-12-23: „in app und
-  backend nicht, dort reicht es verstösse zu dokumentieren“), the call is documented with its figures in
+  spent; when that is in the upstream HTTP backend, where the rule is not strict and a violation is documented, the
+  call is documented with its figures in
   DFXswiss/app, `docs/100-ms-inventory.md`, and this process keeps its own share of the call within the bound.
 - **Every review checks it** (REVIEW.md, section 13). A pull request that adds or changes a call shows that it holds
   the rule at a volume like production's.
@@ -757,8 +764,8 @@ orchestrator is no decision of the owner and must never be described as one. Thi
 violation of this process is repaired as it says. A task that finds one beside its job reports it at once with its
 figures, and a person or the orchestrator orders the repair at once as a job of its own; the finding task does not
 open the repair pull request itself. A review lists such a reported violation whose repair is ordered under
-`Set aside:` with the reason "100 ms violation recorded, repaired in its own pull request (owner rule of
-2026-12-23)"; it is no defect of the pull request that reports it.
+`Set aside:` with the reason "100 ms violation recorded, repaired in its own pull request (CONTRIBUTING.md, 100 ms
+rule)"; it is no defect of the pull request that reports it.
 
 ## Naming & code style
 
@@ -856,9 +863,8 @@ read-only role against a real Postgres.
 
 ## Development and release workflow
 
-This repository applies the rule "DFX – Verbindlicher Entwicklungs- und
-Freigabeworkflow" (DFX binding development and release workflow) of the DFX
-team rule set. Its binding core applies here as written below; where this
+This repository applies the rule "DFX binding development and release
+workflow" of the DFX team rule set. Its binding core applies here as written below; where this
 repository cannot meet a point today, the deviations after the list name it.
 
 - Development, deployment and feature activation are separate steps.
@@ -868,9 +874,8 @@ repository cannot meet a point today, the deviations after the list name it.
 - Deployments to Develop and Staging are automatic: no manual step and no
   approval between a merge and the rollout to the environment of that branch.
   There is no two-key gate and no other approval for Develop and Staging, and
-  none is planned (decided by the owner on 2026-12-15). Production is rolled
-  out only after two valid approvals from whitelisted keys (decided by the
-  owner on 2026-12-14); a merge into `main` is not the production rollout
+  none is planned. Production is rolled out only after two valid approvals
+  from whitelisted keys; a merge into `main` is not the production rollout
   (Production rollout, below).
 - The release pull requests `develop` → `staging` and `staging` → `main` are
   opened only by the repository's release automation, never by hand and never
@@ -983,19 +988,16 @@ rule set:
   a path from it (recreating the container with the new value, no code
   deploy) switches that route back to the cache. While `dbMasterData` is off
   it switches nothing on.
-- **Staging equals Production.** Decided by the owner on 2026-12-14, verbatim: "die
-  Feature Schalter müssen zwischen PRD und STG immer identsich sein, wenn es
-  nicht identisch ist, ist es ein bug! bitte sicherstellen dass das als Regel
-  definiert und korrekt umgesetzt ist" (the feature switches of PRD and STG
-  must always be identical; a difference is a bug). There is no exception: no
+- **Staging equals Production.** The feature switches of Staging and
+  Production are always identical; a difference between them is a bug, and
+  this rule is enforced (below). There is no exception: no
   allowlist, no test exception, no second file, no override that switches a
   feature on and no environment variable that sets a feature switch (apart
   from the emergency off-switch of Development and release workflow,
   Emergency exception, which can only switch off and stays as written; its
   follow-up configuration pull request changes `stg.json` and `prd.json`
   together).
-  Interpretation (by the session that implemented the rule; the owner may
-  correct it): the rule applies to the versioned files at every commit of
+  Interpretation, which the owner may correct: the rule applies to the versioned files at every commit of
   every branch, so `stg.json` equals `prd.json` in every switch, key set and
   value. An activation or deactivation pull request therefore changes the line
   of that switch in `stg.json` and in `prd.json` together, and the only
@@ -1044,25 +1046,16 @@ Deviations of today's state from the model and the rule:
 
 ### External providers: mocks on Develop and Staging
 
-Decided by the owner on 2026-12-14, verbatim, in two statements: "[...]
-Externe Anbieter wie Banken und Mails müssen mittels Mocks abgedeckt werden, so
-dass man alles vollständig simulieren kann." and "[...] Das sollte klar als
-Regel definiert sein, dass es auf Staging und Develop mit Mocks abgedeckt wird.
-Alles, was wir mit Tests abdecken können, wird mit Tests abgedeckt. Externe
-Anbieter wie Banken, die werden mit Mocks abgedeckt." (first statement:
-external providers such as banks and mail must be covered by mocks, so that
-everything can be simulated completely; second statement: it should be defined
-clearly as a rule that it is covered with mocks on Staging and Develop;
-whatever can be covered by tests is covered by tests; external providers such
-as banks are covered with mocks). The test-suite part
-of this rule stands in the public app repository (DFXswiss/app,
-CONTRIBUTING.md, "What 100 % means").
+External providers such as banks and mail are covered by mocks, so that
+everything can be simulated completely. The test-suite part of this rule
+stands in the public app repository (DFXswiss/app, CONTRIBUTING.md, "What
+100 % means").
 
 - On Staging and Develop, external providers are covered by mocks, so that
   everything can be simulated completely.
 - Whatever can be covered by tests is covered by tests.
 
-Interpretation (by the session that wrote this rule; the owner may correct it):
+Interpretation, which the owner may correct:
 
 - **Upstreams of the same environment.** The upstream HTTP backend
   (`BACKEND_URL`, the DFX API), the wallet upstream (`WALLET_API_URL`) and the
@@ -1106,8 +1099,8 @@ outside this repository, unless an entry names a change here):
   valid URL) or `SQL_HOST` unset where Production's is set answers `503` on
   the paths of that upstream (`/v1/wallet` and the paths under it;
   `/v1/country` and `/v1/language` on a cache miss), so those paths cannot be
-  simulated there, against the owner's aim that everything can be simulated
-  completely (decision above). The values per deployment are not in this
+  simulated there, against the rule above that everything can be simulated
+  completely. The values per deployment are not in this
   repository, so it cannot show whether a Develop or Staging deployment does
   so.
 - Nothing in the code checks that `BACKEND_URL`, `WALLET_API_URL` and
@@ -1177,7 +1170,7 @@ Each push to one of these branches publishes the image of its environment
 only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
 with the git SHA) and notifies the deployment environment, with no manual
 step in between. For Develop and Staging that is the whole release, with no
-approval (decided by the owner on 2026-12-15); for Production it is not
+approval; for Production it is not
 (see Production rollout below). Host names of the environments follow
 `<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
 names no host.
@@ -1211,14 +1204,12 @@ Deviations of today's state from this flow, outside this repository's files:
 ### Production rollout
 
 Production is rolled out only after exactly two valid approvals from
-whitelisted keys (decided by the owner on 2026-12-14). Nothing requires the
+whitelisted keys. Nothing requires the
 two approvals to come from two different devices or two different persons. A
 merge into `main` by a person is not the production rollout.
 
 Develop and Staging deploy automatically from `develop` and `staging`, without
-an approval; the two approvals apply to Production only (decided by the owner
-on 2026-12-15, replacing the plan of 2026-12-12 for a two-key gate in all
-environments).
+an approval; the two approvals apply to Production only.
 
 - `front-api PRD` (`.github/workflows/front-api-prd.yaml`) only publishes the
   image `:latest` with the git SHA. Publishing `:latest` is no production
