@@ -738,13 +738,15 @@ ist die 100ms Regel vollständig strikt umzusetzen“. The decision record is
   measured at this process from the request line and headers received to the last byte of the answer handed to the
   transport, every wait included; a forwarded call counts end to end here, the upstream's work included. One request
   over 100 ms breaks the rule; a percentile is never the bound. The deadline rules of "This process" stay as they are:
-  a known route is cut at 100 ms, a forwarded request is measured, never cut.
+  a known route is cut at 100 ms, a forwarded request is measured, never cut. A call that waits on purpose (the
+  wait-endpoint exception at the top of this file) is open for this rule until the owner decides on it
+  ([docs/100-ms-rule.md](docs/100-ms-rule.md), item 4); its duration alone does not fail review or CI.
 - **Every statement within 100 ms.** A database statement on a database route runs in the background and is capped
   below the bound (`statement_timeout` 90 ms); no statement runs on the request path.
 - **A violation is a product defect and is repaired.** It is repaired in a pull request of its own with the figures
   before and after, never behind a feature switch, never explained with the noise of a CI runner and never answered
   with a higher bound; only the owner exempts a call. A forwarded call over the bound is repaired where its time is
-  spent; when that is in DFXswiss/backend, whose rule is to document a violation (owner, 2026-12-23: „in app und
+  spent; when that is in the upstream HTTP backend, whose rule is to document a violation (owner, 2026-12-23: „in app und
   backend nicht, dort reicht es verstösse zu dokumentieren“), the call is documented with its figures in
   DFXswiss/app, `docs/100-ms-inventory.md`, and this process keeps its own share of the call within the bound.
 - **Every review checks it** (REVIEW.md, section 13). A pull request that adds or changes a call shows that it holds
