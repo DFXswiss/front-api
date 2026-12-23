@@ -117,7 +117,7 @@ workflow of this repository:
    does not lift this gate.
    A new commit voids it until a Review 1 record names the new head.
    The two exceptions are in item 5.
-   The review process itself takes no runner of this repository: the Hub of agent.dfx.swiss reads the review records and the local CI record of the head from the Agent database and reports its decision as the check run `agent/approval` (see "What still runs before Review 1").
+   The review process itself takes no runner of this repository: the Hub of agent.dfx.swiss reads the review records and the `local_ci` record of the head from the Agent database and reports its decision as the check run `agent/approval` (see "What still runs before Review 1").
 2. After that record only the light checks start by themselves; a draft
    also needs the label `ci` (GitHub compares label names without case, so
    `CI` is the same label).
@@ -146,8 +146,8 @@ session of agent.dfx.swiss gives with the operation `review.verdict` and its
 clear half, naming this repository, the pull request's number and its current
 head SHA, and that the Hub stores in the Agent database. It counts for the CI
 start rule only without a merge blocker. Only a review record counts, never a
-comment: a comment counts for nothing, also one that holds the former review
-marker `<!-- A38-REVIEW:v1 -->`. A head has at most one record per review run.
+comment: a comment counts for nothing, also one that holds the review marker
+`<!-- A38-REVIEW:v1 -->`. A head has at most one record per review run.
 
 **The Hub** of agent.dfx.swiss starts the light checks after Review 1; no
 workflow of this repository does (ADR-871 of DFXswiss/agent, phase 3). After
@@ -208,7 +208,7 @@ feature branch and the close of a pull request start `cancel older test run`, wh
 
 No comment and no finished run starts a workflow of this repository: no
 workflow has an `issue_comment`, `schedule` or `workflow_run` trigger. The Hub
-of agent.dfx.swiss reads the review records and the local CI record itself,
+of agent.dfx.swiss reads the review records and the `local_ci` record itself,
 judges A38 with its gate's check run `agent/approval` (it replaces
 `A38 / report`). Draft and Ready are the author's: the Hub moves no pull
 request between them, and nothing returns a pull request to draft by itself;
@@ -320,7 +320,7 @@ Hub dispatches for this repository, gets its own canceller and is listed in
 Fail closed on the race: when the Hub's dispatch reaches a branch that moved
 after its check, `test` on the newer commit is red (its first step fails),
 never skipped, so it never counts as passed. That commit gets its own Review 1
-comment, whose dispatch gives the real run. A branch whose light workflow lacks
+record, whose dispatch gives the real run. A branch whose light workflow lacks
 the inputs `pr` and `head` cannot take that dispatch (its old light workflow has
 neither the inputs nor this step); take `develop` into it once.
 
@@ -901,8 +901,8 @@ repository cannot meet a point today, the deviations after the list name it.
   release pull request from `develop` into `staging`. An AI agent merges once
   every condition is met on the current head of that pull request: the
   reviews the A38 process requires for that pull request (the Review 1 and
-  Review 2 records) name exactly that head and report no blocking finding,
-  the local CI report is there where the A38 process requires one, every
+  Review 2 records) name exactly that head and hold no merge blocker, the
+  `local_ci` record is there where the A38 process requires one, every
   required check is green (red, error, cancelled, skipped or absent is not
   green), the pull request is out of draft and GitHub reports it mergeable
   without a conflict, every commit is signed and GitHub-verified, and no
