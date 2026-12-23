@@ -3,15 +3,12 @@
 This is the decision record of the rule in this repository. The rules of the [README](../README.md) and of
 [CONTRIBUTING.md](../CONTRIBUTING.md), "This process", stay as they are; this page says how they relate to it.
 
-## The owner's words
+## Origin
 
-> die 100 ms regel will ich auch für app.dfx.swiss
-
-> Ich will keine RUnner Schwankungs ausreden, ich will eine top performante api
-
-The rule is the one of agent.dfx.swiss, carried over as it is written there (DFXswiss/agent, rule E-87 and its
-ADR-1191, "every API call answers within 100 ms"). DFXswiss/app holds it for its pages and the calls it makes
-(`docs/100-ms-rule.md` there).
+The 100 ms rule holds for app.dfx.swiss as well, and the noise of a runner never excuses a slow call. The rule is the
+one of agent.dfx.swiss, carried over as it is written there (DFXswiss/agent, rule E-87 and its ADR-1191, "every API
+call answers within 100 ms"). DFXswiss/app holds it for its pages and the calls it makes (`docs/100-ms-rule.md`
+there).
 
 ## Decision
 
