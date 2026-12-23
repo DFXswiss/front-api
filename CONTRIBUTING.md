@@ -756,7 +756,9 @@ A task opens only the pull requests of its job; side findings are recorded and r
 orchestrator is not an owner decision and is never named one. This does not weaken the strict rule above: a 100 ms
 violation of this process is repaired as it says. A task that finds one beside its job reports it at once with its
 figures, and a person or the orchestrator orders the repair at once as a job of its own; the finding task does not
-open the repair pull request itself.
+open the repair pull request itself. A review lists such a reported violation whose repair is ordered under
+`Set aside:` with the reason "100 ms violation recorded, repaired in its own pull request (owner rule of
+2026-12-23)"; it is no defect of the pull request that reports it.
 
 ## Naming & code style
 
