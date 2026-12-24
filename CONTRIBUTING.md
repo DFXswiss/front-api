@@ -61,8 +61,8 @@ of the database routes, `test/shadow/compare-master-data.js`): like
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
-allowlist), the check of the response times a pull request touches ("Affected
-tests and response times"), `bash test/test-release-source-branch.sh`,
+allowlist), the checks of the response times and the heavy test runs a pull
+request touches ("Affected tests and response times"), `bash test/test-release-source-branch.sh`,
 `bash test/test-release-ancestry.sh` (the cases of
 `scripts/release-ancestry.sh` on synthetic histories),
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
@@ -72,7 +72,7 @@ every other job that starts by itself has a limit under 10 minutes. This reposit
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
-Employees are not required to run it locally; those seven commands and that check are the
+Employees are not required to run it locally; those seven commands and those two checks are the
 local equivalent (`npm ci` first if `c8` or `yaml` is missing; `jq` is needed
 by the CI start rule test). A pull request runs `test` only after the Review 1
 record of its head; see "CI start rule" below. No label starts a heavy suite; there is no
@@ -110,7 +110,7 @@ Only here:
 
 - List: `docs/test-results.csv`. Definition of the runs: `test/heavy-runs.json`;
   the arm `heavy_runs` of `test/test-a38-guard.sh` fails when a heavy test
-  belongs to no run or a file of `src/` to no topic.
+  belongs to no run or a file of `src/` to no topic and is not `central`.
 - Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs
   `npm ci` and Docker. Enter the result:
   `node scripts/heavy-runs/enter.js <log>`.
@@ -260,7 +260,7 @@ Each workflow and its decision:
 Light checks of this repository:
 
 - `test` (`.github/workflows/test.yml`): `npm ci`, the seven bash commands
-  and the check of the touched response times above, the unit and pin tests of `server.js` with its c8 coverage gate, no
+  and the checks of the touched response times and heavy test runs above, the unit and pin tests of `server.js` with its c8 coverage gate, no
   service container, database, browser or Docker build. It has a limit of 3
   minutes and takes about 1 to 1.5 minutes.
 

@@ -60,22 +60,34 @@ function touchedBy({ heavy, runs }, changed) {
   return { touched, shared };
 }
 
-function judgeTouched(definition, base, root) {
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 }).trim();
-  const list = (text) => text.split('\n').filter(Boolean);
+// `text` is the list as it is now, with uncommitted changes.
+function judgeTouched(definition, text, base, root, now) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const list = (output) => output.split('\0').filter(Boolean);
   // The row at a commit; a commit before the list exists has none.
   const rowAt = (commit, name) =>
     git('ls-tree', '--name-only', commit, '--', FILE) ? rowsOf(git('show', `${commit}:${FILE}`)).get(name) : undefined;
+  const timeOf = (row) => Date.parse(row?.split(',')[1]) || 0;
 
-  const from = git('merge-base', base, 'HEAD');
-  const changed = list(git('diff', '--name-only', '--no-renames', from, 'HEAD'));
+  const from = git('merge-base', base, 'HEAD').trim();
+  const changed = list(git('diff', '--name-only', '--no-renames', '-z', from));
   const { touched, shared } = touchedBy(definition, changed);
+  // The state before the last own change of the files. A merge of the base brings changes of others; of a merge only
+  // what was resolved by hand is an own change.
+  const beforeLast = (files) => {
+    if (git('diff', '--name-only', 'HEAD', '--', ...files)) return 'HEAD';
+    const options = ['--diff-merges=remerge', '--name-only', '--no-renames', '--format=%x00%H'];
+    const commits = list(git('log', ...options, `${from}..HEAD`, '--', ...files)).map((entry) =>
+      entry.trim().split('\n'),
+    );
+    const last = commits.find(([, ...names]) => names.some(Boolean));
+    return last ? `${last[0]}^` : from;
+  };
   const due = [...touched].flatMap(([name, files]) => {
-    const row = rowAt('HEAD', name);
-    // A merge of the base brings changes of others; the last own change is what the result must follow.
-    const last = git('log', '-1', '--no-merges', '--format=%H', `${from}..HEAD`, '--', ...files);
-    const before = [from, ...(last ? [`${last}^`] : [])].map((commit) => rowAt(commit, name));
-    const reason = redOf(row) ?? (before.includes(row) ? 'not renewed after the last change' : undefined);
+    const row = rowsOf(text).get(name);
+    const isRenewed = row !== rowAt(beforeLast(files), name) && timeOf(row) > timeOf(rowAt(from, name));
+    const reason =
+      redOf(row) ?? (timeOf(row) > now ? 'in the future' : isRenewed ? undefined : 'not renewed after the last change');
     return reason ? [{ name, reason }] : [];
   });
   return { touched, shared, due };
@@ -121,7 +133,7 @@ function judge(root, base, now) {
   const definition = readDefinition(root);
   const { text, names } = readRows(definition, root);
   if (!base) return { of: names.length, due: judgeAge(text, names, now) };
-  const change = judgeTouched(definition, base, root);
+  const change = judgeTouched(definition, text, base, root, now);
   return { of: change.touched.size, ...change };
 }
 
