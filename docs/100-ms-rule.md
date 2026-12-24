@@ -34,12 +34,29 @@ there).
 
 ## What the rule requires of its enforcement
 
-The rule requires the following; this decision states them as requirements, not as things that exist:
+The rule requires the following. The record of every request exists (below); the test of every request, the metric and
+the alarm are requirements, not things that exist:
 
 - A timing test in the normal CI that fails when a single request through this process, listed or forwarded, takes
   longer than 100 ms end to end.
 - This process records the duration of every request, per route, as point 1 measures it, without bodies, parameters
   or secrets; a metric of these durations and an alarm for every single request over the bound.
+
+## The record
+
+`src/request-time/request-time.ts` writes one line to stderr per request, when its response closes:
+
+```text
+response-time 2026-01-31T08:58:08.537Z 3.377ms 200 GET /v1/asset
+```
+
+It holds the time of day, the duration as item 1 measures it, the status and the endpoint, and nothing the client sent:
+the method and path of a listed route, `<prefix>/*` for a nested path below a listed prefix, `ANY /v1/wallet/*` and
+`ANY /*` for what this process forwards, and `<method> unmatched` for a refused target. A connection that closed before
+the last byte ends the line with `aborted`; its status is 200 when no head was sent yet. An event stream ends the line
+with `stream`, whoever closed it: the time it stayed open is no answer time.
+The time starts when this process handles the request: a wait before that, while its event loop is busy, is not in it.
+An upgrade, a request Node refuses before the handler and a request cut when the process exits leave no line.
 
 ## Measured
 

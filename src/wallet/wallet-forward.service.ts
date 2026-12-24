@@ -5,6 +5,7 @@ import { backendPortFor } from '../config/config';
 import { forwardHeaders } from '../http/request-target';
 import { canWrite, onUpstreamBreak, sendJson } from '../http/response';
 import { requestPath } from '../listed-route/allowlist';
+import { markEventStream } from '../request-time/request-time';
 
 // Case-insensitive because upstream route matching is case-insensitive; the
 // forwarded path keeps its case. `url` is the target checked by
@@ -24,6 +25,7 @@ export function isEventStream(headers: http.IncomingHttpHeaders): boolean {
 // logged with its duration when it closes.
 export function streamWallet(req: http.IncomingMessage, res: http.ServerResponse, up: http.IncomingMessage): void {
   const started = Date.now();
+  markEventStream(res);
   const headers = { ...up.headers };
   delete headers['transfer-encoding'];
   delete headers['content-length'];
