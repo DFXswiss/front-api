@@ -73,10 +73,10 @@ exceeded`, emits an `ERROR` log, and CI fails.
 ## Response times
 
 The last measured time of every endpoint is in [docs/response-times.csv](docs/response-times.csv): one row per endpoint,
-`duration_ms` measured as [docs/100-ms-rule.md](docs/100-ms-rule.md), item 1 says, `measured_at` in UTC, both empty
-while no such measurement is recorded. `GET <prefix>/*` is every nested path this process answers below a listed prefix;
-what it forwards has two rows, `ANY /v1/wallet/*` and `ANY /*`, because no forwarded route is named here. The file is
-renewed from recorded lines, never by hand:
+`duration_ms` measured as [docs/100-ms-rule.md](docs/100-ms-rule.md), item 1 says, `measured_at` in UTC, both `0`
+(never measured, not 0 ms) while no such measurement is recorded. `GET <prefix>/*` is every nested path this process
+answers below a listed prefix; what it forwards has two rows, `ANY /v1/wallet/*` and `ANY /*`, because no forwarded
+route is named here. The file is renewed from recorded lines, never by hand:
 
 ```sh
 node scripts/response-times/update.js requests.log
