@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -34,6 +35,22 @@ test('every heavy test of the code belongs to exactly one run, and every path of
   for (const entry of runs) assert.ok(Object.hasOwn(needs, entry.needs), entry.name);
 });
 
+test('the command of every run runs all of its files', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heavy-runs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const two = ['first.js', 'second.js'].map((name) => path.join(dir, name));
+  // Without it, a test runner started by a test runs nothing.
+  const env = { ...process.env, NODE_TEST_CONTEXT: undefined };
+  for (const { command } of runs) {
+    for (const code of [0, 1]) {
+      fs.writeFileSync(two[0], '');
+      fs.writeFileSync(two[1], `process.exitCode = ${code};`);
+      const { status } = spawnSync(commandOf({ command }, two), { cwd: ROOT, env, shell: true });
+      assert.equal(status, code, command);
+    }
+  }
+});
+
 test('docs/test-results.csv has exactly one readable row per run, in the order of the definition', () => {
   assert.deepEqual(rowProblems(fs.readFileSync(path.join(ROOT, 'docs', 'test-results.csv'), 'utf8'), names), []);
 });
@@ -58,9 +75,12 @@ test('refuses a name or a path twice, a name that breaks a row, and a run withou
   assert.deepEqual(twice.problems, ['two runs are named a', 'test/a is a path of two runs']);
   assert.deepEqual(assign([run('a,b', 'test/a')], ['test/a/one']).problems, ['not a name for a row: a,b']);
   assert.deepEqual(assign([{ ...run('a', 'test/a'), command: '' }], ['test/a/one']).problems, [
-    'a: no command, needs or paths',
+    'a: no command, needs, paths or code',
   ]);
-  assert.deepEqual(assign([run('a')], []).problems, ['a: no command, needs or paths']);
+  assert.deepEqual(assign([run('a')], []).problems, ['a: no command, needs, paths or code']);
+  assert.deepEqual(assign([{ ...run('a', 'test/a'), code: undefined }], ['test/a/one']).problems, [
+    'a: no command, needs, paths or code',
+  ]);
 });
 
 test('takes a run without a result and a passed or failed one, and nothing between', () => {
@@ -90,11 +110,12 @@ test('takes a run without a result and a passed or failed one, and nothing betwe
 test('every file of src/ belongs to a topic or is named central, and every entry holds a file', () => {
   assert.deepEqual(codeProblems(definition, filesBelow('src')), []);
 
-  const topics = { central: ['src/c', 'src/a'], runs: [{ ...run('a'), code: ['src/a', 'src/gone'] }] };
+  const topics = { central: ['src/c', 'src/a', 'src/a/x.ts'], runs: [{ ...run('a'), code: ['src/a', 'src/gone'] }] };
   assert.deepEqual(codeProblems(topics, ['src/a/x.ts', 'src/b.ts', 'src/c/x.ts']), [
     'src/b.ts belongs to no topic and is not central',
     'src/gone holds no file',
-    'src/a is a topic and central',
+    'src/a is in a topic and central',
+    'src/a/x.ts is in a topic and central',
   ]);
 });
 
@@ -172,6 +193,14 @@ test('starts exactly the named run with what it needs, reports it and ends with 
     assert.equal(report.result, result);
     const row = [report.test, report.last_run, report.duration_seconds, report.cpu_cores, report.result].join(',');
     assert.deepEqual(rowProblems(`${HEADER}\n${row}\n`, [names[0]]), []);
+  }
+});
+
+test('a command that cannot start is no red test', async () => {
+  for (const end of [126, 127]) {
+    const { code, lines, removed } = await startFirst(end);
+    assert.match(code, /could not start \(\d+\): no result/);
+    assert.deepEqual([lines, removed], [[], 1]);
   }
 });
 
