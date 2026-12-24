@@ -27,7 +27,9 @@ function endpointsOf(allowlist, controller) {
       ['listed-route/allowlist.ts', allowlist],
       ['wallet-login-metrics/wallet-login-metrics.controller.ts', controller],
     ]) {
-      fs.mkdirSync(path.dirname(path.join(root, 'src', file)), { recursive: true });
+      fs.mkdirSync(path.dirname(path.join(root, 'src', file)), {
+        recursive: true,
+      });
       fs.writeFileSync(path.join(root, 'src', file), text);
     }
     return listEndpoints(root);
