@@ -47,7 +47,7 @@
     {
       "workflow": ".github/workflows/release-source-branch.yml",
       "job": "release-source",
-      "reason": "Checks that a pull request into staging comes from this repository's develop branch and one into main from its staging branch; it fails any other pull request there in its first step, before any checkout. It reads GitHub pull-request metadata and is not an author test of this process."
+      "reason": "Checks that a pull request into staging comes from this repository's develop branch and one into main from its staging branch; it fails any other pull request there in its first step, before any checkout. For main it also judges docs/response-times.csv. It reads GitHub pull-request metadata and is not an author test of this process."
     },
     {
       "workflow": ".github/workflows/cancel-light-test.yml",

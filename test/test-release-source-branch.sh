@@ -13,6 +13,7 @@
 #   branch compared (HEAD_REF vs expected)           head_check
 #   staging extra commits rejected on main release   staging_extra
 #   one merge base (scripts/release-ancestry.sh)     ancestry
+#   response times checked on main release only      response_times
 #   mismatch exits 1                                 fail_closed
 #   runs-on ubuntu-latest                            runner
 #   no YAML if: key (skipped required check = pass)  no_skip_if
@@ -70,6 +71,21 @@ ancestry_line=$(grep -n 'name: Require one merge base with the base branch' "$wf
 if [ "$head_line" -ge "$checkout_line" ] || [ "$checkout_line" -ge "$ancestry_line" ]; then
   fail "ancestry: step order must be head check, checkout, ancestry"
 fi
+times=$(awk '
+  /^      - name: Require a current response time of every endpoint$/ { step = 1; next }
+  step && /^        run: \|$/ { inside = 1; next }
+  inside { sub(/^          /, ""); print }
+' "$wf")
+[ -n "$times" ] || fail "response_times: step missing"
+# The step's shell with a stand-in for node: it runs the check for main only and
+# fails with it.
+times_gate() {
+  BASE_REF=$1 CHECK=$2 bash -c 'node() { [ "$*" = scripts/response-times/check.js ] && return "$CHECK"; return 9; }; '"$times" >/dev/null 2>&1
+}
+times_gate staging 1 || fail "response_times: a release into staging must not be checked"
+times_gate main 0 || fail "response_times: a passed check must pass"
+if times_gate main 1; then fail "response_times: a red check must fail"; fi
+if times_gate main 2; then fail "response_times: a check that could not judge must fail"; fi
 if grep -E '^[[:space:]]+(- )?["'"'"']?if["'"'"']?[[:space:]]*:' "$wf"; then
   fail "no_skip_if: YAML if: key would skip a required check"
 fi

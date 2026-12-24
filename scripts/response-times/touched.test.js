@@ -1,0 +1,122 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const { main } = require('./check');
+const { codeByEndpoint } = require('./touched');
+const { ROOT } = require('./update');
+
+const HEADER = 'endpoint,duration_ms,measured_at\n';
+const FILES = {
+  'src/listed-route/allowlist.ts': `
+    export const CACHE_PREFIXES = [];
+    export const EXACT_GET_PATHS = ['/', '/version'];
+    export const DERIVED_GET_PATHS = ['/v1/status'];`,
+  'src/listed-route/listed-route.controller.ts': `
+    import { Cache } from './cache';
+    import { send } from '../http/send';
+    export class Listed {
+      constructor(private readonly cache: Cache) {}
+      redirectToSwagger() { return send(1); }
+      answerListed() { return this.cache.get(); }
+    }`,
+  'src/listed-route/cache.ts': `
+    import { deep } from './deep';
+    export class Cache {
+      get() { return deep(); }
+      other() { return 3; }
+    }`,
+  'src/listed-route/deep.ts': 'export function deep() { return 2; }',
+  'src/version/version.controller.ts': 'export class Version { answerVersion() { return 1; } }',
+  'src/wallet-login-metrics/wallet-login-metrics.controller.ts': `
+    @Controller('v1/login') export class Login { answerRecord() { return 1; } answerPreflight() { return 2; } }`,
+  'src/wallet/wallet-forward.service.ts': 'export class Wallet { proxyWallet() { return 1; } }',
+  'src/forward/backend-forward.service.ts': 'export class Backend { proxy() { return 1; } }',
+  'src/http/send.ts': 'export const send = (n: number) => n;',
+  'package-lock.json': '{}',
+  'docs/response-times.csv': `${HEADER}GET /,0,0\nGET /v1/status,5.0,2026-01-01T00:00:00.000Z\n`,
+};
+
+// The endpoints that are due after `edits` (file -> [from, to]) on a branch, and the report.
+function change(edits, isCommitted = true) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'response-times-'));
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  };
+  const run = (...args) => {
+    const lines = [];
+    const code = main(['--root', root, '--base', 'base', ...args], { log: (line) => lines.push(line) });
+    return { code, text: lines.join('\n') };
+  };
+  try {
+    for (const [file, text] of Object.entries(FILES)) write(file, text);
+    git('init', '-q', '-b', 'base');
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    git('checkout', '-q', '-b', 'change');
+    for (const [file, [from, to]] of Object.entries(edits)) {
+      const text = fs.readFileSync(path.join(root, file), 'utf8');
+      assert.ok(text.includes(from), from);
+      write(file, text.replace(from, to));
+    }
+    if (isCommitted) git('commit', '-q', '-a', '--allow-empty', '-m', 'change');
+    return { ...run(), due: run('--due').text.split('\n').filter(Boolean) };
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('a change of a handler, or of what it calls itself, touches its endpoint only', () => {
+  const listed = 'src/listed-route/listed-route.controller.ts';
+  assert.deepEqual(change({ [listed]: ['send(1)', 'send(2)'] }).due, ['GET /']);
+  assert.deepEqual(change({ 'src/listed-route/cache.ts': ['return deep();', 'return deep() + 1;'] }, false).due, [
+    'GET /v1/status',
+  ]);
+  assert.deepEqual(change({ 'src/version/version.controller.ts': ['return 1', 'return 2'] }).due, ['GET /version']);
+  assert.deepEqual(
+    change({
+      'src/wallet-login-metrics/wallet-login-metrics.controller.ts': ['return 2', 'return 3'],
+      'src/wallet/wallet-forward.service.ts': ['return 1', 'return 2'],
+      'src/forward/backend-forward.service.ts': ['return 1', 'return 2'],
+    }).due,
+    ['ANY /*', 'OPTIONS /v1/login', 'ANY /v1/wallet/*'],
+  );
+});
+
+test('further steps, other functions, comments and layout touch nothing', () => {
+  for (const edits of [
+    { 'src/listed-route/deep.ts': ['return 2', 'return 4'] },
+    { 'src/listed-route/cache.ts': ['return 3', 'return 4'] },
+    { 'src/listed-route/cache.ts': ['return deep();', '// a note\n\n  return deep();'] },
+  ]) {
+    assert.deepEqual(change(edits), { code: 0, text: change({}).text, due: [] });
+  }
+});
+
+test('names a changed shared file as a note and is not red for it', () => {
+  const { code, text, due } = change({ 'src/http/send.ts': ['=> n', '=> n + 1'], 'package-lock.json': ['{}', '{ }'] });
+  assert.equal(code, 0);
+  assert.deepEqual(due, []);
+  assert.match(text, /- package-lock\.json\n- src\/http\/send\.ts\n/);
+});
+
+test('is red until the change renews the time of what it touches', () => {
+  const cache = ['return deep();', 'return deep() + 1;'];
+  const red = change({ 'src/listed-route/cache.ts': cache });
+  assert.equal(red.code, 1);
+  assert.match(red.text, /^1 of 1 touched endpoints due \(1 not renewed\); 0 over 100 ms\n/);
+
+  const row = ['5.0,2026-01-01T00:00:00.000Z', '6.0,2026-01-01T00:00:00.001Z'];
+  assert.equal(change({ 'src/listed-route/cache.ts': cache, 'docs/response-times.csv': row }).code, 0);
+});
+
+test('finds the handler of every endpoint of this process', () => {
+  for (const [endpoint, code] of codeByEndpoint(ROOT)) assert.ok(code, endpoint);
+});

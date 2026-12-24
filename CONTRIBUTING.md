@@ -2,6 +2,21 @@
 
 **Wait-endpoint exception:** API endpoints whose purpose is to wait for an event or status change (including long polling) are exempt from the 100ms response deadline. Their HTTP request may remain open for that wait; it must not be cut off at 100ms or fail review or CI solely because of that duration. This exception applies to the response-deadline rules throughout this document. Every individual wait request must be logged with its actual waiting duration; the response-deadline exception does not remove this documentation duty. All other quality requirements remain applicable. It does not permit forwarding a known endpoint. This is a rule clarification; implementing wait endpoints is separate work.
 
+## Affected tests and response times
+
+The rule is defined once, in DFXswiss/agent:
+[What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+Here it means:
+
+- The list of the endpoints is `docs/response-times.csv`.
+  `node scripts/response-times/check.js` names the rows that are due for a
+  release, with `--base origin/develop` those of a change; the light check
+  `test` runs the latter and `Release source branch` the former.
+- `node scripts/response-times/measure.js ['<endpoint>' ... | --base <commit>]`
+  measures them after `npm run build`. The rows `ANY ...` come only from the
+  log of Production (`node scripts/response-times/update.js <log>`): their time
+  holds the whole work of the upstream.
+
 ## Deviating From These Rules
 
 These guidelines are binding. A pull request that knowingly does not meet one of
@@ -476,6 +491,9 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
   check also rejects forks even if the branch has the expected name, and a
   release into `main` whose `staging` head carries a non-merge commit that is
   neither on `main` nor on `develop`.
+- The same check judges `docs/response-times.csv` for a release into `main`
+  ("Affected tests and response times"). It judges the moment it runs, so
+  whoever merges re-runs an old run.
 - The same check runs `scripts/release-ancestry.sh` on both release pull
   requests: head and base must have exactly one merge base, and a release into
   `main` fails when `main` has a commit outside the `staging` head that is no
