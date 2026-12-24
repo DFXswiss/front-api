@@ -14,6 +14,7 @@
 #   staging extra commits rejected on main release   staging_extra
 #   one merge base (scripts/release-ancestry.sh)     ancestry
 #   response times checked on main release only      response_times
+#   heavy test runs checked on main release only     heavy_runs
 #   mismatch exits 1                                 fail_closed
 #   runs-on ubuntu-latest                            runner
 #   no YAML if: key (skipped required check = pass)  no_skip_if
@@ -71,21 +72,31 @@ ancestry_line=$(grep -n 'name: Require one merge base with the base branch' "$wf
 if [ "$head_line" -ge "$checkout_line" ] || [ "$checkout_line" -ge "$ancestry_line" ]; then
   fail "ancestry: step order must be head check, checkout, ancestry"
 fi
-times=$(awk '
-  /^      - name: Require a current response time of every endpoint$/ { step = 1; next }
+# current_step <name>: the shell of the step.
+current_step() {
+  awk -v name="      - name: $1" '
+  $0 == name { step = 1; next }
+  /^      [-#]/ { step = inside = 0 }
   step && /^        run: \|$/ { inside = 1; next }
   inside { sub(/^          /, ""); print }
-' "$wf")
-[ -n "$times" ] || fail "response_times: step missing"
+' "$wf"
+}
 # The step's shell with a stand-in for node: it runs the check for main only and
 # fails with it.
-times_gate() {
-  BASE_REF=$1 CHECK=$2 bash -c 'node() { [ "$*" = scripts/response-times/check.js ] && return "$CHECK"; return 9; }; '"$times" >/dev/null 2>&1
+current_gate() {
+  local arm=$1 script=$2 step
+  step=$(current_step "$3")
+  [ -n "$step" ] || fail "$arm: step missing"
+  gate() {
+    BASE_REF=$1 CHECK=$2 SCRIPT=$script bash -c 'node() { [ "$*" = "$SCRIPT" ] && return "$CHECK"; return 9; }; '"$step" >/dev/null 2>&1
+  }
+  gate staging 1 || fail "$arm: a release into staging must not be checked"
+  gate main 0 || fail "$arm: a passed check must pass"
+  if gate main 1; then fail "$arm: a red check must fail"; fi
+  if gate main 2; then fail "$arm: a check that could not judge must fail"; fi
 }
-times_gate staging 1 || fail "response_times: a release into staging must not be checked"
-times_gate main 0 || fail "response_times: a passed check must pass"
-if times_gate main 1; then fail "response_times: a red check must fail"; fi
-if times_gate main 2; then fail "response_times: a check that could not judge must fail"; fi
+current_gate response_times scripts/response-times/check.js 'Require a current response time of every endpoint'
+current_gate heavy_runs scripts/heavy-runs/check.js 'Require a current result of every heavy test run'
 if grep -E '^[[:space:]]+(- )?["'"'"']?if["'"'"']?[[:space:]]*:' "$wf"; then
   fail "no_skip_if: YAML if: key would skip a required check"
 fi

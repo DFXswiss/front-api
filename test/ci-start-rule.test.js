@@ -102,14 +102,16 @@ const CONTROL_STEPS = {
     'Reject staging commits that are not on develop',
     // reads two kinds of files of the head and measures nothing
     'Require a current response time of every endpoint',
+    // reads files of the head and starts no test
+    'Require a current result of every heavy test run',
   ],
   'auto-release-pr.yaml:create-release-pr': ['Checkout', 'Open the missing release pull requests'],
 };
 const CONTROL_ACTIONS = ['actions/checkout'];
-// The one node command of a control job: a script without a dependency that
-// builds and tests nothing. It counts only as the whole last line of its step.
+// The node commands of a control job: scripts without a dependency that
+// build and test nothing. Each counts only as the whole last line of its step.
 const CONTROL_COMMANDS = {
-  'release-source-branch.yml:release-source': /\nnode scripts\/response-times\/check\.js\n?$/,
+  'release-source-branch.yml:release-source': /\nnode scripts\/(response-times|heavy-runs)\/check\.js\n?$/,
 };
 const BUILD_OR_TEST_COMMAND = /(^|[\s;&|(`$])(npm|npx|node|yarn|pnpm|make|docker|docker-compose)(\s|$)|bash\s+(\.\/)?test\//m;
 const BROWSER_OR_SERVICE =
@@ -479,7 +481,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    keeps its structural checks instead.
 const FILE_PINS = {
   'cancel-light-test.yml': '76a267e55f8d764bfe918f542c7143f0b6d413030a43dc03845fc373610dcedf',
-  'release-source-branch.yml': '2527cb15de0a32605cc891414cc6111138643e695a51c8c486c87cd72c18a911',
+  'release-source-branch.yml': '694cf875f363b5c7f8c42b2ae51c3f4d82dfec335f1797394669f40ec283eb6b',
 };
 const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
 // A condition value as written: without ${{ it is an expression; with ${{ it
