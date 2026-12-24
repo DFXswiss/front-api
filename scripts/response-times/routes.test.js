@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { listEndpoints } = require('./routes');
-const { ROOT } = require('./update');
+const { FILE, ROOT, formatCsv, parseCsv, renew } = require('./update');
 
 const ALLOWLIST = `
 export const CACHE_PREFIXES = [
@@ -58,11 +58,21 @@ test('fails when a list, its entries or the path of the login records is not fou
 });
 
 test('takes no path from a comment', () => {
-  const commented = ALLOWLIST.replace(`  '/',`, `  '/', // not '/old'`);
+  const commented = ALLOWLIST.replace(`  '/',`, `  '/', // not '/old'\n  /* nor\n  '/older', */`);
 
   assert.deepEqual(
     endpointsOf(commented, `@Controller('v1/records')`),
     endpointsOf(ALLOWLIST, `@Controller('v1/records')`),
+  );
+});
+
+test('has a row in docs/response-times.csv for every endpoint of the code and no other', () => {
+  const text = fs.readFileSync(FILE, 'utf8');
+
+  assert.equal(
+    formatCsv(renew(parseCsv(text), listEndpoints(ROOT), []).rows),
+    text,
+    'run node scripts/response-times/update.js',
   );
 });
 
