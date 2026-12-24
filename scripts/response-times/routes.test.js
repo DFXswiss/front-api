@@ -1,0 +1,67 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const { listEndpoints } = require('./routes');
+const { ROOT } = require('./update');
+
+const ALLOWLIST = `
+export const CACHE_PREFIXES = [
+  '/v1/asset',
+];
+export const EXACT_GET_PATHS = [
+  '/',
+];
+export const DERIVED_GET_PATHS = [
+  '/v1/asset/status',
+];
+`;
+
+function endpointsOf(allowlist, controller) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'response-times-'));
+  try {
+    for (const [file, text] of [
+      ['listed-route/allowlist.ts', allowlist],
+      ['wallet-login-metrics/wallet-login-metrics.controller.ts', controller],
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(root, 'src', file)), {
+        recursive: true,
+      });
+      fs.writeFileSync(path.join(root, 'src', file), text);
+    }
+    return listEndpoints(root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('names the listed paths, the nested paths of a prefix, the login records and the two forwarded groups', () => {
+  assert.deepEqual(endpointsOf(ALLOWLIST, `@Controller('v1/records')`), [
+    'GET /',
+    'GET /v1/asset',
+    'GET /v1/asset/*',
+    'GET /v1/asset/status',
+    'POST /v1/records',
+    'OPTIONS /v1/records',
+    'ANY /v1/wallet/*',
+    'ANY /*',
+  ]);
+});
+
+test('fails when a list or the path of the login records is not found', () => {
+  assert.throws(() => endpointsOf('', `@Controller('v1/records')`), /no list CACHE_PREFIXES/);
+  assert.throws(() => endpointsOf(ALLOWLIST, ''), /no controller path/);
+});
+
+test('has a row for every path of the usage catalog', () => {
+  const endpoints = listEndpoints(ROOT);
+  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'offered-routes.json'), 'utf8'));
+  const routes = catalog.routes ?? catalog.paths ?? catalog;
+
+  assert.ok(routes.length > 0);
+  for (const { method, path: route } of routes)
+    assert.ok(endpoints.includes(`${method} ${route}`), `${method} ${route}`);
+});

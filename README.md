@@ -70,6 +70,26 @@ route is forbidden because that cannot guarantee 100ms. A slower known
 response is a hard bug: the process answers `503` `response deadline
 exceeded`, emits an `ERROR` log, and CI fails.
 
+## Response times
+
+The last measured time of every endpoint is in [docs/response-times.csv](docs/response-times.csv): one row per endpoint,
+`duration_ms` measured as [docs/100-ms-rule.md](docs/100-ms-rule.md), item 1 says, `measured_at` in UTC, both empty
+while no such measurement is recorded. `GET <prefix>/*` is every nested path this process answers below a listed prefix;
+what it forwards has two rows, `ANY /v1/wallet/*` and `ANY /*`, because no forwarded route is named here. The file is
+renewed from recorded lines, never by hand:
+
+```sh
+node scripts/response-times/update.js requests.log
+```
+
+The script reads the lines with a record `response-time <time> <duration>ms <status> <endpoint>` at their start or
+directly behind what a server writes there itself (the prefix of its logger, the access line); a record anywhere else in
+a line may be text a client sent and does not count. It replaces a row only with a newer record, keeps the other rows
+and gives an endpoint the code adds a row; `--check` says whether the file is current. Only an endpoint the code has
+reaches the file, with its parameters as `{name}`, so it holds no identifier. Refused, failed, aborted, streamed, `HEAD`
+and unmatched requests are left out and counted in the output, those over 100 ms on a line of their own (without the
+streams: the time one stays open is no answer time).
+
 ## Request paths
 
 Before routing, every HTTP request path is checked (`src/http/request-target.ts`). The process answers `400` with the JSON body `{"statusCode": 400, "message": "invalid path"}` and forwards nothing when the path:
