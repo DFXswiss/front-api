@@ -19,7 +19,31 @@ function listOf(text, name) {
   return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
 }
 
+// The files with a decorator of a route. Their routes are the ones listEndpoints names; a route anywhere else, or one
+// more here, would be missing in the list.
+const CONTROLLERS = {
+  'listed-route/listed-route.controller.ts': ['@Controller()', '@Get()', "@Get('*')"],
+  'version/version.controller.ts': ['@Controller()', "@Get('version')"],
+  'wallet-login-metrics/wallet-login-metrics.controller.ts': ['@Post()', '@Options()'],
+};
+const DECORATOR = /^\s*(@(?:Controller|Get|Post|Put|Patch|Delete|All|Options|Head|Search|Sse)\([^)]*\))/gm;
+
+function checkControllers(root) {
+  const src = path.join(root, 'src');
+  for (const entry of fs.readdirSync(src, { recursive: true })) {
+    const file = entry.split(path.sep).join('/');
+    if (!file.endsWith('.ts')) continue;
+    const known = CONTROLLERS[file] ?? [];
+    for (const [, decorator] of fs.readFileSync(path.join(src, file), 'utf8').matchAll(DECORATOR)) {
+      // The path of the login records is read below.
+      if (known.includes(decorator) || (file.startsWith('wallet-login-metrics/') && /^@Controller\('/.test(decorator))) continue;
+      throw new Error(`src/${file}: ${decorator} is a route scripts/response-times/routes.js does not name`);
+    }
+  }
+}
+
 function listEndpoints(root) {
+  checkControllers(root);
   const read = (file) => fs.readFileSync(path.join(root, 'src', file), 'utf8');
   const allowlist = read('listed-route/allowlist.ts');
   const prefixes = listOf(allowlist, 'CACHE_PREFIXES');

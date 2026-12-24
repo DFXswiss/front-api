@@ -16,7 +16,6 @@ Here it means:
   measures them after `npm run build`. The rows `ANY ...` come only from the
   log of Production (`node scripts/response-times/update.js <log>`): their time
   holds the whole work of the upstream.
-- The heavy test and its list: "Build & Test", `test/heavy-runs.json`.
 
 ## Deviating From These Rules
 
@@ -45,7 +44,7 @@ first (it installs `c8` and `typescript`); `npm start` and the scripts that
 need `dist/` build it. Where this file says `server.js` behaviour, it means the
 behaviour of the process in `src/`.
 
-The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers, the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and the script that starts one heavy test run (its tests run in `bash test/test-a38-guard.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers, the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and the scripts that start one heavy test run and enter its result (their tests run in `bash test/test-a38-guard.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
@@ -100,18 +99,17 @@ The light job `test` starts no service (CI start rule), so its
 heavy suite `db routes pg` (`.github/workflows/db-routes-pg.yml`, only
 `workflow_dispatch`) starts a `postgres:17` service, sets `TEST_SQL_HOST` and
 the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
-then also runs that test against a real Postgres. For a local run
-start a throw-away Postgres, for example
-`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
-set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+then also runs that test against a real Postgres.
 
-This heavy test also starts alone, after `npm run build`:
-`node scripts/heavy-runs/run.js 'db routes pg'`. `test/heavy-runs.json` is the
-one definition of the heavy test runs (name, paths, start command), and
-`docs/test-results.csv` holds the last result of each run, one row per run; a
-row of zeros is a run without a result yet. The arm `heavy_runs` of
-`test/test-a38-guard.sh` fails when a heavy test (`test/*.pg.test.js`) belongs
-to no run or a row is missing or left over.
+For the heavy test runs the rule stands in
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+Only here:
+
+- List: `docs/test-results.csv`. Definition of the runs: `test/heavy-runs.json`;
+  a new heavy test or folder of `src/` needs its entry there, else the arm
+  `heavy_runs` of `test/test-a38-guard.sh` fails.
+- Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs Docker.
+  Enter the result: `node scripts/heavy-runs/enter.js <log>`.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
