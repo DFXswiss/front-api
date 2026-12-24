@@ -12,12 +12,12 @@
  *   response-time 2026-01-31T08:58:08.537Z 18.042ms 200 GET /v1/example/{id}
  *
  * A newer record replaces the row, a row without a newer one stays, an endpoint the code adds gets a row, and a row
- * whose endpoint left the code goes. An endpoint without a record keeps both values 0 (never measured, not 0 ms). Only endpoints the code
- * registers (routes.js) reach the file, so no path a client sent can. Not taken, but counted in the output: a refused
- * or failed request (status 400 and above), which did not do the work of its endpoint, one that ended `aborted` or was
- * an open `stream`, and a name without a row (a HEAD request, `<method> unmatched`, a removed endpoint). How many of
- * them took longer than the bound is a line of its own, so the file never hides them silently; an open stream is not
- * among those, its time is no answer time.
+ * whose endpoint left the code goes. An endpoint without a record keeps `0,0`. Only
+ * endpoints the code registers (routes.js) reach the file, so no path a client sent can. Not taken, but counted in the
+ * output: a refused or failed request (status 400 and above), which did not do the work of its endpoint, one that ended
+ * `aborted` or was an open `stream`, and a name without a row (a HEAD request, `<method> unmatched`, a removed
+ * endpoint). How many of them took longer than the bound is a line of its own, so the file never hides them silently;
+ * an open stream is not among those, its time is no answer time.
  */
 
 const fs = require('node:fs');

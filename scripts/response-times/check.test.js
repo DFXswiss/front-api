@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -128,6 +129,19 @@ test('reads the file and the routes below --root, and says so when it cannot', (
     assert.deepEqual(run('--root', root, '--due'), { code: 0, text: '' });
 
     for (const args of [['--root'], ['--base'], ['--all'], ['--due', 'x']]) assert.equal(run(...args).code, 2, args.join(' '));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('judges a release without an installed package, as the job Release source branch runs it', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'response-times-'));
+  try {
+    for (const name of ['scripts/response-times', 'src', 'docs']) {
+      fs.cpSync(path.join(__dirname, '..', '..', name), path.join(root, name), { recursive: true });
+    }
+    const { stdout, stderr } = spawnSync(process.execPath, [path.join(root, 'scripts/response-times/check.js')], { encoding: 'utf8' });
+    assert.match(stdout, /^\d+ of \d+ endpoints due/, stderr);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

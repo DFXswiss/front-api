@@ -479,7 +479,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    keeps its structural checks instead.
 const FILE_PINS = {
   'cancel-light-test.yml': '76a267e55f8d764bfe918f542c7143f0b6d413030a43dc03845fc373610dcedf',
-  'release-source-branch.yml': 'd2b25a7bbe63f419e8572ebbe425605a42d91cf9ac270cd2fab625981fe5ce65',
+  'release-source-branch.yml': '2527cb15de0a32605cc891414cc6111138643e695a51c8c486c87cd72c18a911',
 };
 const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
 // A condition value as written: without ${{ it is an expression; with ${{ it

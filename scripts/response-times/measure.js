@@ -9,7 +9,7 @@
  *
  * Without an argument it measures what check.js names as due. One run is a new process with an application, a port and
  * a cache of its own (as the tests start it, test/support/front-api.js): it sends one request, never reaches Production
- * and renews one row. So no run needs another one, and two may run at the same time.
+ * and renews one row.
  *
  * The application records the request itself (src/request-time/request-time.ts); update.js enters the record. A
  * measurement in another VM is entered the same way: the records are part of the output, so the log is a source for

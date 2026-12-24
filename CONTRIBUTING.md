@@ -2,39 +2,21 @@
 
 **Wait-endpoint exception:** API endpoints whose purpose is to wait for an event or status change (including long polling) are exempt from the 100ms response deadline. Their HTTP request may remain open for that wait; it must not be cut off at 100ms or fail review or CI solely because of that duration. This exception applies to the response-deadline rules throughout this document. Every individual wait request must be logged with its actual waiting duration; the response-deadline exception does not remove this documentation duty. All other quality requirements remain applicable. It does not permit forwarding a known endpoint. This is a rule clarification; implementing wait endpoints is separate work.
 
-## Heavy tests and response times
+## Affected tests and response times
 
-Heavy tests and measurements run one at a time. No change needs a whole heavy
-suite, and no schedule starts anything.
+The rule is defined once, in DFXswiss/agent:
+[A pull request runs only the tests it affects](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects).
+Here it means:
 
-- **A pull request into `develop` renews what it touches**, and nothing else,
-  however old or empty the rest is. It touches an endpoint when it changes the
-  endpoint's handler or code the handler calls itself (one step), and a heavy
-  test when it changes a file of the test or code of the topic the test
-  belongs to. Further steps and shared code (configuration, common helpers,
-  dependencies, the database layer) touch nothing by themselves; the check
-  names them as a note.
-- **The release pull request `staging` → `main` needs every row** of
-  `docs/response-times.csv` renewed within the last 72 hours; `0` means never
-  measured and is red. The last step of `Release source branch` checks it.
-- What is touched runs before Review 1, one run at a time, in a test VM of the
-  platform (`test.run`), never on a GitHub runner. The order: finish the code,
-  run and measure what it touches, enter the rows, push, then Review 1 and the
-  light checks on that head. The one heavy test of this repository runs by its
-  file: `node test/db-routes.pg.test.js` after `npm run build`, with the
-  `TEST_SQL_*` variables of "Build & Test".
-- Every run stands alone: it has its own start command, prepares and removes
-  what it needs, depends on no other run and no order, and renews one row.
-- `node scripts/response-times/check.js --base origin/develop` names what a
-  change touches and has not renewed; the light check `test` runs the same
-  comparison and measures nothing. Without `--base` it names every row that is
-  due for a release. `node scripts/response-times/measure.js` takes the same
-  `--base`, or endpoints by name, and measures them.
-- A value comes only from the record of a real request, through `measure.js`,
-  or through `update.js` from the log of a run or of Production: never by
-  hand, never estimated. Nobody sends a request that writes or deletes to
-  Production to measure it. A value over 100 ms is entered and named; it turns
-  no check red.
+- The list of the endpoints is `docs/response-times.csv`.
+  `node scripts/response-times/check.js` names the rows that are due for a
+  release, with `--base origin/develop` those of a change; the light check
+  `test` runs the latter and `Release source branch` the former.
+- `node scripts/response-times/measure.js ['<endpoint>' ... | --base <commit>]`
+  measures them after `npm run build`. The rows `ANY ...` come only from the
+  log of Production (`node scripts/response-times/update.js <log>`): their time
+  holds the whole work of the upstream.
+- The heavy test and its list: "Build & Test", `test/heavy-runs.json`.
 
 ## Deviating From These Rules
 
@@ -63,7 +45,7 @@ first (it installs `c8` and `typescript`); `npm start` and the scripts that
 need `dist/` build it. Where this file says `server.js` behaviour, it means the
 behaviour of the process in `src/`.
 
-The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers, the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and the script that starts one heavy test run (its tests run in `bash test/test-a38-guard.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
@@ -118,11 +100,18 @@ The light job `test` starts no service (CI start rule), so its
 heavy suite `db routes pg` (`.github/workflows/db-routes-pg.yml`, only
 `workflow_dispatch`) starts a `postgres:17` service, sets `TEST_SQL_HOST` and
 the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
-then also runs that test against a real Postgres. A change of the database
-routes needs only that one test ("Heavy tests and response times"). For a local run start a throw-away
-Postgres, for example
+then also runs that test against a real Postgres. For a local run
+start a throw-away Postgres, for example
 `docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
 set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+
+This heavy test also starts alone, after `npm run build`:
+`node scripts/heavy-runs/run.js 'db routes pg'`. `test/heavy-runs.json` is the
+one definition of the heavy test runs (name, paths, start command), and
+`docs/test-results.csv` holds the last result of each run, one row per run; a
+row of zeros is a run without a result yet. The arm `heavy_runs` of
+`test/test-a38-guard.sh` fails when a heavy test (`test/*.pg.test.js`) belongs
+to no run or a row is missing or left over.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
@@ -503,11 +492,9 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
   check also rejects forks even if the branch has the expected name, and a
   release into `main` whose `staging` head carries a non-merge commit that is
   neither on `main` nor on `develop`.
-- The same check fails a release into `main` when the head's
-  `docs/response-times.csv` has no readable time of at most 72 hours for every
-  endpoint (`scripts/response-times/check.js`; it measures nothing). It judges
-  the moment it runs: whoever merges re-runs it when its last run is not of
-  the same day.
+- The same check judges `docs/response-times.csv` for a release into `main`
+  ("Affected tests and response times"). It judges the moment it runs, so
+  whoever merges re-runs an old run.
 - The same check runs `scripts/release-ancestry.sh` on both release pull
   requests: head and base must have exactly one merge base, and a release into
   `main` fails when `main` has a commit outside the `staging` head that is no

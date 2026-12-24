@@ -72,36 +72,10 @@ exceeded`, emits an `ERROR` log, and CI fails.
 
 ## Response times
 
-The last measured time of every endpoint is in [docs/response-times.csv](docs/response-times.csv): one row per endpoint,
-`duration_ms` measured as [docs/100-ms-rule.md](docs/100-ms-rule.md), item 1 says, `measured_at` in UTC, both `0`
-(never measured, not 0 ms) while no such measurement is recorded. `GET <prefix>/*` is every nested path this process answers below a listed prefix;
-what it forwards has two rows, `ANY /v1/wallet/*` and `ANY /*`, because no forwarded route is named here. The file is
-renewed from recorded lines, never by hand:
-
-```sh
-node scripts/response-times/update.js requests.log
-```
-
-The script reads the lines with a record `response-time <time> <duration>ms <status> <endpoint>` at their start or
-directly behind what a server writes there itself (the prefix of its logger, the access line); a record anywhere else in
-a line may be text a client sent and does not count. It replaces a row only with a newer record, keeps the other rows
-and gives an endpoint the code adds a row; `--check` says whether the file is current. Only an endpoint the code has
-reaches the file, with its parameters as `{name}`, so it holds no identifier. Refused, failed, aborted, streamed, `HEAD`
-and unmatched requests are left out and counted in the output, those over 100 ms on a line of their own (without the
-streams: the time one stays open is no answer time).
-
-`node scripts/response-times/check.js` names every endpoint whose value is missing, unreadable, in the future or older
-than 72 hours, and every value over 100 ms; the check `Release source branch` runs it for a release into `main`. With
-`--base <commit>` it names the endpoints a change touches and has not renewed ([CONTRIBUTING.md](CONTRIBUTING.md),
-"Heavy tests and response times"). Values come from one of two sources:
-
-- a test: `node scripts/response-times/measure.js ['<endpoint>' ... | --base <commit>]` (after `npm run build`) gives
-  every endpoint this process answers itself a run of its own: a new process with its own application and port, one
-  request. It enters what the application recorded and prints it, so the log of a run in another VM can be entered with
-  `update.js`;
-- the log of Production, with `update.js` as above; a read (`GET`) without a recent record may be requested once, a
-  request that writes or deletes never. The rows `ANY ...` come only from there: their time holds the whole work of the
-  upstream.
+The last measured time of every endpoint is in [docs/response-times.csv](docs/response-times.csv), measured as
+[docs/100-ms-rule.md](docs/100-ms-rule.md), item 1 says. `GET <prefix>/*` is every nested path this process answers below
+a listed prefix; what it forwards has two rows, `ANY /v1/wallet/*` and `ANY /*`, because no forwarded route is named
+here. How to renew the list: [CONTRIBUTING.md](CONTRIBUTING.md), "Affected tests and response times".
 
 ## Request paths
 
