@@ -75,7 +75,7 @@ exceeded`, emits an `ERROR` log, and CI fails.
 The last measured time of every endpoint is in [docs/response-times.csv](docs/response-times.csv), measured as
 [docs/100-ms-rule.md](docs/100-ms-rule.md), item 1 says. `GET <prefix>/*` is every nested path this process answers below
 a listed prefix; what it forwards has two rows, `ANY /v1/wallet/*` and `ANY /*`, because no forwarded route is named
-here. How to renew the list: [CONTRIBUTING.md](CONTRIBUTING.md), "Affected tests and response times".
+here. Measured by the script, these two hold only the route and the forwarding, not the work of the upstream. How to renew the list: [CONTRIBUTING.md](CONTRIBUTING.md), "Affected tests and response times".
 
 ## Request paths
 
