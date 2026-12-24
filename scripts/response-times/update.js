@@ -12,12 +12,12 @@
  *   response-time 2026-01-31T08:58:08.537Z 18.042ms 200 GET /v1/example/{id}
  *
  * A newer record replaces the row, a row without a newer one stays, an endpoint the code adds gets a row, and a row
- * whose endpoint left the code goes. An endpoint without a record keeps its two values empty. Only endpoints the code
- * registers (routes.js) reach the file, so no path a client sent can. Not taken, but counted in the output: a refused
- * or failed request (status 400 and above), which did not do the work of its endpoint, one that ended `aborted` or was
- * an open `stream`, and a name without a row (a HEAD request, `<method> unmatched`, a removed endpoint). How many of
- * them took longer than the bound is a line of its own, so the file never hides them silently; an open stream is not
- * among those, its time is no answer time.
+ * whose endpoint left the code goes. An endpoint without a record keeps both values 0 (never measured, not 0 ms). Only
+ * endpoints the code registers (routes.js) reach the file, so no path a client sent can. Not taken, but counted in the
+ * output: a refused or failed request (status 400 and above), which did not do the work of its endpoint, one that ended
+ * `aborted` or was an open `stream`, and a name without a row (a HEAD request, `<method> unmatched`, a removed
+ * endpoint). How many of them took longer than the bound is a line of its own, so the file never hides them silently;
+ * an open stream is not among those, its time is no answer time.
  */
 
 const fs = require('node:fs');
@@ -42,7 +42,7 @@ const RECORD = new RegExp(
 );
 // eslint-disable-next-line no-control-regex -- the colour codes of a terminal
 const COLOUR = /\x1b\[[0-9;]*m/g;
-const ROW = new RegExp(`^(${ENDPOINT}),(?:(\\d+\\.\\d),(${TIME})|,)$`);
+const ROW = new RegExp(`^(${ENDPOINT}),(?:(\\d+\\.\\d),(${TIME})|0,0)$`);
 
 const pathOf = (endpoint) => endpoint.slice(endpoint.indexOf('/'));
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -70,7 +70,7 @@ function parseCsv(text) {
 }
 
 function formatCsv(rows) {
-  const lines = [...rows].map(([endpoint, row]) => `${endpoint},${row.duration},${row.measuredAt}`);
+  const lines = [...rows].map(([endpoint, row]) => `${endpoint},${row.duration || 0},${row.measuredAt || 0}`);
   return `${[HEADER, ...lines].join('\n')}\n`;
 }
 
