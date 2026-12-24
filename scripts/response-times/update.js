@@ -12,7 +12,7 @@
  *   response-time 2026-01-31T08:58:08.537Z 18.042ms 200 GET /v1/example/{id}
  *
  * A newer record replaces the row, a row without a newer one stays, an endpoint the code adds gets a row, and a row
- * whose endpoint left the code goes. An endpoint without a record keeps both values 0 (never measured, not 0 ms). Only
+ * whose endpoint left the code goes. An endpoint without a record keeps `0,0`. Only
  * endpoints the code registers (routes.js) reach the file, so no path a client sent can. Not taken, but counted in the
  * output: a refused or failed request (status 400 and above), which did not do the work of its endpoint, one that ended
  * `aborted` or was an open `stream`, and a name without a row (a HEAD request, `<method> unmatched`, a removed
@@ -28,6 +28,7 @@ const ROOT = path.resolve(__dirname, '../..');
 const FILE = path.join(ROOT, 'docs', 'response-times.csv');
 const HEADER = 'endpoint,duration_ms,measured_at';
 const BOUND_MS = 100;
+const LOCK_WAIT_MS = 10_000;
 
 const TIME = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z`;
 const ENDPOINT = String.raw`(?:[A-Z]+ )?/[\w/{}.*-]*`;
@@ -132,35 +133,61 @@ function summarize(rows) {
   return `${rows.size} endpoints, ${measured.length} measured, ${over.length} over ${BOUND_MS} ms`;
 }
 
+// Runs that end at the same time enter their rows one after the other, so none loses the row of another.
+function locked(file, work) {
+  const lock = `${file}.lock`;
+  const end = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, 'wx'));
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (Date.now() > end) throw new Error(`${lock} is held by another run; delete it when none is running`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try {
+    return work();
+  } finally {
+    fs.rmSync(lock);
+  }
+}
+
 function main(args, { file = FILE, endpoints = listEndpoints(ROOT), log = console.log } = {}) {
-  const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : `${HEADER}\n`;
   const isCheck = args.includes('--check');
   const sources = args.filter((arg) => arg !== '--check');
   if (isCheck && sources.length) throw new Error('--check takes no file');
 
   const records = sources.flatMap((source) => parseRecords(fs.readFileSync(source === '-' ? 0 : source, 'utf8')));
-  const { rows, skipped } = renew(parseCsv(before), endpoints, records);
-  const after = formatCsv(rows);
-  parseCsv(after); // an endpoint whose name the file cannot hold stops the run
-  log(summarize(rows));
+  const run = () => {
+    const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : `${HEADER}\n`;
+    const { rows, skipped } = renew(parseCsv(before), endpoints, records);
+    const after = formatCsv(rows);
+    parseCsv(after); // an endpoint whose name the file cannot hold stops the run
+    log(summarize(rows));
 
-  if (isCheck) {
-    if (after === before) return 0;
-    log('docs/response-times.csv is not current: run node scripts/response-times/update.js');
-    return 1;
-  }
-  if (records.length) {
-    log(
-      `${records.length} records read, not taken: ${skipped.incomplete} refused, failed, aborted or streamed, ` +
-        `${skipped.unknown} without a row`,
-    );
-    if (skipped.slow)
-      log(`${skipped.slow} of those not taken took longer than ${BOUND_MS} ms, open streams not counted`);
-  }
-  fs.writeFileSync(file, after);
-  return 0;
+    if (isCheck) {
+      if (after === before) return 0;
+      log('docs/response-times.csv is not current: run node scripts/response-times/update.js');
+      return 1;
+    }
+    if (records.length) {
+      log(
+        `${records.length} records read, not taken: ${skipped.incomplete} refused, failed, aborted or streamed, ` +
+          `${skipped.unknown} without a row`,
+      );
+      if (skipped.slow)
+        log(`${skipped.slow} of those not taken took longer than ${BOUND_MS} ms, open streams not counted`);
+    }
+    // In one step, so that a run that reads the file meanwhile never sees half of it.
+    fs.writeFileSync(`${file}.new`, after);
+    fs.renameSync(`${file}.new`, file);
+    return 0;
+  };
+  return isCheck ? run() : locked(file, run);
 }
 
-module.exports = { FILE, ROOT, byPath, formatCsv, formatDuration, main, parseCsv, parseRecords, renew, summarize };
+module.exports = { BOUND_MS, FILE, HEADER, ROOT, byPath, formatCsv, formatDuration, main, parseCsv, parseRecords, renew, summarize };
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
