@@ -1,7 +1,7 @@
 'use strict';
 
 /*
- * Every route this process answers or forwards, as src/request-time/request-time.ts names it in a record:
+ * Every route this process answers or forwards, by the name a record gives it (a HEAD request has no row of its own):
  *
  * - the paths of src/listed-route/allowlist.ts it answers itself, and `GET <prefix>/*` for the nested paths below a
  *   listed prefix, which only the swagger snapshot names at run time;
