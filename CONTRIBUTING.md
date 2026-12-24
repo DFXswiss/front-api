@@ -109,10 +109,11 @@ For the heavy test runs the rule stands in
 Only here:
 
 - List: `docs/test-results.csv`. Definition of the runs: `test/heavy-runs.json`;
-  a new heavy test or folder of `src/` needs its entry there, else the arm
-  `heavy_runs` of `test/test-a38-guard.sh` fails.
-- Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs Docker.
-  Enter the result: `node scripts/heavy-runs/enter.js <log>`.
+  the arm `heavy_runs` of `test/test-a38-guard.sh` fails when a heavy test
+  belongs to no run or a file of `src/` to no topic.
+- Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs
+  `npm ci` and Docker. Enter the result:
+  `node scripts/heavy-runs/enter.js <log>`.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`

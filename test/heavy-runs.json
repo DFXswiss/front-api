@@ -21,7 +21,7 @@
   "needs": {
     "database": {
       "text": "Docker: a Postgres 17 of its own. The start builds dist/, which exists once in a checkout, so two starts run one after the other",
-      "lock": 47901,
+      "lock": 27901,
       "postgres": "postgres:17",
       "prepare": "npm run build",
       "env": {
