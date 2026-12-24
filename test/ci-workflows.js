@@ -8,8 +8,8 @@
 // - `push`: a push to that branch;
 // - `PR`: a pull request into that branch (the target branch); `release PR`: only the release pull request into it
 //   (develop → staging, staging → main), as its job conditions require;
-// - `PR after Review 1`: a pull request into develop once its Review 1 comment exists (the Hub of agent.dfx.swiss
-//   dispatches test.yml with the inputs pr and head by itself, so it counts as automatic);
+// - `PR after Review 1`: a pull request into develop once the Review 1 record of its head exists (the Hub of
+//   agent.dfx.swiss dispatches test.yml with the inputs pr and head by itself, so it counts as automatic);
 // - `schedule`, `comment`, `CI run`: schedule, issue_comment and workflow_run, which GitHub takes from the default
 //   branch's file only, so they belong to the develop cell.
 // Every cell of a workflow that starts only by hand (workflow_dispatch), of a workflow disabled on GitHub (DISABLED)
@@ -269,8 +269,9 @@ function closingOf(text) {
 // The reviewed issue_comment and workflow_run clauses: the first 16 hex digits of the SHA-256 of the clause text
 // (whitespace collapsed, outer parentheses removed) and what the clause starts. Their narrowing (marker texts,
 // posters, the signalling run) is not read: each was reviewed as a whole, and any change of it fails until it is
-// reviewed again and listed here. `gate`: a Review 1 comment that a workflow turns into a dispatch of the light
-// workflow (`PR after Review 1`); `comment`: other comments; `run`: a finished run of another workflow (`CI run`).
+// reviewed again and listed here. `gate`: a comment that a workflow turns into a dispatch of the light workflow
+// (`PR after Review 1`), which no longer stands for Review 1, because Review 1 is a record of the Hub and no comment;
+// `comment`: other comments; `run`: a finished run of another workflow (`CI run`).
 // None today: the in-repository gate and guard are retired, and no workflow of this repository starts on a comment or
 // on another workflow's run.
 const REVIEWED_CLAUSES = {};
@@ -490,7 +491,8 @@ function analyse(file, doc, ctx = {}) {
       else if (kinds.includes('release PR')) cell.add('release PR');
     }
     if (branch !== DEFAULT_BRANCH) continue;
-    // The gate: a job limited to a Review 1 comment, or a dispatch with the head input that the gate sends.
+    // The gate: a job limited to a gate comment, or a dispatch with the head input that the Hub sends on the Review 1
+    // record.
     const viaComment =
       'issue_comment' in on && admitted('issue_comment', branch, { filter: gateComment, unconditioned: false }).length;
     const viaDispatch = dispatched.has(file) && 'head' in (on.workflow_dispatch?.inputs ?? {}) && admitted('workflow_dispatch', branch).length;
