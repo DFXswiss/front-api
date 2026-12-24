@@ -87,7 +87,7 @@ the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
 then also runs that test against a real Postgres.
 
 For the heavy test runs the rule stands in
-[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects).
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
 Only here:
 
 - List: `docs/test-results.csv`. Definition of the runs: `test/heavy-runs.json`;
