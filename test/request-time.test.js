@@ -42,14 +42,14 @@ async function nextRecord() {
 
 function send(port, method, path, onResponse) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ hostname: '127.0.0.1', port, path, method, agent: false }, (res) => {
+    const req = http.request({ hostname: '127.0.0.1', port, path, method, headers: { 'x-example': SECRET, 'user-agent': SECRET }, agent: false }, (res) => {
       if (onResponse) onResponse(req);
       res.resume();
       res.on('close', resolve);
       res.on('error', () => undefined);
     });
     req.on('error', reject);
-    req.end();
+    req.end(method === 'PUT' ? SECRET : undefined);
   });
 }
 
@@ -86,7 +86,7 @@ async function main() {
     ['GET', '/v1/statistic/status', 'GET /v1/statistic/status'],
     ['GET', '/v1/asset?x=' + SECRET, 'ANY /*'],
     ['PUT', '/v1/other/' + SECRET, 'ANY /*'],
-    ['GET', '/v1/wallet/history/' + SECRET, 'ANY /v1/wallet/*'],
+    ['GET', '/v1/wallet/example/' + SECRET, 'ANY /v1/wallet/*'],
     ['GET', '/v1/wallet/events?x=' + SECRET, 'ANY /v1/wallet/* stream'],
   ]) {
     await send(port, method, target);

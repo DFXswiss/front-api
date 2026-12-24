@@ -34,7 +34,8 @@ there).
 
 ## What the rule requires of its enforcement
 
-The rule requires the following; this decision states them as requirements, not as things that exist:
+The rule requires the following. The record of every request exists (below); the test of every request, the metric and
+the alarm are requirements, not things that exist:
 
 - A timing test in the normal CI that fails when a single request through this process, listed or forwarded, takes
   longer than 100 ms end to end.
@@ -50,9 +51,11 @@ response-time 2026-01-31T08:58:08.537Z 3.377ms 200 GET /v1/asset
 ```
 
 It holds the time of day, the duration as item 1 measures it, the status and the endpoint, and nothing the client sent:
-the path of a listed route, `GET <prefix>/*` for a nested path below a listed prefix, `ANY /v1/wallet/*` and `ANY /*`
-for what this process forwards, and `unmatched` for a refused target. A connection that closed before the last byte ends
-the line with `aborted`, an event stream with `stream`: the time it stayed open is no answer time.
+the method and path of a listed route, `<prefix>/*` for a nested path below a listed prefix, `ANY /v1/wallet/*` and
+`ANY /*` for what this process forwards, and `<method> unmatched` for a refused target. A connection that closed before
+the last byte ends the line with `aborted`, also an event stream its client left; its status is 200 when no head was
+sent yet. An event stream that ended by itself ends the line with `stream`: the time it stayed open is no answer time.
+An upgrade, a request the HTTP parser refuses and a request cut when the process exits leave no line.
 
 ## Measured
 

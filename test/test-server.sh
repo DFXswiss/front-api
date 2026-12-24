@@ -549,6 +549,7 @@ for f in "$metrics_dir/wallet-login-metrics.ts" "$metrics_service" "$metrics_con
 done
 grep -Fq "if (!this.features.isFeatureEnabled('walletLoginMetrics')) return false;" "$metrics_service" || fail "wallet_login_metrics: the route must be answered only while the feature is on"
 grep -Fq "console.error('wallet-login ' + JSON.stringify(record));" "$metrics_service" || fail "wallet_login_metrics: only the checked record may be logged"
+if grep -Fq '|= "wallet-login "' "$repo_root/docs/wallet-login-metrics.md"; then fail "wallet_login_metrics: a query must filter on 'wallet-login {', the response-time record of an aborted request also holds 'wallet-login '"; fi
 grep -Fq 'if (this.walletLoginMetrics.isWalletLoginMetricsRequest(req)) return true;' "$swagger_allowlist" || fail "wallet_login_metrics: the records path must be part of isKnownLocalRequest (budget, never forwarded while on)"
 grep -Fq 'WalletLoginMetricsModule,' "$src/app.module.ts" || fail "wallet_login_metrics: the application must contain the module (the image compiles src/)"
 npx c8 --clean=false --reporter=none node test/wallet-login-metrics.test.js || fail "wallet_login_metrics: node test/wallet-login-metrics.test.js failed"
