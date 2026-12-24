@@ -63,6 +63,8 @@ async function loadFrontApi(options) {
     versionController: app.get(VersionController),
     orFallback: config.orFallback,
     backendPortFor: config.backendPortFor,
+    commitFrom: config.commitFrom,
+    COMMIT: bootConfig.commit,
     CACHE_MAX: bootConfig.cacheMax,
     CACHE_PREFIXES: allowlist.CACHE_PREFIXES,
     EXACT_GET_PATHS: allowlist.EXACT_GET_PATHS,

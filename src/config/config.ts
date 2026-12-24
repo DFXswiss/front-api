@@ -21,6 +21,16 @@ export function outboundTimeoutMs(raw: unknown): number {
   return Math.min(MAX_RESPONSE_MS, n);
 }
 
+// The commit the image is built from: the image workflows pass github.sha as
+// build argument GIT_COMMIT (Dockerfile). Anything but a full 40-hex commit is
+// reported as null, never as a made-up value.
+const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
+
+export function commitFrom(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !COMMIT_PATTERN.test(raw)) return null;
+  return raw;
+}
+
 export interface FrontApiConfig {
   port: number;
   bind: string;
@@ -29,6 +39,7 @@ export interface FrontApiConfig {
   cacheMax: number;
   requestTimeoutMs: number;
   startedAt: string;
+  commit: string | null;
   upstreamCheckIntervalMs: number;
   upstreamStaleMs: number;
   dbRoutes: string;
@@ -46,6 +57,7 @@ export function readConfig(): FrontApiConfig {
     cacheMax: +(orFallback(process.env.CACHE_MAX, 500)),
     requestTimeoutMs: outboundTimeoutMs(orFallback(process.env.REQUEST_TIMEOUT_MS, MAX_RESPONSE_MS)),
     startedAt: new Date().toISOString(),
+    commit: commitFrom(process.env.GIT_COMMIT),
     upstreamCheckIntervalMs: +(orFallback(process.env.UPSTREAM_CHECK_INTERVAL_MS, 10000)),
     upstreamStaleMs: +(orFallback(process.env.UPSTREAM_STALE_MS, 30000)),
     dbRoutes: orFallback(process.env.FRONT_API_DB_ROUTES, ''),

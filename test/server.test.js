@@ -12,6 +12,7 @@ const { loadFrontApi, withEnv, mainJs, dist } = require('./support/front-api');
 
 const repoRoot = path.join(__dirname, '..');
 const supportJs = path.join(__dirname, 'support', 'front-api.js');
+const TEST_COMMIT = '0123456789abcdef0123456789abcdef01234567';
 
 function fail(msg) {
   console.error('FAIL:', msg);
@@ -699,9 +700,12 @@ async function main() {
   delete process.env.CACHE_MAX;
   delete process.env.SQL_HOST;
   delete process.env.QUOTE_BOOK_REFRESH;
+  process.env.GIT_COMMIT = TEST_COMMIT;
 
   const s = await loadFrontApi();
   const {
+    commitFrom,
+    COMMIT,
     openDataSource,
     logPoolError,
     CACHE_MAX,
@@ -836,6 +840,17 @@ async function main() {
   if (cacheKey({ method: 'GET', url: '/a' }) !== 'GET /a') fail('cacheKey');
   if (cacheKey({ method: 'HEAD', url: '/v1/asset' }) !== 'GET /v1/asset') fail('cacheKey HEAD shares GET');
   if (cacheKey({ method: 'GET', url: '/v1/asset?x=1' }) !== 'GET /v1/asset') fail('cacheKey query');
+  // version_commit: /version reports the build commit from GIT_COMMIT, and
+  // null for anything that is not a full 40-hex commit.
+  if (COMMIT !== TEST_COMMIT) fail('version_commit: COMMIT must come from GIT_COMMIT');
+  if (localVersion().commit !== TEST_COMMIT) fail('version_commit: localVersion must report the build commit');
+  if (typeof localVersion().startedAt !== 'string' || Number.isNaN(Date.parse(localVersion().startedAt))) {
+    fail('version_commit: startedAt must be the start time');
+  }
+  if (commitFrom(TEST_COMMIT) !== TEST_COMMIT) fail('version_commit: a 40-hex commit is kept');
+  for (const bad of [undefined, null, '', 'front-api', TEST_COMMIT.slice(1), TEST_COMMIT + '0', TEST_COMMIT.toUpperCase(), 42]) {
+    if (commitFrom(bad) !== null) fail('version_commit: ' + String(bad) + ' must give null');
+  }
 
   // path_canonical: unsafe paths are rejected, the rest is routed on the
   // forwarded target (src/http/request-target.ts).
@@ -957,8 +972,6 @@ async function main() {
   const fwdNoAddress = forwardHeaders({ headers: {}, socket: {} }, 'upstream:1');
   if ('x-forwarded-for' in fwdNoAddress) fail('forwarded_for: unknown socket address is not set');
 
-  if (localVersion().commit !== 'front-api') fail('localVersion');
-
   // upstream_status: /version reports each upstream from the last background
   // probe; the /version request itself never waits on an upstream.
   if (UPSTREAM_CHECKS.length !== 1 || UPSTREAM_CHECKS[0].name !== 'backend') fail('upstream_status checks');
@@ -977,13 +990,31 @@ async function main() {
           res.end('{}');
           return;
         }
+        if (versionReply === 'slow') {
+          // Answers only after the probe's deadline (REQUEST_TIMEOUT_MS) has passed.
+          setTimeout(() => {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end('{"commit":"late","startedAt":"late"}');
+          }, REQUEST_TIMEOUT_MS + 100);
+          return;
+        }
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(versionReply === '' ? '' : JSON.stringify(versionReply));
       },
     }),
   );
   const versionStubUrl = 'http://127.0.0.1:' + (await listen(versionStub));
-  await checkUpstream({ name: 'backend', url: versionStubUrl });
+  // The probe keeps the suite's 50 ms deadline (REQUEST_TIMEOUT_MS). On a busy
+  // runner a single probe can miss it, and then the upstream rightly stays down
+  // (the slow case below pins that). So probe until one succeeds, at most
+  // UPSTREAM_PROBE_ATTEMPTS times, and check the state after that successful probe.
+  const UPSTREAM_PROBE_ATTEMPTS = 20;
+  let upstreamProbes = 0;
+  while (!upstreamSeen.has('backend') && upstreamProbes < UPSTREAM_PROBE_ATTEMPTS) {
+    await checkUpstream({ name: 'backend', url: versionStubUrl });
+    upstreamProbes += 1;
+  }
+  if (!upstreamSeen.has('backend')) fail('upstream_status: no probe of ' + UPSTREAM_PROBE_ATTEMPTS + ' succeeded');
   const upNow = localVersion().upstreams.backend;
   if (upNow.status !== 'up' || upNow.commit !== 'backend-sha' || upNow.startedAt !== '2026-01-01T00:00:00.000Z') {
     fail('upstream_status after a successful probe must be up');
@@ -998,6 +1029,9 @@ async function main() {
   if (upstreamSeen.has('non200')) fail('upstream_status non-200 must not count as seen');
   await checkUpstream({ name: 'refused', url: 'http://127.0.0.1:9' });
   if (upstreamSeen.has('refused')) fail('upstream_status error must not count as seen');
+  versionReply = 'slow';
+  await checkUpstream({ name: 'slow', url: versionStubUrl });
+  if (upstreamSeen.has('slow')) fail('upstream_status: an answer after the deadline must not count as seen');
   versionReply = { commit: 1, startedAt: ['x'] };
   await checkUpstream({ name: 'typed', url: versionStubUrl });
   if (upstreamSeen.get('typed').commit !== null || upstreamSeen.get('typed').startedAt !== null) {
@@ -1529,7 +1563,7 @@ async function main() {
     }
 
     got = await request(port, 'GET', '/version');
-    if (got.status !== 200 || got.body.indexOf('front-api') < 0) fail('version json');
+    if (got.status !== 200 || JSON.parse(got.body).commit !== TEST_COMMIT) fail('version json');
     if (JSON.parse(got.body).upstreams.backend.commit !== 'backend-sha') fail('upstream_status in version json');
     got = await request(port, 'GET', '/version', undefined, { accept: 'text/html' });
     if (String(got.headers['content-type']).indexOf('text/html') < 0) fail('version html');
