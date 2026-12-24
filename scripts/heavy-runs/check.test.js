@@ -59,11 +59,12 @@ function repository(t) {
   const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
   const git = (...args) =>
     execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: root, env });
-  const commit = (files) => {
+  const commit = (files, { isOpen } = {}) => {
     for (const [file, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
       fs.writeFileSync(path.join(root, file), text);
     }
+    if (isOpen) return;
     git('add', '-A');
     git('commit', '-q', '-m', 'x');
   };
@@ -120,6 +121,42 @@ test('a result of the base is no result of the pull request', (t) => {
   commit({ 'docs/test-results.csv': csv(`a,${ago(0)},9.0,1,pass`, 'b,0,0,0,') });
   git('checkout', '-q', 'feature');
   git('merge', '-q', '--no-edit', 'develop');
+  assert.equal(check('--base', 'develop').code, 1);
+});
+
+test('what a merge of the base resolves by hand is a change of the pull request', (t) => {
+  const { check, commit, git } = repository(t);
+  const row = (ms) => ({ 'docs/test-results.csv': csv(`a,${ago(ms)},9.0,1,pass`, 'b,0,0,0,') });
+  commit({ 'src/a/x.ts': '2' });
+  commit(row(3000));
+  git('checkout', '-q', 'develop');
+  commit({ 'src/a/y.ts': '1' });
+  git('checkout', '-q', 'feature');
+  git('merge', '-q', '--no-edit', 'develop');
+  assert.equal(check('--base', 'develop').code, 0);
+
+  git('checkout', '-q', 'develop');
+  commit({ 'src/a/x.ts': '3' });
+  git('checkout', '-q', 'feature');
+  assert.throws(() => git('merge', '-q', '--no-edit', 'develop'));
+  commit({ 'src/a/x.ts': '4' });
+  assert.equal(check('--base', 'develop').code, 1);
+  commit(row(2000));
+  assert.equal(check('--base', 'develop').code, 0);
+});
+
+test('a row must be newer than that of the base and not in the future, and every changed file counts', (t) => {
+  const { check, commit } = repository(t);
+  const row = (ms) => ({ 'docs/test-results.csv': csv(`a,${ago(ms)},9.0,1,pass`, 'b,0,0,0,') });
+  commit({ 'src/a/\u00fc.ts': '1' });
+  assert.equal(check('--base', 'develop').code, 1);
+  commit(row(LIMIT * 3));
+  assert.match(check('--base', 'develop').text, /- a: not renewed after the last change/);
+  commit(row(-1000));
+  assert.match(check('--base', 'develop').text, /- a: in the future/);
+  commit(row(1000));
+  assert.equal(check('--base', 'develop').code, 0);
+  commit({ 'src/a/x.ts': '2' }, { isOpen: true });
   assert.equal(check('--base', 'develop').code, 1);
 });
 

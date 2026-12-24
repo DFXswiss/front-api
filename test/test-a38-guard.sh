@@ -227,6 +227,8 @@ node "$repo_root/test/ci-workflows.test.js" || fail "ci_workflow_table: node tes
 # test/heavy-runs.json, docs/test-results.csv has one row per run, and a run
 # prepares, removes and reports what is its own (scripts/heavy-runs/).
 node --test "$repo_root"/scripts/heavy-runs/*.test.js || fail "heavy_runs: the tests of scripts/heavy-runs failed"
+# The CI job test compares what a pull request touches.
+grep -qE '^ +node scripts/heavy-runs/check\.js --base origin/develop$' "$repo_root/.github/workflows/test.yml" || fail "heavy_runs: test.yml must run check.js --base"
 # manifest: every job of every workflow (the canceller included)
 # is in jobs or exclusions of .github/a38.json, every entry names an existing
 # job, and no reason states the old start rule (a draft, a label, every pull
