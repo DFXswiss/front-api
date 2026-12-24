@@ -36,6 +36,7 @@
 #   regtest wallet routes (also live) forwarded unchanged, uncached, never to the backend  wallet_regtest_forward
 #   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 #   an upstream answer that breaks off mid-body is answered 503 at once, not left to time out  upstream_break
+#   one line per request with its full time and its endpoint  request_time
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -533,6 +534,9 @@ if [ -n "${TEST_SQL_HOST:-}" ]; then
 else
   echo "skip db_routes_pg: TEST_SQL_HOST unset (the heavy suite db-routes-pg.yml runs it by hand against its postgres service)"
 fi
+
+grep -Fq 'const requestTime = recordRequestTime(req, res);' "$front_server" || fail "request_time: every request must be recorded from its arrival"
+npx c8 --clean=false --reporter=none node test/request-time.test.js || fail "request_time: node test/request-time.test.js failed"
 
 npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"
 

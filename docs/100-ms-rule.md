@@ -41,6 +41,19 @@ The rule requires the following; this decision states them as requirements, not 
 - This process records the duration of every request, per route, as point 1 measures it, without bodies, parameters
   or secrets; a metric of these durations and an alarm for every single request over the bound.
 
+## The record
+
+`src/request-time/request-time.ts` writes one line to stderr per request, when its response closes:
+
+```text
+response-time 2026-01-31T08:58:08.537Z 3.377ms 200 GET /v1/asset
+```
+
+It holds the time of day, the duration as item 1 measures it, the status and the endpoint, and nothing the client sent:
+the path of a listed route, `GET <prefix>/*` for a nested path below a listed prefix, `ANY /v1/wallet/*` and `ANY /*`
+for what this process forwards, and `unmatched` for a refused target. A connection that closed before the last byte ends
+the line with `aborted`, an event stream with `stream`: the time it stayed open is no answer time.
+
 ## Measured
 
 Measured 2026-12-17 on `develop` (bcad163) in the full-stack harness of DFXswiss/app, end to end in the browser through
