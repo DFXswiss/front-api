@@ -124,6 +124,10 @@ async function main() {
   await send(port, 'GET', '/v1/wallet/events?hold', (req) => req.destroy());
   assert((await nextRecord()).endpoint === 'ANY /v1/wallet/* stream', 'an event stream its client left is a stream');
 
+  // One line per request: none is left once every request has had its line.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert(!lines.some((line) => line.startsWith('response-time ')), 'a request has more than one line');
+
   // Every listed path has a name of its own; the login records keep theirs.
   const { listedEndpoint } = dist('request-time/request-time.js');
   const { WALLET_LOGIN_METRICS_PATH } = dist('wallet-login-metrics/wallet-login-metrics.js');

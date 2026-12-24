@@ -87,7 +87,7 @@ stage `<stream> |= "wallet-login {" | regexp "wallet-login (?P<record>.*)" | lin
 | `wallet-login-failure-share` | `sum(count_over_time(R \| outcome!="success" \| outcome!="cancelled" [15m])) / sum(count_over_time(R [15m])) and on() sum(count_over_time(R [15m])) >= 20` | the value is above `0.3`    | 15m     |
 | `wallet-login-timeout-phase` | `max(sum by (phase) (count_over_time(R \| outcome="timeout" [10m])))`                                                                                      | the value is above `10`     | 10m     |
 | `wallet-login-api-errors`    | `sum(count_over_time(R \| outcome=~"api\|offline" [10m]))`                                                                                                 | the value is above `20`     | 10m     |
-| `wallet-login-silence`       | `sum(count_over_time(<stream> \|= "wallet-login {" [60m]))`                                                                                                 | no data or the value is `0` | 60m     |
+| `wallet-login-silence`       | `sum(count_over_time(<stream> \|= "wallet-login {" [60m]))`                                                                                                | no data or the value is `0` | 60m     |
 
 `wallet-login-silence` applies only to an environment whose file has the switch on. The thresholds are starting points
 for the volume of production logins: a person adjusts them in the rule, not here.

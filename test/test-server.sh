@@ -535,7 +535,7 @@ else
   echo "skip db_routes_pg: TEST_SQL_HOST unset (the heavy suite db-routes-pg.yml runs it by hand against its postgres service)"
 fi
 
-grep -Fq 'const requestTime = recordRequestTime(req, res);' "$front_server" || fail "request_time: every request must be recorded from its arrival"
+grep -F -A1 'handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {' "$front_server" | grep -Fq 'const requestTime = recordRequestTime(req, res);' || fail "request_time: every request must be recorded from its arrival"
 npx c8 --clean=false --reporter=none node test/request-time.test.js || fail "request_time: node test/request-time.test.js failed"
 
 npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"

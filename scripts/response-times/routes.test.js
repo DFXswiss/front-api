@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { listEndpoints } = require('./routes');
-const { ROOT } = require('./update');
+const { FILE, ROOT, formatCsv, parseCsv, renew } = require('./update');
 
 const ALLOWLIST = `
 export const CACHE_PREFIXES = [
@@ -52,9 +52,38 @@ test('names the listed paths, the nested paths of a prefix, the login records an
   ]);
 });
 
-test('fails when a list or the path of the login records is not found', () => {
+test('fails when a list, its entries or the path of the login records is not found', () => {
   assert.throws(() => endpointsOf('', `@Controller('v1/records')`), /no list CACHE_PREFIXES/);
+  assert.throws(() => endpointsOf(ALLOWLIST.replaceAll(`'`, '"'), ''), /cannot read an entry of CACHE_PREFIXES/);
   assert.throws(() => endpointsOf(ALLOWLIST, ''), /no controller path/);
+});
+
+test('takes an empty list as one without a path', () => {
+  const empty = ALLOWLIST.replace(`  '/v1/asset',\n`, '');
+
+  assert.deepEqual(
+    endpointsOf(empty, `@Controller('v1/records')`),
+    endpointsOf(ALLOWLIST, `@Controller('v1/records')`).filter((name) => !/asset(\/\*)?$/.test(name)),
+  );
+});
+
+test('takes no path from a comment', () => {
+  const commented = ALLOWLIST.replace(`  '/',`, `  '/', // not '/old'\n  /* nor\n  '/older', */`);
+
+  assert.deepEqual(
+    endpointsOf(commented, `@Controller('v1/records')`),
+    endpointsOf(ALLOWLIST, `@Controller('v1/records')`),
+  );
+});
+
+test('has a row in docs/response-times.csv for every endpoint of the code and no other', () => {
+  const text = fs.readFileSync(FILE, 'utf8');
+
+  assert.equal(
+    formatCsv(renew(parseCsv(text), listEndpoints(ROOT), []).rows),
+    text,
+    'run node scripts/response-times/update.js',
+  );
 });
 
 test('fails for a route in a place it does not read', () => {
@@ -65,7 +94,7 @@ test('fails for a route in a place it does not read', () => {
   assert.throws(() => endpointsOf(ALLOWLIST, login, [other]), /src\/new\/new\.controller\.ts: @Controller\('v1\/new'\)/);
 });
 
-test('has a row for every path of the usage catalog', () => {
+test('lists every path of the usage catalog', () => {
   const endpoints = listEndpoints(ROOT);
   const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'offered-routes.json'), 'utf8'));
   const routes = catalog.routes ?? catalog.paths ?? catalog;

@@ -61,8 +61,10 @@ of the database routes, `test/shadow/compare-master-data.js`): like
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
-allowlist), the checks of the response times and the heavy test runs a pull
-request touches ("Affected tests and response times"), `bash test/test-release-source-branch.sh`,
+allowlist, and the tests of `scripts/response-times/`, which also fail when
+`docs/response-times.csv` lacks an endpoint of the code), the checks of the
+response times and the heavy test runs a pull request touches ("Affected tests
+and response times"), `bash test/test-release-source-branch.sh`,
 `bash test/test-release-ancestry.sh` (the cases of
 `scripts/release-ancestry.sh` on synthetic histories),
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
@@ -815,10 +817,11 @@ labels are allowed; descriptive hostnames are not.
 
 ## Testing
 
-Pin tests live under `test/`. A failure mode is tested at the lowest layer that
-can express it (here: the Node helper and/or grep pins, not a production HTTP
-round-trip). A behaviour change without a new or updated pin is incomplete even
-if CI is green.
+Pin tests live under `test/`; the tests of `scripts/response-times/` stand
+beside that script and run from `test/test-offered-routes.sh`. A failure mode is
+tested at the lowest layer that can express it (here: the Node helper and/or
+grep pins, not a production HTTP round-trip). A behaviour change without a new
+or updated pin is incomplete even if CI is green.
 
 There is no production code in this repository that may ship below 100%
 coverage. The coverage gate is the CI job, not a review courtesy.

@@ -16,7 +16,10 @@ const path = require('node:path');
 function listOf(text, name) {
   const match = new RegExp(`export const ${name} = \\[([^\\]]*)\\];`).exec(text);
   if (!match) throw new Error(`src/listed-route/allowlist.ts has no list ${name}`);
-  return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+  const content = match[1].replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '').trim();
+  const entries = [...content.matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+  if (content && !entries.length) throw new Error(`cannot read an entry of ${name} in src/listed-route/allowlist.ts`);
+  return entries;
 }
 
 // The files with a decorator of a route. Their routes are the ones listEndpoints names; a route anywhere else, or one
