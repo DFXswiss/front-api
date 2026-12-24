@@ -11,7 +11,8 @@
  *   prepare   a command that runs before the test
  *   env       the environment of the commands; null removes a variable of the caller
  *
- * `{dir}` is a temporary folder of the run and `{port}` the port of its database.
+ * `{dir}` is a temporary folder of the run, which its commands also get as TMPDIR, and `{port}` the port of its
+ * database.
  */
 
 const crypto = require('node:crypto');
@@ -87,7 +88,8 @@ function addHost(host, file) {
 
 /**
  * Makes what `need` names. Every step registers its removal in `undo` before or as it is made, so the caller can clean
- * up after a failure halfway. `stop` (an AbortSignal) ends the step it meets, never a removal. Returns the environment of the commands and `fill` for the placeholders.
+ * up after a failure halfway. `stop` (an AbortSignal) ends the step it meets, never a removal.
+ * Returns the environment of the commands and `fill` for the placeholders.
  */
 async function prepare(need, undo, options = {}) {
   const { root, log = console.log, exec = execute, hostsFile = '/etc/hosts', wait = WAIT_MS, stop } = options;
@@ -104,7 +106,7 @@ async function prepare(need, undo, options = {}) {
   }
 
   const fill = (text) => text.replaceAll('{dir}', dir).replaceAll('{port}', port);
-  const env = { ...process.env };
+  const env = { ...process.env, TMPDIR: dir };
   if (need.compose) env.COMPOSE_PROJECT_NAME = id;
   for (const [name, value] of Object.entries(need.env ?? {})) {
     if (value === null) delete env[name];
@@ -113,7 +115,7 @@ async function prepare(need, undo, options = {}) {
   if (need.host) undo.push(addHost(need.host, hostsFile));
   if (need.compose) {
     const compose = ['compose', '--profile', need.compose.profile];
-    undo.push(() => exec('docker', [...compose, 'down', '-v'], { cwd: root, env }));
+    undo.push(() => exec('docker', [...compose, 'down', '-v'], { cwd: root, env, quiet: true }));
     await make('docker', [...compose, 'up', '-d', ...need.compose.up], { cwd: root, env });
   }
   if (need.prepare) await make('/bin/sh', ['-c', fill(need.prepare)], { cwd: root, env });
