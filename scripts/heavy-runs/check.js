@@ -94,7 +94,8 @@ function judgeTouched(definition, text, base, root, now) {
   // result entered again later is still that of the first time, so every commit that entered it must hold them.
   const isRenewed = (name, row) => {
     if (timeOf(row) <= timeOf(rowAt(from, name))) return false;
-    if (row !== rowAt('HEAD', name)) return true;
+    // Not committed yet: it is new unless a commit held it before.
+    if (row !== rowAt('HEAD', name)) return !commits.some(({ hash }) => rowAt(hash, name) === row);
     if (open.some(isOf(name))) return false;
     const changes = commits.filter(({ files }) => files.some(isOf(name)));
     const entered = commits.filter(
