@@ -16,7 +16,9 @@ const path = require('node:path');
 function listOf(text, name) {
   const match = new RegExp(`export const ${name} = \\[([^\\]]*)\\];`).exec(text);
   if (!match) throw new Error(`src/listed-route/allowlist.ts has no list ${name}`);
-  return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+  const entries = [...match[1].replace(/\/\/.*/g, '').matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+  if (!entries.length) throw new Error(`cannot read an entry of ${name} in src/listed-route/allowlist.ts`);
+  return entries;
 }
 
 function listEndpoints(root) {

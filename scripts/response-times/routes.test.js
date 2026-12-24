@@ -51,12 +51,22 @@ test('names the listed paths, the nested paths of a prefix, the login records an
   ]);
 });
 
-test('fails when a list or the path of the login records is not found', () => {
+test('fails when a list, its entries or the path of the login records is not found', () => {
   assert.throws(() => endpointsOf('', `@Controller('v1/records')`), /no list CACHE_PREFIXES/);
+  assert.throws(() => endpointsOf(ALLOWLIST.replaceAll(`'`, '"'), ''), /cannot read an entry of CACHE_PREFIXES/);
   assert.throws(() => endpointsOf(ALLOWLIST, ''), /no controller path/);
 });
 
-test('has a row for every path of the usage catalog', () => {
+test('takes no path from a comment', () => {
+  const commented = ALLOWLIST.replace(`  '/',`, `  '/', // not '/old'`);
+
+  assert.deepEqual(
+    endpointsOf(commented, `@Controller('v1/records')`),
+    endpointsOf(ALLOWLIST, `@Controller('v1/records')`),
+  );
+});
+
+test('lists every path of the usage catalog', () => {
   const endpoints = listEndpoints(ROOT);
   const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'offered-routes.json'), 'utf8'));
   const routes = catalog.routes ?? catalog.paths ?? catalog;
