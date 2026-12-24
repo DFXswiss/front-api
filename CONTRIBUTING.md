@@ -13,9 +13,9 @@ Here it means:
   release, with `--base origin/develop` those of a change; the light check
   `test` runs the latter and `Release source branch` the former.
 - `node scripts/response-times/measure.js ['<endpoint>' ... | --base <commit>]`
-  measures them after `npm run build`. The rows `ANY ...` come only from the
-  log of Production (`node scripts/response-times/update.js <log>`): their time
-  holds the whole work of the upstream.
+  measures them after `npm run build`, the rows `ANY ...` with a local
+  upstream. For a release a value may also come from the log of staging or
+  Production (`node scripts/response-times/update.js <log>`).
 - The heavy test and its list: "Build & Test", `test/heavy-runs.json`.
 
 ## Deviating From These Rules
@@ -60,7 +60,8 @@ of the database routes, `test/shadow/compare-master-data.js`): like
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
-allowlist), `bash test/test-release-source-branch.sh`,
+allowlist), the check of the response times a pull request touches ("Affected
+tests and response times"), `bash test/test-release-source-branch.sh`,
 `bash test/test-release-ancestry.sh` (the cases of
 `scripts/release-ancestry.sh` on synthetic histories),
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
