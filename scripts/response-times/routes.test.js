@@ -20,12 +20,13 @@ export const DERIVED_GET_PATHS = [
 ];
 `;
 
-function endpointsOf(allowlist, controller) {
+function endpointsOf(allowlist, controller, others = []) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'response-times-'));
   try {
     for (const [file, text] of [
       ['listed-route/allowlist.ts', allowlist],
       ['wallet-login-metrics/wallet-login-metrics.controller.ts', controller],
+      ...others,
     ]) {
       fs.mkdirSync(path.dirname(path.join(root, 'src', file)), {
         recursive: true,
@@ -83,6 +84,14 @@ test('has a row in docs/response-times.csv for every endpoint of the code and no
     text,
     'run node scripts/response-times/update.js',
   );
+});
+
+test('fails for a route in a place it does not read', () => {
+  const login = `@Controller('v1/records')\nexport class A {\n  @Post()\n  a() {}\n`;
+  assert.ok(endpointsOf(ALLOWLIST, login).length > 0);
+  assert.throws(() => endpointsOf(ALLOWLIST, `${login}  @Get('new')\n  b() {}\n`), /@Get\('new'\) is a route/);
+  const other = ['new/new.controller.ts', `@Controller('v1/new')\nexport class B {}\n`];
+  assert.throws(() => endpointsOf(ALLOWLIST, login, [other]), /src\/new\/new\.controller\.ts: @Controller\('v1\/new'\)/);
 });
 
 test('lists every path of the usage catalog', () => {

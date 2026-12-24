@@ -17,6 +17,7 @@ const ts = require('typescript');
 const { listEndpoints } = require('./routes');
 
 const CSV = 'docs/response-times.csv';
+const ROUTES = 'scripts/response-times/routes.js';
 // Shared code: the configuration, the common helpers, the pipeline, the database layer, the wiring and the dependencies.
 const CENTRAL =
   /^(?:src\/(?:config|db-read|deadline|feature|front-server|http|request-time|shutdown|upstream)\/.*|src\/[^/]+\.ts|src\/.*\.module\.ts|package-lock\.json)$/;
@@ -68,8 +69,8 @@ function methodOf(source, name) {
 }
 
 // Per endpoint the code of its handler and of the functions the handler calls itself.
-function codeByEndpoint(root) {
-  const handlers = new Map(listEndpoints(root).map((endpoint) => [endpoint, handlerOf(endpoint)]));
+function codeByEndpoint(root, endpoints = listEndpoints(root)) {
+  const handlers = new Map(endpoints.map((endpoint) => [endpoint, handlerOf(endpoint)]));
   const files = [...new Set([...handlers.values()].map(([file]) => path.join(root, file)))];
   const program = programOf(root, files.filter((file) => fs.existsSync(file)));
   const checker = program.getTypeChecker();
@@ -96,9 +97,10 @@ function codeByEndpoint(root) {
   return byEndpoint;
 }
 
-// The endpoints of `root` whose code differs from the one below `before`.
+// The endpoints of `root` whose code differs from the one below `before`. That tree names its endpoints with its own
+// routes.js, because a change may move a controller and its entry there.
 function touchedBetween(before, root) {
-  const old = codeByEndpoint(before);
+  const old = codeByEndpoint(before, require(path.join(before, ROUTES)).listEndpoints(before));
   return [...codeByEndpoint(root)].filter(([route, code]) => old.get(route) !== code).map(([route]) => route);
 }
 
@@ -110,7 +112,7 @@ function changeSince(root, base) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'response-times-'));
   try {
     const archive = path.join(directory, 'base.tar');
-    git('archive', '--output', archive, start, 'src', CSV);
+    git('archive', '--output', archive, start, 'src', CSV, ROUTES);
     execFileSync('tar', ['-xf', archive, '-C', directory]);
     const changed = git('diff', '--name-only', '--no-renames', '-z', start).split('\0');
     return {
