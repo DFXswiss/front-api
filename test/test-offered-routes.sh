@@ -11,6 +11,7 @@
 #   REVIEW.md has the offered-route E2E item           review_item
 #   pointer forms: default, branch, pullRequest; both refused  pointer_forms
 #   node test/offered-routes.test.js (1:1 + schema)    catalog_1to1
+#   docs/response-times.csv and the script that renews it  response_times
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,5 +51,9 @@ if [ ! -d node_modules/typescript ]; then
 fi
 npm run build >/dev/null || fail "catalog_1to1: npm run build failed"
 node "$repo_root/test/offered-routes.test.js" || fail "catalog_1to1"
+
+# response_times: the script reads the routes from src/ and never writes another
+# path into the file (scripts/response-times/).
+node --test "$repo_root/scripts/response-times/update.test.js" "$repo_root/scripts/response-times/routes.test.js" || fail "response_times: the tests of scripts/response-times failed"
 
 echo "ok offered-routes.json"
