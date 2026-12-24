@@ -13,9 +13,11 @@ Here it means:
   release, with `--base origin/develop` those of a change; the light check
   `test` runs the latter and `Release source branch` the former.
 - `node scripts/response-times/measure.js ['<endpoint>' ... | --base <commit>]`
-  measures them after `npm run build`. The rows `ANY ...` come only from the
-  log of Production (`node scripts/response-times/update.js <log>`): their time
-  holds the whole work of the upstream.
+  measures them after `npm run build`. The rows `ANY ...` go to a local
+  upstream that answers at once, so their time holds only the route and the
+  forwarding.
+- For a release a value may also come from the log of staging or Production:
+  `node scripts/response-times/update.js <log>`.
 
 ## Deviating From These Rules
 
@@ -59,7 +61,8 @@ of the database routes, `test/shadow/compare-master-data.js`): like
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
-allowlist), `bash test/test-release-source-branch.sh`,
+allowlist), the check of the response times a pull request touches ("Affected
+tests and response times"), `bash test/test-release-source-branch.sh`,
 `bash test/test-release-ancestry.sh` (the cases of
 `scripts/release-ancestry.sh` on synthetic histories),
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
@@ -69,7 +72,7 @@ every other job that starts by itself has a limit under 10 minutes. This reposit
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
-Employees are not required to run it locally; those seven commands are the
+Employees are not required to run it locally; those seven commands and that check are the
 local equivalent (`npm ci` first if `c8` or `yaml` is missing; `jq` is needed
 by the CI start rule test). A pull request runs `test` only after the Review 1
 record of its head; see "CI start rule" below. No label starts a heavy suite; there is no
@@ -256,8 +259,8 @@ Each workflow and its decision:
 
 Light checks of this repository:
 
-- `test` (`.github/workflows/test.yml`): `npm ci` and the seven bash commands
-  above, the unit and pin tests of `server.js` with its c8 coverage gate, no
+- `test` (`.github/workflows/test.yml`): `npm ci`, the seven bash commands
+  and the check of the touched response times above, the unit and pin tests of `server.js` with its c8 coverage gate, no
   service container, database, browser or Docker build. It has a limit of 3
   minutes and takes about 1 to 1.5 minutes.
 

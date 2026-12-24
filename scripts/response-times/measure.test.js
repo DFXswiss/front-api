@@ -40,11 +40,11 @@ test('enters the measured endpoints and leaves the others', async () => {
   assert.ok(result.csv.includes(`GET /a,1.0,${OLD}\n`) && result.csv.includes(`GET /b,5.0,${TIME}\n`), result.csv);
 });
 
-test('never measures a forwarded group and names what is left', async () => {
+test('names what is left', async () => {
   const result = await measure(['GET /a', 'ANY /*'], [`${TIME} 5.0ms 503 GET /a`]);
 
   assert.equal(result.code, 1);
-  assert.deepEqual(result.asked, ['GET /a']);
+  assert.deepEqual(result.asked, ['GET /a', 'ANY /*']);
   assert.ok(result.csv.includes(`GET /a,1.0,${OLD}\n`) && result.csv.includes('ANY /*,0,0\n'), result.csv);
   assert.match(result.output, /not measured, .*:\nGET \/a\nANY \/\*$/);
 });
@@ -53,10 +53,16 @@ test('refuses a name this process does not have', async () => {
   await assert.rejects(measure(['GET /c'], []), /no endpoint of this process: GET \/c/);
 });
 
-test('gets one complete record of an endpoint this process answers itself, in a run of its own', () => {
-  const answered = listEndpoints(ROOT).filter((name) => !name.startsWith('ANY '));
-  const [listed, nested] = [answered.find((name) => /^GET .*[^*]$/.test(name)), answered.find((name) => name.endsWith('/*'))];
-  for (const endpoint of [listed, nested, 'GET /version', answered.find((name) => name.startsWith('POST '))]) {
+test('gets one complete record of every kind of endpoint, in a run of its own', () => {
+  const endpoints = listEndpoints(ROOT);
+  const [listed, nested] = [/^GET .*[^*]$/, /^GET .*\/\*$/].map((kind) => endpoints.find((name) => kind.test(name)));
+  for (const endpoint of [
+    listed,
+    nested,
+    'GET /version',
+    endpoints.find((name) => name.startsWith('POST ')),
+    ...endpoints.filter((name) => name.startsWith('ANY ')),
+  ]) {
     const records = parseRecords(runOne(endpoint));
 
     assert.deepEqual(
