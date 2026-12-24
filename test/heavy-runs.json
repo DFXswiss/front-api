@@ -39,7 +39,7 @@
       "paths": [
         "test/db-routes.pg.test.js"
       ],
-      "command": "node",
+      "command": "node --test --test-concurrency=1",
       "needs": "database",
       "code": [
         "src/db-read",

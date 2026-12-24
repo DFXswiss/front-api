@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -32,6 +33,22 @@ test('every heavy test of the code belongs to exactly one run, and every path of
   assert.ok(files.length > 0);
   assert.deepEqual(assign(runs, files).problems, []);
   for (const entry of runs) assert.ok(Object.hasOwn(needs, entry.needs), entry.name);
+});
+
+test('the command of every run runs all of its files', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heavy-runs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const two = ['first.js', 'second.js'].map((name) => path.join(dir, name));
+  // Without it, a test runner started by a test runs nothing.
+  const env = { ...process.env, NODE_TEST_CONTEXT: undefined };
+  for (const { command } of runs) {
+    for (const code of [0, 1]) {
+      fs.writeFileSync(two[0], '');
+      fs.writeFileSync(two[1], `process.exitCode = ${code};`);
+      const { status } = spawnSync(commandOf({ command }, two), { cwd: ROOT, env, shell: true });
+      assert.equal(status, code, command);
+    }
+  }
 });
 
 test('docs/test-results.csv has exactly one readable row per run, in the order of the definition', () => {
