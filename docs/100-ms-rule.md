@@ -55,7 +55,8 @@ the method and path of a listed route, `<prefix>/*` for a nested path below a li
 `ANY /*` for what this process forwards, and `<method> unmatched` for a refused target. A connection that closed before
 the last byte ends the line with `aborted`, also an event stream its client left; its status is 200 when no head was
 sent yet. An event stream that ended by itself ends the line with `stream`: the time it stayed open is no answer time.
-An upgrade, a request the HTTP parser refuses and a request cut when the process exits leave no line.
+The time starts when this process handles the request: a wait before that, while its event loop is busy, is not in it.
+An upgrade, a request Node refuses before the handler and a request cut when the process exits leave no line.
 
 ## Measured
 
