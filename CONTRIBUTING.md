@@ -84,35 +84,17 @@ The light job `test` starts no service (CI start rule), so its
 heavy suite `db routes pg` (`.github/workflows/db-routes-pg.yml`, only
 `workflow_dispatch`) starts a `postgres:17` service, sets `TEST_SQL_HOST` and
 the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
-then also runs that test against a real Postgres; start it by hand with
-`gh workflow run db-routes-pg.yml --ref <branch>` before a change of the
-database routes is merged. For a local run start a throw-away
-Postgres, for example
-`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
-set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+then also runs that test against a real Postgres.
 
-This heavy test also starts alone:
+For the heavy test runs the rule stands in
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects).
+Only here:
 
-```bash
-node scripts/heavy-runs/run.js 'db routes pg'
-```
-
-It starts a Postgres of its own, builds `dist/`, runs only
-`test/db-routes.pg.test.js` and removes the database again, also after a
-failure; a second start waits. `test/heavy-runs.json` is the one definition of
-the heavy test runs (name, paths, start command, needs, and the code of the
-topic). A new heavy suite also gets its run there and its row in
-`docs/test-results.csv`.
-
-`docs/test-results.csv` holds the last result of each run, one row per run; a
-row of zeros is a run without a result yet. A row comes only from the report of
-a real run: `node scripts/heavy-runs/enter.js <log>` enters the report line at
-the end of the run's output, a red run as red, and refuses it when the test or
-the code of the topic changed since. Nobody writes a row by hand. The arm
-`heavy_runs` of `test/test-a38-guard.sh` fails when a heavy test (a
-`*.pg.test.js` file anywhere below `test/`) belongs to no run, a file of `src/`
-to no topic (or the list `central` of the definition), or a row is missing or
-left over.
+- List: `docs/test-results.csv`. Definition of the runs: `test/heavy-runs.json`;
+  a new heavy test or folder of `src/` needs its entry there, else the arm
+  `heavy_runs` of `test/test-a38-guard.sh` fails.
+- Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs Docker.
+  Enter the result: `node scripts/heavy-runs/enter.js <log>`.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
