@@ -1,8 +1,8 @@
 'use strict';
 
 /*
- * Measures the due endpoints, and only those, each in a run of its own, and enters their times into
- * docs/response-times.csv. Needs `npm run build`.
+ * Measures the due endpoints this process answers itself, and only those, each in a run of its own, and enters their
+ * times into docs/response-times.csv. Needs `npm run build`.
  *
  *   node scripts/response-times/measure.js [endpoint ...]    e.g. measure.js 'GET /version'
  *   node scripts/response-times/measure.js --base <commit>   what the change since <commit> touches and has not renewed
@@ -15,8 +15,8 @@
  * measurement in another VM is entered the same way: the records are part of the output, so the log is a source for
  * update.js.
  *
- * A forwarded request (`ANY ...`) goes to a local upstream of the run, which answers at once: its time is that of the
- * route and the forwarding, without the work of the real upstream. The log of an environment holds that work as well.
+ * The time of a forwarded request holds the whole work of the upstream, which no stand-in has: the rows `ANY ...` are
+ * never measured here. They are named at the end; their value comes from the log of Production (update.js).
  */
 
 const { spawnSync } = require('node:child_process');
@@ -58,30 +58,14 @@ function send(port, method, target) {
   });
 }
 
-// The upstream of a forwarded request.
-async function listenUpstream() {
-  const upstream = http.createServer((req, res) => {
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end('[]');
-  });
-  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
-  return upstream;
-}
-
 // The record of one request to `endpoint`, as the application of this process writes it.
 async function sendOne(endpoint) {
-  const [name, route] = endpoint.split(' ');
-  const isForwarded = name === 'ANY';
-  const method = isForwarded ? 'GET' : name;
+  const [method, route] = endpoint.split(' ');
   const target = route.replace('*', 'example');
   // The login records are a route of this process only while their feature is on.
   require('../../test/preload-wallet-login-metrics-on.js');
-  // An endpoint this process answers itself forwards nothing: a request that would be forwarded is refused by this port
-  // and leaves no value.
-  const upstream = isForwarded ? await listenUpstream() : undefined;
-  const upstreamUrl = `http://127.0.0.1:${upstream ? upstream.address().port : 9}`;
-  process.env.BACKEND_URL = upstreamUrl;
-  process.env.WALLET_API_URL = upstreamUrl;
+  // Nothing is forwarded: a request that would be is refused by this port and leaves no value.
+  process.env.BACKEND_URL = 'http://127.0.0.1:9';
   const front = await require('../../test/support/front-api').loadFrontApi();
 
   const records = [];
@@ -93,8 +77,8 @@ async function sendOne(endpoint) {
   try {
     await new Promise((resolve) => front.server.listen(0, '127.0.0.1', resolve));
     // A nested path is a route only while the snapshot of the API documentation lists it.
-    if (!isForwarded) front.setSwaggerSpec({ paths: { [target]: { get: {} } } });
-    if (name === 'GET') front.putCache(`GET ${target}`, 200, { 'content-type': 'application/json' }, Buffer.from('[]'));
+    front.setSwaggerSpec({ paths: { [target]: { get: {} } } });
+    if (method === 'GET') front.putCache(`GET ${target}`, 200, { 'content-type': 'application/json' }, Buffer.from('[]'));
     await send(front.server.address().port, method, target);
     const end = Date.now() + WAIT_MS;
     while (!records.length && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -102,7 +86,6 @@ async function sendOne(endpoint) {
     console.error = write;
     await new Promise((resolve) => front.server.close(resolve));
     await front.app.close();
-    upstream?.close();
   }
   return records;
 }
@@ -130,7 +113,7 @@ function main(args, { file = FILE, endpoints = listEndpoints(ROOT), log = consol
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'response-times-'));
   try {
     const recordFile = path.join(directory, 'records.log');
-    for (const endpoint of wanted) {
+    for (const endpoint of wanted.filter((name) => !name.startsWith('ANY '))) {
       const output = measure(endpoint);
       log(output.trim());
       fs.writeFileSync(recordFile, output);
@@ -141,7 +124,7 @@ function main(args, { file = FILE, endpoints = listEndpoints(ROOT), log = consol
   }
   const after = timesOf();
   const left = wanted.filter((name) => after.get(name).measuredAt === (before.get(name)?.measuredAt ?? ''));
-  if (left.length) log(`not measured, take them from the log of staging or Production (update.js):\n${left.join('\n')}`);
+  if (left.length) log(`not measured, take them from the log of Production (update.js):\n${left.join('\n')}`);
   return left.length ? 1 : 0;
 }
 
