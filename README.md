@@ -90,6 +90,17 @@ reaches the file, with its parameters as `{name}`, so it holds no identifier. Re
 and unmatched requests are left out and counted in the output, those over 100 ms on a line of their own (without the
 streams: the time one stays open is no answer time).
 
+`node scripts/response-times/check.js` names every endpoint whose value is missing, unreadable, in the future or older
+than 74 hours, and every value over 100 ms; the check `Release source branch` runs it for a release into `main`
+([CONTRIBUTING.md](CONTRIBUTING.md), "Heavy tests and response times"). Single due values are entered from one of two
+sources:
+
+- the log of Production, with `update.js` as above; a read (`GET`) without a recent record may be requested once, a
+  request that writes or deletes never;
+- a test: `node scripts/response-times/measure.js ['<endpoint>' ...]` (after `npm run build`) starts the application,
+  sends one request to each due (or named) endpoint this process answers itself and enters what it recorded. The rows
+  `ANY ...` come only from the log of Production: their time holds the whole work of the upstream.
+
 ## Request paths
 
 Before routing, every HTTP request path is checked (`src/http/request-target.ts`). The process answers `400` with the JSON body `{"statusCode": 400, "message": "invalid path"}` and forwards nothing when the path:

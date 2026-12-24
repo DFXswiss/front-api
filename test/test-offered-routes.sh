@@ -54,6 +54,6 @@ node "$repo_root/test/offered-routes.test.js" || fail "catalog_1to1"
 
 # response_times: the script reads the routes from src/ and never writes another
 # path into the file (scripts/response-times/).
-node --test "$repo_root/scripts/response-times/update.test.js" "$repo_root/scripts/response-times/routes.test.js" || fail "response_times: the tests of scripts/response-times failed"
+node --test "$repo_root/scripts/response-times/update.test.js" "$repo_root/scripts/response-times/routes.test.js" "$repo_root/scripts/response-times/check.test.js" "$repo_root/scripts/response-times/measure.test.js" || fail "response_times: the tests of scripts/response-times failed"
 
 echo "ok offered-routes.json"

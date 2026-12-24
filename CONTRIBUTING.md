@@ -2,6 +2,31 @@
 
 **Wait-endpoint exception:** API endpoints whose purpose is to wait for an event or status change (including long polling) are exempt from the 100ms response deadline. Their HTTP request may remain open for that wait; it must not be cut off at 100ms or fail review or CI solely because of that duration. This exception applies to the response-deadline rules throughout this document. Every individual wait request must be logged with its actual waiting duration; the response-deadline exception does not remove this documentation duty. All other quality requirements remain applicable. It does not permit forwarding a known endpoint. This is a rule clarification; implementing wait endpoints is separate work.
 
+## Heavy tests and response times
+
+Heavy tests and measurements run one at a time. No change needs a whole heavy
+suite.
+
+- Due is only what the pull request touches, what has no result or a red one,
+  and what is older than 74 hours. Only what is due runs, alone or in a small
+  group. A person starts it or orders it; no schedule does.
+- The one heavy test of this repository runs by its file:
+  `node test/db-routes.pg.test.js` after `npm run build`, with the `TEST_SQL_*`
+  variables of "Build & Test". A pull request that touches the database routes
+  runs it on its final state and names the result in its text.
+- `docs/response-times.csv` holds the last measured time of every endpoint.
+  `node scripts/response-times/check.js` names what is due,
+  `node scripts/response-times/measure.js` measures exactly that (or the
+  endpoints it is given) in a test, and
+  `node scripts/response-times/update.js <log>` enters the records of a log of
+  Production. A value comes only from the record of a real request, through
+  these scripts: never by hand, never estimated. Nobody sends a request that
+  writes or deletes to Production to measure it.
+- Only the release pull request `staging` → `main` turns red for an old or
+  missing time, in the last step of `Release source branch`; a pull request
+  into `develop` never does. A value over 100 ms does not turn it red, but its
+  report always names it.
+
 ## Deviating From These Rules
 
 These guidelines are binding. A pull request that knowingly does not meet one of
@@ -84,9 +109,8 @@ The light job `test` starts no service (CI start rule), so its
 heavy suite `db routes pg` (`.github/workflows/db-routes-pg.yml`, only
 `workflow_dispatch`) starts a `postgres:17` service, sets `TEST_SQL_HOST` and
 the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
-then also runs that test against a real Postgres; start it by hand with
-`gh workflow run db-routes-pg.yml --ref <branch>` before a change of the
-database routes is merged. For a local run start a throw-away
+then also runs that test against a real Postgres. A change of the database
+routes needs only that one test ("Heavy tests and response times"). For a local run start a throw-away
 Postgres, for example
 `docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
 set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
@@ -470,6 +494,11 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
   check also rejects forks even if the branch has the expected name, and a
   release into `main` whose `staging` head carries a non-merge commit that is
   neither on `main` nor on `develop`.
+- The same check fails a release into `main` when the head's
+  `docs/response-times.csv` has no readable time of at most 74 hours for every
+  endpoint (`scripts/response-times/check.js`; it measures nothing). It judges
+  the moment it runs: whoever merges re-runs it when its last run is not of
+  the same day.
 - The same check runs `scripts/release-ancestry.sh` on both release pull
   requests: head and base must have exactly one merge base, and a release into
   `main` fails when `main` has a commit outside the `staging` head that is no
