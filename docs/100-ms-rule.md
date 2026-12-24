@@ -57,8 +57,9 @@ process forwards, and `<method> unmatched` for a refused target. A connection th
 line with `aborted`; its status is 200 when no head was sent yet. An event stream of `WALLET_API_URL` ends the line with
 `stream`, whoever closed it: the time it stayed open is no answer time.
 The time starts when this process handles the request: a wait before that, while its event loop is busy, is not in it.
-An upgrade, a request Node refuses before the handler and a request cut when the process exits leave no line. Writing a
-line to stderr is synchronous when stderr is a pipe, so a reader of the log that stops holds up this process.
+An upgrade, a request Node refuses before the handler and a request cut when the process exits leave no line. On
+Linux a pipe at stderr is written asynchronously: while the reader of the log stops, the lines wait in memory and do not
+hold up this process, and what still waits when the process exits may be lost.
 
 ## Measured
 
