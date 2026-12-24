@@ -2,6 +2,23 @@
 
 **Wait-endpoint exception:** API endpoints whose purpose is to wait for an event or status change (including long polling) are exempt from the 100ms response deadline. Their HTTP request may remain open for that wait; it must not be cut off at 100ms or fail review or CI solely because of that duration. This exception applies to the response-deadline rules throughout this document. Every individual wait request must be logged with its actual waiting duration; the response-deadline exception does not remove this documentation duty. All other quality requirements remain applicable. It does not permit forwarding a known endpoint. This is a rule clarification; implementing wait endpoints is separate work.
 
+## Affected tests and response times
+
+The rule is defined once, in DFXswiss/agent:
+[What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+Here it means:
+
+- The list of the endpoints is `docs/response-times.csv`.
+  `node scripts/response-times/check.js` names the rows that are due for a
+  release, with `--base origin/develop` those of a change; the light check
+  `test` runs the latter and `Release source branch` the former.
+- `node scripts/response-times/measure.js ['<endpoint>' ... | --base <commit>]`
+  measures them after `npm run build`. The rows `ANY ...` go to a local
+  upstream that answers at once, so their time holds only the route and the
+  forwarding.
+- For a release a value may also come from the log of staging or Production:
+  `node scripts/response-times/update.js <log>`.
+
 ## Deviating From These Rules
 
 These guidelines are binding. A pull request that knowingly does not meet one of
@@ -29,7 +46,7 @@ first (it installs `c8` and `typescript`); `npm start` and the scripts that
 need `dist/` build it. Where this file says `server.js` behaviour, it means the
 behaviour of the process in `src/`.
 
-The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers, the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and the scripts that start one heavy test run and enter its result (their tests run in `bash test/test-a38-guard.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
@@ -44,7 +61,10 @@ of the database routes, `test/shadow/compare-master-data.js`): like
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
-allowlist), `bash test/test-release-source-branch.sh`,
+allowlist, and the tests of `scripts/response-times/`, which also fail when
+`docs/response-times.csv` lacks an endpoint of the code), the checks of the
+response times and the heavy test runs a pull request touches ("Affected tests
+and response times"), `bash test/test-release-source-branch.sh`,
 `bash test/test-release-ancestry.sh` (the cases of
 `scripts/release-ancestry.sh` on synthetic histories),
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
@@ -54,10 +74,10 @@ every other job that starts by itself has a limit under 10 minutes. This reposit
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
-Employees are not required to run it locally; those seven commands are the
+Employees are not required to run it locally; those seven commands and those two checks are the
 local equivalent (`npm ci` first if `c8` or `yaml` is missing; `jq` is needed
-by the CI start rule test). A pull request runs `test` only after its Review 1
-comment; see "CI start rule" below. No label starts a heavy suite; there is no
+by the CI start rule test). A pull request runs `test` only after the Review 1
+record of its head; see "CI start rule" below. No label starts a heavy suite; there is no
 `ci:full` label.
 
 ```bash
@@ -84,12 +104,21 @@ The light job `test` starts no service (CI start rule), so its
 heavy suite `db routes pg` (`.github/workflows/db-routes-pg.yml`, only
 `workflow_dispatch`) starts a `postgres:17` service, sets `TEST_SQL_HOST` and
 the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
-then also runs that test against a real Postgres; start it by hand with
-`gh workflow run db-routes-pg.yml --ref <branch>` before a change of the
-database routes is merged. For a local run start a throw-away
-Postgres, for example
-`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
-set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+then also runs that test against a real Postgres.
+
+For the heavy test runs the rule stands in
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+Only here:
+
+- List: `docs/test-results.csv`. Definition of the runs: `test/heavy-runs.json`;
+  the arm `heavy_runs` of `test/test-a38-guard.sh` fails when a heavy test
+  belongs to no run or a file of `src/` to no topic and is not `central`.
+- Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs
+  `npm ci` and Docker. Enter the result:
+  `node scripts/heavy-runs/enter.js <log>`.
+- Check: `node scripts/heavy-runs/check.js` names the runs that are due for a
+  release, with `--base origin/develop` those of a change; the light check
+  `test` runs the latter and `Release source branch` the former.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
@@ -106,21 +135,20 @@ excluded only because packages/core has its own 100% gate
 
 ### CI start rule
 
-No CI before Review 1. The owner's CI start rule applies to every
+No CI before Review 1. The CI start rule applies to every
 workflow of this repository:
 
 1. On a pull request no run that takes a runner starts before a Review 1
-   comment for its **current head** exists on that pull request: no light
+   record for its **current head** exists for that pull request: no light
    check, no control workflow (`Release source branch`, analysis, review
    bots, notices), nothing started by a controller of the platform. This
    holds for drafts and for pull requests that are not drafts. The label `ci`
    does not lift this gate.
-   A new commit voids it until a Review 1 comment names the new head.
+   A new commit voids it until a Review 1 record names the new head.
    The two exceptions are in item 5.
-   The review process itself takes no runner of this repository: the Hub of agent.dfx.swiss reads the A38 review and local-report comments and reports its decision as the check run `agent/approval` (see "What still runs before Review 1").
-2. After that comment only the light checks start by themselves; a draft
-   also needs the label `ci` (GitHub compares label names without case, so
-   `CI` is the same label).
+   The review process itself takes no runner of this repository: the Hub of agent.dfx.swiss reads the review records and the `local_ci` record of the head from the Agent database and reports its decision as the check run `agent/approval` (see "What still runs before Review 1").
+2. After that record only the light checks start by themselves, draft or
+   not; the label `ci` is no condition.
 3. A heavy suite starts only by hand (`workflow_dispatch` by a person or on a
    person's explicit order). No suite is deleted; each stays runnable by hand.
 4. A newer commit cancels everything of the older one at once (the light
@@ -130,8 +158,8 @@ workflow of this repository:
 5. Two exceptions, and no other:
    - The release pull requests `develop` → `staging` and `staging` → `main`,
      opened by the release automation from this repository's own branches.
-     By the rules of this repository they get no review comments, so they
-     keep their light checks automatically, with no Review 1 comment and no
+     By the rules of this repository they get no review records, so they
+     keep their light checks automatically, with no Review 1 record and no
      label.
    - Second, narrow exception, a fail-closed exception submitted to the owner for confirmation: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds).
      Such a pull request is not allowed. No branch of this repository
@@ -141,24 +169,20 @@ workflow of this repository:
      runner-free way keeps it blocked, so the check runs there fail closed. Nothing else runs on it, with one bounded case:
      a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job condition of `test`, because GitHub compares strings in expressions without case, and its first step, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test` and `Release source branch`, nothing else: no other run follows.
 
-A Review 1 comment for the head is an issue comment on the pull request by
-an author with write, maintain or admin permission on this repository, that
-holds `<!-- A38-REVIEW:v1 -->`, a first-review title of any reviewer, and in
-its JSON `"head":"<40-hex>"` equal to the current head SHA of the pull
-request and `"defects":0` (exactly one head value and no other defects
-value), and whose JSON is no second run. Every Review 1 comment the A38 rules
-count qualifies, not only those of the platform: the title starts with
-`First review with ` or `Erster Review mit ` followed by the reviewer; a local
-review run names its reviewer (for example a model name), the platform names
-`Review session <ID>`. A second run is a JSON with a lane `conformity-b` or
-`logic-b` or the key `blocks_merge` (the second-run fields of A38).
+A Review 1 record for the head is the record of the first review run that a
+session of agent.dfx.swiss gives with the operation `review.verdict` and its
+clear half, naming this repository, the pull request's number and its current
+head SHA, and that the Hub stores in the Agent database. It counts for the CI
+start rule only without a merge blocker. Only a review record counts, never a
+comment: a comment counts for nothing, also one that holds the review marker
+`<!-- A38-REVIEW:v1 -->`. A head has at most one record per review run.
 
 **The Hub** of agent.dfx.swiss starts the light checks after Review 1; no
-workflow of this repository does (ADR-871 of DFXswiss/agent, phase 3). After a
-defect-free Review 1 comment that names the current head of an open pull
-request into `develop` whose head is a branch of this repository, and on a
-draft only with the label `ci`, its CI controller dispatches every light
-workflow on the head branch with the inputs `pr` and `head`, as
+workflow of this repository does (ADR-871 of DFXswiss/agent, phase 3). After
+the Hub stored the Review 1 record of the current head of an open pull
+request into `develop` whose head is a branch of this repository, without a
+merge blocker, draft or not, its flow dispatches
+every light workflow on the head branch with the inputs `pr` and `head`, as
 `gh workflow run <file> --ref <head branch> -f pr=<number> -f head=<head sha>`
 does.
 The Hub dispatches exactly the workflows that `lifecycle.light_workflows` of `.github/pr-guard.json` lists, `.github/workflows/test.yml` and no other, and passes exactly the inputs each declares among `pr`, `head` and `base`.
@@ -169,11 +193,11 @@ close of a pull request into `develop` uses that group) and for a back-merge
 whose head is `develop`, `staging` or `main` in any case (the run would join
 the push group of that branch). A dispatch is never skipped, because a skipped required check counts as passed.
 When the branch moved between the Hub's check and the dispatch (`inputs.head` is not `github.sha`), the first step of `test`, before any checkout, fails the run: "the branch moved after the gate's check; post Review 1 for the new head".
-This costs seconds of a runner only in that race; the newer commit needs its own Review 1 comment.
-The failed run starts no further run: no workflow of this repository has a `workflow_run` trigger, so nothing listens to a light run. The accepted cost of the race is exactly one `test` job that takes a runner for a few seconds (its first step fails before any checkout) and a red `test` check on the newer commit until its own Review 1 comment gives the real run.
+This costs seconds of a runner only in that race; the newer commit needs its own Review 1 record.
+The failed run starts no further run: no workflow of this repository has a `workflow_run` trigger, so nothing listens to a light run. The accepted cost of the race is exactly one `test` job that takes a runner for a few seconds (its first step fails before any checkout) and a red `test` check on the newer commit until its own Review 1 record gives the real run.
 
 Where each run takes its workflow file from: a dispatch runs the file of the ref it names, so the Hub's dispatch of `test` runs the `test.yml` of the head branch. The canceller runs the file of the event's commit: on `push` the pushed commit, on `pull_request` closed the pull request's commit as for every `pull_request` event. A branch whose files lack the canceller therefore cancels nothing.
-A pull request's own changes to workflow files take effect before Review 1: the `push` and `pull_request` runs of a commit use the workflow files of that commit, so a commit that adds or changes a workflow with `push` or `pull_request` triggers can start a run that takes a runner before any Review 1 comment exists.
+A pull request's own changes to workflow files take effect before Review 1: the `push` and `pull_request` runs of a commit use the workflow files of that commit, so a commit that adds or changes a workflow with `push` or `pull_request` triggers can start a run that takes a runner before any Review 1 record exists.
 The claim that a dispatch reaching a moved head fails in its first step holds only while the new tip keeps that first step of `test`: a dispatch runs the workflow file of the branch's new tip, not the one the Hub checked.
 Changes to workflow files (`.github/workflows/`) therefore need the review of a person before they are merged, also when no CI ran on them.
 Skip instructions in commit messages (`[skip ci]` and the others listed in the canceller limits below) stop the cancellers; such markers must not be used in this repository.
@@ -183,13 +207,12 @@ For such a branch the owner's order is to take `develop` into it once (a merge o
 
 **How to start CI on a pull request:**
 
-- Post the Review 1 comment for the head. A pull request that is not a draft
+- Give the Review 1 record for the head. A pull request that is not a draft
   then gets its light checks from the Hub.
-- The order on a draft: set the label `ci` first, then post the Review 1 comment.
-  The label alone starts nothing, and no workflow triggers on `labeled` (it
-  would take a runner when the label comes before Review 1). If the label
-  comes after the comment, the Hub starts the light checks once it finds the
-  label, or a person starts the light workflow by hand (below).
+- On a draft the Review 1 record starts the light checks as on any other pull
+  request; the label `ci` is no condition and starts nothing. No workflow
+  triggers on `labeled` (it would take a runner when the label comes before
+  Review 1).
 - A person can start a light workflow directly at any time:
   `gh workflow run test.yml --ref <head branch> -f pr=<number> -f head=<head sha>`
   (or Actions → `test` → Run workflow with those inputs). Without the
@@ -212,18 +235,18 @@ feature branch and the close of a pull request start `cancel older test run`, wh
 
 No comment and no finished run starts a workflow of this repository: no
 workflow has an `issue_comment`, `schedule` or `workflow_run` trigger. The Hub
-of agent.dfx.swiss reads the A38 review and local-report comments itself,
+of agent.dfx.swiss reads the review records and the `local_ci` record itself,
 judges A38 with its gate's check run `agent/approval` (it replaces
 `A38 / report`). Draft and Ready are the author's: the Hub moves no pull
 request between them, and nothing returns a pull request to draft by itself;
-a Review 2 with defects blocks the merge instead.
+a Review 2 record with a merge blocker blocks the merge instead.
 
 Held runs: GitHub holds the `pull_request` runs of a pull request from a fork
 and of the release pull requests (opened with `GITHUB_TOKEN`) for approval.
 Until the Hub releases held runs itself (`release_held_runs`, ADR-871 of
 DFXswiss/agent, phase 2), a maintainer with write access approves them
 ("Approve workflows to run"), for a fork's pull request only after its review
-comments exist.
+records exist.
 
 Each workflow and its decision:
 
@@ -238,8 +261,8 @@ Each workflow and its decision:
 
 Light checks of this repository:
 
-- `test` (`.github/workflows/test.yml`): `npm ci` and the seven bash commands
-  above, the unit and pin tests of `server.js` with its c8 coverage gate, no
+- `test` (`.github/workflows/test.yml`): `npm ci`, the seven bash commands
+  and the checks of the touched response times and heavy test runs above, the unit and pin tests of `server.js` with its c8 coverage gate, no
   service container, database, browser or Docker build. It has a limit of 3
   minutes and takes about 1 to 1.5 minutes.
 
@@ -249,7 +272,7 @@ database routes (`test/db-routes.pg.test.js`), only by hand. The full-stack E2E 
 by hand in the public app repository (its CONTRIBUTING.md, "Tests on
 demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
 `workflow_call` if another manual workflow reuses it) only. A suite without a
-canceller, like `db routes pg`, may keep its own group
+canceller, like `db routes pg`, may keep its own workflow group
 `${{ github.workflow }}-${{ github.ref }}`, so only a newer manual run on the
 same ref cancels it. A suite that a push or the close of a pull request should
 cancel gets a runner-free canceller like `cancel-light-test.yml` (push with
@@ -280,6 +303,23 @@ not in `CANCELLERS`, which maps the cancellers of the light workflows to their
 light group. A suite is started with
 `gh workflow run <file> --ref <branch>` or in Actions → the workflow → Run
 workflow.
+
+Next to the workflow group, every job of a heavy workflow that takes a runner
+has the same job-level group, so the heavy jobs of one branch run one after
+the other, whichever suite they belong to:
+
+```yaml
+concurrency:
+  group: heavy-runner-${{ github.head_ref || github.ref_name }}
+  queue: max
+```
+
+`queue: max` lets the jobs wait in order; the default keeps only one waiting
+job and cancels the older one. `cancel-in-progress` is not set there. A matrix
+of a heavy job has `max-parallel: 1`. A job that calls a reusable workflow
+(`uses:`) has no group of its own, because it would hold the group its called
+jobs wait for; for the same reason no heavy job waits for another run of the
+group, and no suite is named `runner`.
 
 The workflows follow one pattern. A light workflow triggers on `push` to
 exactly `develop`, `staging` and `main`, on `workflow_dispatch` with the
@@ -324,7 +364,7 @@ Hub dispatches for this repository, gets its own canceller and is listed in
 Fail closed on the race: when the Hub's dispatch reaches a branch that moved
 after its check, `test` on the newer commit is red (its first step fails),
 never skipped, so it never counts as passed. That commit gets its own Review 1
-comment, whose dispatch gives the real run. A branch whose light workflow lacks
+record, whose dispatch gives the real run. A branch whose light workflow lacks
 the inputs `pr` and `head` cannot take that dispatch (its old light workflow has
 neither the inputs nor this step); take `develop` into it once.
 
@@ -349,7 +389,9 @@ names); an unlisted workflow may start only by hand, and no workflow may use
 `pull_request_review`. It refuses the retired workflows of the old
 in-repository gate and guard (`ci-after-review-1.yml`, `a38-guard.yml`,
 `a38-pr-event.yml`) and any `workflow_run` that names `dfx pr guard`,
-`a38 pr event` or `ci after review 1`.
+`a38 pr event` or `ci after review 1`. It refuses a heavy job without the
+shared group `heavy-runner-<branch>` with `queue: max`, a matrix of a heavy job
+without `max-parallel: 1`, and a group on a job that calls a reusable workflow.
 It evaluates the job condition of `test` against sample events, and the light
 group of `test.yml` and its canceller (a push, a dispatch and the close of the
 pull request of one branch share one group; a release pull request and a fork
@@ -381,7 +423,7 @@ Every run that a pull request, a comment or a push starts
 ends within ten minutes, together with the runs it starts and the waiting in
 concurrency groups. Each job has a `timeout-minutes` that keeps it there:
 
-- After a Review 1 comment the Hub dispatches `test` (3): 3 minutes.
+- After a Review 1 record the Hub dispatches `test` (3): 3 minutes.
 - A release pull request starts `test` (3) and `Release source branch` (5),
   in parallel: 5 minutes.
 - A push to `staging` starts `test` (3; a newer push to the same branch
@@ -415,7 +457,7 @@ skipped job of a required check counts as passed, which is why `test` and
 light or control checks; the CI start rule made no check optional. Until a
 branch setting requires them, the review (REVIEW.md, item 2) and whoever
 merges enforce them. Check runs belong to a commit, not to a pull request:
-before its Review 1 comment an ordinary pull request starts no `test` run
+before its Review 1 record an ordinary pull request starts no `test` run
 itself, but its head commit may already show a `test` check, for example a
 run on another branch or pull request with the same commit, and GitHub may
 then show it green.
@@ -476,6 +518,9 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
   check also rejects forks even if the branch has the expected name, and a
   release into `main` whose `staging` head carries a non-merge commit that is
   neither on `main` nor on `develop`.
+- The same check judges `docs/response-times.csv` and `docs/test-results.csv`
+  for a release into `main` ("Affected tests and response times"). It judges the moment it runs, so
+  whoever merges re-runs an old run.
 - The same check runs `scripts/release-ancestry.sh` on both release pull
   requests: head and base must have exactly one merge base, and a release into
   `main` fails when `main` has a commit outside the `staging` head that is no
@@ -517,7 +562,7 @@ The gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/appr
 The configuration is `.github/a38.json` and `.github/pr-guard.json`.
 This page is a pointer to that process, not a copy of it.
 Draft and Ready are the author's: the author marks the pull request Ready once the review record is valid and the required checks are green; `.github/pr-guard.json` keeps the lifecycle without auto-ready (`lifecycle.auto_ready` and `workflow_approval.enabled` are false).
-Nothing returns a pull request to draft by itself: a Review 2 with defects blocks the merge instead.
+Nothing returns a pull request to draft by itself: a Review 2 record with a merge blocker blocks the merge instead.
 
 - A pull request lands complete or it does not land. Findings raised in review
   on your own pull request are fixed in that pull request — never deferred to a
@@ -551,8 +596,19 @@ Full explanation.
 </details>
 ```
 
-This is a public repository: English in commit messages, code comments, and the
-details body. The `DE:` block is the German summary only.
+This is a public repository, and everything in it is written in English:
+documentation, rule texts, code comments, commit messages, pull request titles
+and texts (the details body included). A rule is stated as a rule, in the
+present tense, with what applies and to whom. It never quotes a person, names
+no speaker and carries no verbatim sentence; the reason and the date of a
+decision belong in the pull request that brings it, not in the rule text. The
+only exceptions are the `DE:` block of a pull request text, which is the German
+summary only (also in the release pull requests that
+`.github/workflows/auto-release-pr.yaml` opens), and the sentences that `test/test-a38-guard.sh` requires word for word (for example
+"the owner's order is to take `develop` into it once"), which change only
+together with that guard. A pull request brings every line it adds or changes
+in line with this rule; older text it does not touch is no defect of that pull
+request and is brought in line when it is next changed.
 
 ## PR Completeness
 
@@ -640,8 +696,8 @@ Missing any applicable item = changes requested.
   forwarding list.
 - A GET/HEAD on a listed path is listed only without a non-empty `Authorization` and
   without a query string. An `Authorization` header that is empty or holds
-  only whitespace counts as absent (decided by the owner: the app's SDK sends an
-  empty header for visitors without a session); a non-empty `Authorization`
+  only whitespace counts as absent (the app's SDK sends an empty header for
+  visitors without a session); a non-empty `Authorization`
   still makes the request unlisted. With a non-empty `Authorization` or a
   query string it is unlisted and forwarded to
   `BACKEND_URL` like every other unlisted request, with no 100ms rule. A listed
@@ -727,6 +783,38 @@ Missing any applicable item = changes requested.
   (`test/shadow/compare-master-data.js`), and a pin in
   `test/db-routes.test.js`.
 
+## Every API call of app.dfx.swiss within 100 ms
+
+The 100 ms rule holds for every API call of app.dfx.swiss, and the noise of a runner never excuses a slow call. The
+decision record is [docs/100-ms-rule.md](docs/100-ms-rule.md). In this repository, as in the agent and the wallet API,
+the rule is fully strict:
+
+- **Every call within 100 ms.** No API call of app.dfx.swiss takes longer than 100 ms, for every single request,
+  measured at this process from the request line and headers received to the last byte of the answer handed to the
+  transport, every wait included; a forwarded call counts end to end here, the upstream's work included. One request
+  over 100 ms breaks the rule; a percentile is never the bound. The deadline rules of "This process" stay as they are:
+  a known route is cut at 100 ms, a forwarded request is measured, never cut. A call that waits on purpose (the
+  wait-endpoint exception at the top of this file) is open for this rule until the owner decides on it
+  ([docs/100-ms-rule.md](docs/100-ms-rule.md), item 4); its duration alone does not fail review or CI.
+- **Every statement within 100 ms.** A database statement on a database route runs in the background and is capped
+  below the bound (`statement_timeout` 90 ms); no statement runs on the request path.
+- **A violation is a product defect and is repaired.** It is repaired in a pull request of its own with the figures
+  before and after, never behind a feature switch, never explained with the noise of a CI runner and never answered
+  with a higher bound; only the owner exempts a call. A forwarded call over the bound is repaired where its time is
+  spent; when that is in the upstream HTTP backend, where the rule is not strict and a violation is documented, the
+  call is documented with its figures in
+  DFXswiss/app, `docs/100-ms-inventory.md`, and this process keeps its own share of the call within the bound.
+- **Every review checks it** (REVIEW.md, section 13). A pull request that adds or changes a call shows that it holds
+  the rule at a volume like production's.
+
+A task opens only the pull requests of its job; side findings are recorded and reported, not built. An answer of the
+orchestrator is no decision of the owner and must never be described as one. This does not weaken the strict rule above: a 100 ms
+violation of this process is repaired as it says. A task that finds one beside its job reports it at once with its
+figures, and a person or the orchestrator orders the repair at once as a job of its own; the finding task does not
+open the repair pull request itself. A review lists such a reported violation whose repair is ordered under
+`Set aside:` with the reason "100 ms violation recorded, repaired in its own pull request (CONTRIBUTING.md, 100 ms
+rule)"; it is no defect of the pull request that reports it.
+
 ## Naming & code style
 
 - camelCase, American English, methods are verbs, positive boolean names.
@@ -748,10 +836,11 @@ labels are allowed; descriptive hostnames are not.
 
 ## Testing
 
-Pin tests live under `test/`. A failure mode is tested at the lowest layer that
-can express it (here: the Node helper and/or grep pins, not a production HTTP
-round-trip). A behaviour change without a new or updated pin is incomplete even
-if CI is green.
+Pin tests live under `test/`; the tests of `scripts/response-times/` stand
+beside that script and run from `test/test-offered-routes.sh`. A failure mode is
+tested at the lowest layer that can express it (here: the Node helper and/or
+grep pins, not a production HTTP round-trip). A behaviour change without a new
+or updated pin is incomplete even if CI is green.
 
 There is no production code in this repository that may ship below 100%
 coverage. The coverage gate is the CI job, not a review courtesy.
@@ -823,9 +912,8 @@ read-only role against a real Postgres.
 
 ## Development and release workflow
 
-This repository applies the rule "DFX – Verbindlicher Entwicklungs- und
-Freigabeworkflow" (DFX binding development and release workflow) of the DFX
-team rule set. Its binding core applies here as written below; where this
+This repository applies the rule "DFX binding development and release
+workflow" of the DFX team rule set. Its binding core applies here as written below; where this
 repository cannot meet a point today, the deviations after the list name it.
 
 - Development, deployment and feature activation are separate steps.
@@ -835,9 +923,8 @@ repository cannot meet a point today, the deviations after the list name it.
 - Deployments to Develop and Staging are automatic: no manual step and no
   approval between a merge and the rollout to the environment of that branch.
   There is no two-key gate and no other approval for Develop and Staging, and
-  none is planned (decided by the owner on 2026-12-15). Production is rolled
-  out only after two valid approvals from whitelisted keys (decided by the
-  owner on 2026-12-14); a merge into `main` is not the production rollout
+  none is planned. Production is rolled out only after two valid approvals
+  from whitelisted keys; a merge into `main` is not the production rollout
   (Production rollout, below).
 - The release pull requests `develop` → `staging` and `staging` → `main` are
   opened only by the repository's release automation, never by hand and never
@@ -864,8 +951,8 @@ repository cannot meet a point today, the deviations after the list name it.
   release pull request from `develop` into `staging`. An AI agent merges once
   every condition is met on the current head of that pull request: the
   reviews the A38 process requires for that pull request (the Review 1 and
-  Review 2 comments) name exactly that head and report no blocking finding,
-  the local CI report is there where the A38 process requires one, every
+  Review 2 records) name exactly that head and hold no merge blocker, the
+  `local_ci` record is there where the A38 process requires one, every
   required check is green (red, error, cancelled, skipped or absent is not
   green), the pull request is out of draft and GitHub reports it mergeable
   without a conflict, every commit is signed and GitHub-verified, and no
@@ -950,19 +1037,16 @@ rule set:
   a path from it (recreating the container with the new value, no code
   deploy) switches that route back to the cache. While `dbMasterData` is off
   it switches nothing on.
-- **Staging equals Production.** Decided by the owner on 2026-12-14, verbatim: "die
-  Feature Schalter müssen zwischen PRD und STG immer identsich sein, wenn es
-  nicht identisch ist, ist es ein bug! bitte sicherstellen dass das als Regel
-  definiert und korrekt umgesetzt ist" (the feature switches of PRD and STG
-  must always be identical; a difference is a bug). There is no exception: no
+- **Staging equals Production.** The feature switches of Staging and
+  Production are always identical; a difference between them is a bug, and
+  this rule is enforced (below). There is no exception: no
   allowlist, no test exception, no second file, no override that switches a
   feature on and no environment variable that sets a feature switch (apart
   from the emergency off-switch of Development and release workflow,
   Emergency exception, which can only switch off and stays as written; its
   follow-up configuration pull request changes `stg.json` and `prd.json`
   together).
-  Interpretation (by the session that implemented the rule; the owner may
-  correct it): the rule applies to the versioned files at every commit of
+  Interpretation, which the owner may correct: the rule applies to the versioned files at every commit of
   every branch, so `stg.json` equals `prd.json` in every switch, key set and
   value. An activation or deactivation pull request therefore changes the line
   of that switch in `stg.json` and in `prd.json` together, and the only
@@ -1011,25 +1095,16 @@ Deviations of today's state from the model and the rule:
 
 ### External providers: mocks on Develop and Staging
 
-Decided by the owner on 2026-12-14, verbatim, in two statements: "[...]
-Externe Anbieter wie Banken und Mails müssen mittels Mocks abgedeckt werden, so
-dass man alles vollständig simulieren kann." and "[...] Das sollte klar als
-Regel definiert sein, dass es auf Staging und Develop mit Mocks abgedeckt wird.
-Alles, was wir mit Tests abdecken können, wird mit Tests abgedeckt. Externe
-Anbieter wie Banken, die werden mit Mocks abgedeckt." (first statement:
-external providers such as banks and mail must be covered by mocks, so that
-everything can be simulated completely; second statement: it should be defined
-clearly as a rule that it is covered with mocks on Staging and Develop;
-whatever can be covered by tests is covered by tests; external providers such
-as banks are covered with mocks). The test-suite part
-of this rule stands in the public app repository (DFXswiss/app,
-CONTRIBUTING.md, "What 100 % means").
+External providers such as banks and mail are covered by mocks, so that
+everything can be simulated completely. The test-suite part of this rule
+stands in the public app repository (DFXswiss/app, CONTRIBUTING.md, "What
+100 % means").
 
 - On Staging and Develop, external providers are covered by mocks, so that
   everything can be simulated completely.
 - Whatever can be covered by tests is covered by tests.
 
-Interpretation (by the session that wrote this rule; the owner may correct it):
+Interpretation, which the owner may correct:
 
 - **Upstreams of the same environment.** The upstream HTTP backend
   (`BACKEND_URL`, the DFX API), the wallet upstream (`WALLET_API_URL`) and the
@@ -1073,8 +1148,8 @@ outside this repository, unless an entry names a change here):
   valid URL) or `SQL_HOST` unset where Production's is set answers `503` on
   the paths of that upstream (`/v1/wallet` and the paths under it;
   `/v1/country` and `/v1/language` on a cache miss), so those paths cannot be
-  simulated there, against the owner's aim that everything can be simulated
-  completely (decision above). The values per deployment are not in this
+  simulated there, against the rule above that everything can be simulated
+  completely. The values per deployment are not in this
   repository, so it cannot show whether a Develop or Staging deployment does
   so.
 - Nothing in the code checks that `BACKEND_URL`, `WALLET_API_URL` and
@@ -1144,7 +1219,7 @@ Each push to one of these branches publishes the image of its environment
 only (`develop` → `:beta`, `staging` → `:stg`, `main` → `:latest`, each
 with the git SHA) and notifies the deployment environment, with no manual
 step in between. For Develop and Staging that is the whole release, with no
-approval (decided by the owner on 2026-12-15); for Production it is not
+approval; for Production it is not
 (see Production rollout below). Host names of the environments follow
 `<env>-<service>.<zone>`, never `<env>.<service>.<zone>`; this repository
 names no host.
@@ -1178,14 +1253,12 @@ Deviations of today's state from this flow, outside this repository's files:
 ### Production rollout
 
 Production is rolled out only after exactly two valid approvals from
-whitelisted keys (decided by the owner on 2026-12-14). Nothing requires the
+whitelisted keys. Nothing requires the
 two approvals to come from two different devices or two different persons. A
 merge into `main` by a person is not the production rollout.
 
 Develop and Staging deploy automatically from `develop` and `staging`, without
-an approval; the two approvals apply to Production only (decided by the owner
-on 2026-12-15, replacing the plan of 2026-12-12 for a two-key gate in all
-environments).
+an approval; the two approvals apply to Production only.
 
 - `front-api PRD` (`.github/workflows/front-api-prd.yaml`) only publishes the
   image `:latest` with the git SHA. Publishing `:latest` is no production

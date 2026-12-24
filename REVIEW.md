@@ -25,14 +25,14 @@ helper round-trip over 100ms is a red job, not a review note.
 
 - `skipped` and a missing `test` check do not count as green. By the CI start
   rule (CONTRIBUTING.md, no CI before Review 1) a pull request starts no `test`
-  run itself until a Review 1 comment names its current head (a draft also needs the
-  label `ci`). Check runs belong to the commit, so its head may already show a
+  run itself until a Review 1 record names its current head, draft or not,
+  without the label `ci`. Check runs belong to the commit, so its head may already show a
   `test` check of another run of the same commit; that does not count. Green means a real `success` run of `test` on the head as its
   newest `test` check, dispatched by the Hub of agent.dfx.swiss or started
   by a person for that head. A `test` that failed in its first step because
   its branch moved after the Hub's check is red, not a defect of the change:
-  that head needs its own Review 1 comment. A pull request held Ready whose newest `test` check is skipped must not be merged.
-  It first gets a Review 1 comment for its head (or a person's dispatch of
+  that head needs its own Review 1 record. A pull request held Ready whose newest `test` check is skipped must not be merged.
+  It first gets a Review 1 record for its head (or a person's dispatch of
   `test` for that head) and a real `success` run.
   A release pull request runs `test` on its head once a person approved its
   held runs; it is not merged before that run is `success`.
@@ -190,7 +190,8 @@ Fail if the code forwards a listed GET/HEAD (a listed prefix itself, `/`,
 swagger snapshot) that has no non-empty `Authorization` and no query string, or if it
 answers a request with a non-empty `Authorization` or a query string from the
 local cache instead of forwarding it. An empty or whitespace-only
-`Authorization` counts as absent (decided by the owner); fail if such a request is
+`Authorization` counts as absent (the app's SDK sends an empty header for
+visitors without a session); fail if such a request is
 forwarded instead of answered locally. Fail if a nested path under a listed prefix that this
 process cannot fill (not in the loaded swagger snapshot) is answered `503`
 `not served` instead of being forwarded.

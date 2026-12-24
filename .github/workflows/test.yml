@@ -3,11 +3,11 @@ name: test
 # Light CI (CONTRIBUTING.md, CI start rule): the unit and pin tests of this
 # process, no service container, database, browser or Docker build. No
 # ordinary pull request starts it: the Hub of agent.dfx.swiss dispatches it
-# with the inputs pr and head once a Review 1 comment names the current head
-# (a draft also needs the label `ci`). It starts by itself only on
+# with the inputs pr and head once a Review 1 record names the current head,
+# draft or not, without the label `ci`. It starts by itself only on
 # a push to develop, staging or main and on the release pull requests
 # develop -> staging and staging -> main of this repository, which get no review
-# comments. No label starts it. The one heavy suite of this repository,
+# records. No label starts it. The one heavy suite of this repository,
 # `db routes pg` (db-routes-pg.yml, the Postgres integration test), starts
 # only by hand.
 on:
@@ -101,6 +101,25 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: bash test/test-server.sh
       - run: bash test/test-offered-routes.sh
+      # Compares code and rows of the head with develop
+      # (CONTRIBUTING.md, "Affected tests and response times").
+      - name: Response times of the touched endpoints
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "Only the run of a pull request is checked."
+            exit 0
+          fi
+          git fetch --quiet --no-tags --unshallow origin "$GITHUB_REF" "+refs/heads/develop:refs/remotes/origin/develop"
+          node scripts/response-times/check.js --base origin/develop
+      # Reads files and starts no test; the step above fetched develop
+      # (CONTRIBUTING.md, "Affected tests and response times").
+      - name: Results of the touched heavy test runs
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "Only the run of a pull request is checked."
+            exit 0
+          fi
+          node scripts/heavy-runs/check.js --base origin/develop
       - run: bash test/test-release-source-branch.sh
       - run: bash test/test-release-ancestry.sh
       - run: bash test/test-auto-release-pr.sh

@@ -24,9 +24,11 @@ function fail(msg) {
   process.exit(1);
 }
 
+// Every logged line but the record each request leaves (request_time).
 const errorLines = [];
 console.error = (...args) => {
-  errorLines.push(args.join(' '));
+  const line = args.join(' ');
+  if (!line.startsWith('response-time ')) errorLines.push(line);
 };
 
 function clearErrors() {
@@ -378,7 +380,7 @@ http.request=function request(opts,...rest){
   return httpRequest.call(this,opts,...rest);
 };
 const lines=[];
-console.error=(...args)=>lines.push(args.join(' '));
+console.error=(...args)=>{ const line=args.join(' '); if (!line.startsWith('response-time ')) lines.push(line); };
 support.loadFrontApi().then((s)=>s.server.listen(0,'127.0.0.1',()=>{
   const frozen=Date.now();
   Date.now=()=>frozen;

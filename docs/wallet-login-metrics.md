@@ -52,7 +52,9 @@ wallet-login {"v":1,"attemptId":"0123456789abcdef","outcome":"timeout","phase":"
 ```
 
 The prefix `wallet-login ` and the field names are a monitoring contract: a change of them needs the matching change of
-the queries and rules below. The line is written to stderr, as every line of this process.
+the queries and rules below. The line is written to stderr, as every line of this process. A query filters on
+`wallet-login {`, with the brace: the record of the request itself ([100-ms-rule.md](100-ms-rule.md), "The record") ends
+in the path of this route and may be followed by `aborted`.
 
 ## Queries
 
@@ -60,32 +62,32 @@ the queries and rules below. The line is written to stderr, as every line of thi
 
 ```logql
 # attempts per outcome, 5 minutes
-sum by (outcome) (count_over_time(<stream> |= "wallet-login " | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json [5m]))
+sum by (outcome) (count_over_time(<stream> |= "wallet-login {" | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json [5m]))
 
 # share of attempts that did not succeed, per wallet family, 15 minutes (cancelled excluded: the user chose to stop)
-sum by (walletFamily) (count_over_time(<stream> |= "wallet-login " | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json | outcome!="success" | outcome!="cancelled" [15m]))
+sum by (walletFamily) (count_over_time(<stream> |= "wallet-login {" | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json | outcome!="success" | outcome!="cancelled" [15m]))
 /
-sum by (walletFamily) (count_over_time(<stream> |= "wallet-login " | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json [15m]))
+sum by (walletFamily) (count_over_time(<stream> |= "wallet-login {" | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json [15m]))
 
 # timeouts per phase, 15 minutes
-sum by (phase) (count_over_time(<stream> |= "wallet-login " | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json | outcome="timeout" [15m]))
+sum by (phase) (count_over_time(<stream> |= "wallet-login {" | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json | outcome="timeout" [15m]))
 
 # p95 of the time to a successful sign-in, 30 minutes
-quantile_over_time(0.95, <stream> |= "wallet-login " | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json | outcome="success" | unwrap timings_signing [30m])
+quantile_over_time(0.95, <stream> |= "wallet-login {" | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json | outcome="success" | unwrap timings_signing [30m])
 ```
 
 ## Alert rules
 
 The rules for the Grafana instance that reads this process's logs, each a LogQL expression with the condition that
 fires it, evaluated every minute. Each fires on an aggregate only and names no attempt. `R` stands for the record
-stage `<stream> |= "wallet-login " | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json`.
+stage `<stream> |= "wallet-login {" | regexp "wallet-login (?P<record>.*)" | line_format "{{.record}}" | json`.
 
 | Rule                         | Expression                                                                                                                                                 | Fires when                  | Pending |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------- |
 | `wallet-login-failure-share` | `sum(count_over_time(R \| outcome!="success" \| outcome!="cancelled" [15m])) / sum(count_over_time(R [15m])) and on() sum(count_over_time(R [15m])) >= 20` | the value is above `0.3`    | 15m     |
 | `wallet-login-timeout-phase` | `max(sum by (phase) (count_over_time(R \| outcome="timeout" [10m])))`                                                                                      | the value is above `10`     | 10m     |
 | `wallet-login-api-errors`    | `sum(count_over_time(R \| outcome=~"api\|offline" [10m]))`                                                                                                 | the value is above `20`     | 10m     |
-| `wallet-login-silence`       | `sum(count_over_time(<stream> \|= "wallet-login " [60m]))`                                                                                                 | no data or the value is `0` | 60m     |
+| `wallet-login-silence`       | `sum(count_over_time(<stream> \|= "wallet-login {" [60m]))`                                                                                                | no data or the value is `0` | 60m     |
 
 `wallet-login-silence` applies only to an environment whose file has the switch on. The thresholds are starting points
 for the volume of production logins: a person adjusts them in the rule, not here.
