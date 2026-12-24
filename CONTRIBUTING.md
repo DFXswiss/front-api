@@ -2,6 +2,21 @@
 
 **Wait-endpoint exception:** API endpoints whose purpose is to wait for an event or status change (including long polling) are exempt from the 100ms response deadline. Their HTTP request may remain open for that wait; it must not be cut off at 100ms or fail review or CI solely because of that duration. This exception applies to the response-deadline rules throughout this document. Every individual wait request must be logged with its actual waiting duration; the response-deadline exception does not remove this documentation duty. All other quality requirements remain applicable. It does not permit forwarding a known endpoint. This is a rule clarification; implementing wait endpoints is separate work.
 
+## Affected tests and response times
+
+The rule is defined once, in DFXswiss/agent:
+[What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+Here it means:
+
+- The list of the endpoints is `docs/response-times.csv`.
+  `node scripts/response-times/check.js` names the rows that are due for a
+  release, with `--base origin/develop` those of a change; the light check
+  `test` runs the latter and `Release source branch` the former.
+- `node scripts/response-times/measure.js ['<endpoint>' ... | --base <commit>]`
+  measures them after `npm run build`. The rows `ANY ...` come only from the
+  log of Production (`node scripts/response-times/update.js <log>`): their time
+  holds the whole work of the upstream.
+
 ## Deviating From These Rules
 
 These guidelines are binding. A pull request that knowingly does not meet one of
@@ -29,7 +44,7 @@ first (it installs `c8` and `typescript`); `npm start` and the scripts that
 need `dist/` build it. Where this file says `server.js` behaviour, it means the
 behaviour of the process in `src/`.
 
-The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers, the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and the script that starts one heavy test run (its tests run in `bash test/test-a38-guard.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers, the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and the scripts that start one heavy test run and enter its result (their tests run in `bash test/test-a38-guard.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
@@ -86,20 +101,17 @@ The light job `test` starts no service (CI start rule), so its
 heavy suite `db routes pg` (`.github/workflows/db-routes-pg.yml`, only
 `workflow_dispatch`) starts a `postgres:17` service, sets `TEST_SQL_HOST` and
 the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
-then also runs that test against a real Postgres; start it by hand with
-`gh workflow run db-routes-pg.yml --ref <branch>` before a change of the
-database routes is merged. For a local run start a throw-away
-Postgres, for example
-`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
-set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+then also runs that test against a real Postgres.
 
-This heavy test also starts alone, after `npm run build`:
-`node scripts/heavy-runs/run.js 'db routes pg'`. `test/heavy-runs.json` is the
-one definition of the heavy test runs (name, paths, start command), and
-`docs/test-results.csv` holds the last result of each run, one row per run; a
-row of zeros is a run without a result yet. The arm `heavy_runs` of
-`test/test-a38-guard.sh` fails when a heavy test (`test/*.pg.test.js`) belongs
-to no run or a row is missing or left over.
+For the heavy test runs the rule stands in
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+Only here:
+
+- List: `docs/test-results.csv`. Definition of the runs: `test/heavy-runs.json`;
+  a new heavy test or folder of `src/` needs its entry there, else the arm
+  `heavy_runs` of `test/test-a38-guard.sh` fails.
+- Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs Docker.
+  Enter the result: `node scripts/heavy-runs/enter.js <log>`.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
@@ -480,6 +492,9 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
   check also rejects forks even if the branch has the expected name, and a
   release into `main` whose `staging` head carries a non-merge commit that is
   neither on `main` nor on `develop`.
+- The same check judges `docs/response-times.csv` for a release into `main`
+  ("Affected tests and response times"). It judges the moment it runs, so
+  whoever merges re-runs an old run.
 - The same check runs `scripts/release-ancestry.sh` on both release pull
   requests: head and base must have exactly one merge base, and a release into
   `main` fails when `main` has a commit outside the `staging` head that is no

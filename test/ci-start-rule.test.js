@@ -100,10 +100,17 @@ const CONTROL_STEPS = {
     // git and scripts/release-ancestry.sh only (#58), no build or test
     'Require one merge base with the base branch',
     'Reject staging commits that are not on develop',
+    // reads two kinds of files of the head and measures nothing
+    'Require a current response time of every endpoint',
   ],
   'auto-release-pr.yaml:create-release-pr': ['Checkout', 'Open the missing release pull requests'],
 };
 const CONTROL_ACTIONS = ['actions/checkout'];
+// The one node command of a control job: a script without a dependency that
+// builds and tests nothing. It counts only as the whole last line of its step.
+const CONTROL_COMMANDS = {
+  'release-source-branch.yml:release-source': /\nnode scripts\/response-times\/check\.js\n?$/,
+};
 const BUILD_OR_TEST_COMMAND = /(^|[\s;&|(`$])(npm|npx|node|yarn|pnpm|make|docker|docker-compose)(\s|$)|bash\s+(\.\/)?test\//m;
 const BROWSER_OR_SERVICE =
   /playwright\s+(install|test)|puppeteer|browser-actions\/|cypress|systemctl\s+start|\bservice\s+\S+\s+start\b|pg_ctl/i;
@@ -472,7 +479,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 //    keeps its structural checks instead.
 const FILE_PINS = {
   'cancel-light-test.yml': '76a267e55f8d764bfe918f542c7143f0b6d413030a43dc03845fc373610dcedf',
-  'release-source-branch.yml': '44e2391aa67fca539fb7d0f5e771a65273f118b9b50fb9b95b2128fd2d9ec068',
+  'release-source-branch.yml': '2527cb15de0a32605cc891414cc6111138643e695a51c8c486c87cd72c18a911',
 };
 const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
 // A condition value as written: without ${{ it is an expression; with ${{ it
@@ -700,7 +707,8 @@ function check(dir) {
       }
       if (body.uses) fail('b', `${key} is control but calls the reusable workflow ${body.uses}`);
       for (const step of steps) {
-        if (step.run !== undefined && BUILD_OR_TEST_COMMAND.test(String(step.run))) {
+        const run = String(step.run ?? '').replace(CONTROL_COMMANDS[key] ?? '', '');
+        if (BUILD_OR_TEST_COMMAND.test(run)) {
           fail('b', `${key} is control but builds or tests (${step.name ?? step.run})`);
         }
         if (step.uses !== undefined && !CONTROL_ACTIONS.some((a) => String(step.uses).startsWith(`${a}@`))) {

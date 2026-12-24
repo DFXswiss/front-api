@@ -57,6 +57,15 @@ test('fails when a list, its entries or the path of the login records is not fou
   assert.throws(() => endpointsOf(ALLOWLIST, ''), /no controller path/);
 });
 
+test('takes an empty list as one without a path', () => {
+  const empty = ALLOWLIST.replace(`  '/v1/asset',\n`, '');
+
+  assert.deepEqual(
+    endpointsOf(empty, `@Controller('v1/records')`),
+    endpointsOf(ALLOWLIST, `@Controller('v1/records')`).filter((name) => !/asset(\/\*)?$/.test(name)),
+  );
+});
+
 test('takes no path from a comment', () => {
   const commented = ALLOWLIST.replace(`  '/',`, `  '/', // not '/old'\n  /* nor\n  '/older', */`);
 
