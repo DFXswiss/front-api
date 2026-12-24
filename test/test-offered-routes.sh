@@ -55,6 +55,8 @@ node "$repo_root/test/offered-routes.test.js" || fail "catalog_1to1"
 # response_times: the script reads the routes from src/ and never writes another
 # path into the file (scripts/response-times/).
 node --test "$repo_root/scripts/response-times/update.test.js" "$repo_root/scripts/response-times/routes.test.js" "$repo_root/scripts/response-times/touched.test.js" "$repo_root/scripts/response-times/check.test.js" "$repo_root/scripts/response-times/measure.test.js" || fail "response_times: the tests of scripts/response-times failed"
+# The CI job test compares what a pull request touches.
+grep -qE '^ +node scripts/response-times/check\.js --base origin/develop$' "$wf" || fail "response_times: test.yml must run check.js --base"
 # Exactly one row for every endpoint of the code, and no other row.
 node "$repo_root/scripts/response-times/update.js" --check || fail "response_times: docs/response-times.csv does not have exactly one row per endpoint"
 

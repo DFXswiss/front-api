@@ -10,6 +10,7 @@ const { main } = require('./check');
 const { codeByEndpoint } = require('./touched');
 const { ROOT } = require('./update');
 
+const ROUTES = 'scripts/response-times/routes.js';
 const HEADER = 'endpoint,duration_ms,measured_at\n';
 const FILES = {
   'src/listed-route/allowlist.ts': `
@@ -38,11 +39,12 @@ const FILES = {
   'src/forward/backend-forward.service.ts': 'export class Backend { proxy() { return 1; } }',
   'src/http/send.ts': 'export const send = (n: number) => n;',
   'package-lock.json': '{}',
+  [ROUTES]: fs.readFileSync(path.join(ROOT, ROUTES), 'utf8'),
   'docs/response-times.csv': `${HEADER}GET /,0,0\nGET /v1/status,5.0,2026-01-01T00:00:00.000Z\n`,
 };
 
-// The endpoints that are due after `edits` (file -> [from, to]) on a branch, and the report.
-function change(edits, isCommitted = true) {
+// The endpoints that are due after `edits` (file -> [from, to]) on a branch from `files`, and the report.
+function change(edits, isCommitted = true, files = FILES) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'response-times-'));
   const git = (...args) =>
     execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: root });
@@ -56,7 +58,7 @@ function change(edits, isCommitted = true) {
     return { code, text: lines.join('\n') };
   };
   try {
-    for (const [file, text] of Object.entries(FILES)) write(file, text);
+    for (const [file, text] of Object.entries(files)) write(file, text);
     git('init', '-q', '-b', 'base');
     git('add', '.');
     git('commit', '-q', '-m', 'base');
@@ -115,6 +117,17 @@ test('is red until the change renews the time of what it touches', () => {
 
   const row = ['5.0,2026-01-01T00:00:00.000Z', '6.0,2026-01-01T00:00:00.001Z'];
   assert.equal(change({ 'src/listed-route/cache.ts': cache, 'docs/response-times.csv': row }).code, 0);
+});
+
+test('reads the base with its own list of controllers', () => {
+  const version = 'src/version/version.controller.ts';
+  const base = {
+    ...FILES,
+    [version]: "export class Version {\n  @Get('old')\n  answerVersion() { return 1; }\n}",
+    [ROUTES]: FILES[ROUTES].replace("@Get('version')", "@Get('old')"),
+  };
+  assert.notEqual(base[ROUTES], FILES[ROUTES]);
+  assert.deepEqual(change({ [version]: ["@Get('old')", "@Get('version')"] }, true, base).due, ['GET /version']);
 });
 
 test('finds the handler of every endpoint of this process', () => {
