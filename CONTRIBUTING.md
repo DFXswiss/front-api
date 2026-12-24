@@ -114,6 +114,9 @@ Only here:
 - Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs
   `npm ci` and Docker. Enter the result:
   `node scripts/heavy-runs/enter.js <log>`.
+- Check: `node scripts/heavy-runs/check.js` names the runs that are due for a
+  release, with `--base origin/develop` those of a change; the light check
+  `test` runs the latter and `Release source branch` the former.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
@@ -494,8 +497,8 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
   check also rejects forks even if the branch has the expected name, and a
   release into `main` whose `staging` head carries a non-merge commit that is
   neither on `main` nor on `develop`.
-- The same check judges `docs/response-times.csv` for a release into `main`
-  ("Affected tests and response times"). It judges the moment it runs, so
+- The same check judges `docs/response-times.csv` and `docs/test-results.csv`
+  for a release into `main` ("Affected tests and response times"). It judges the moment it runs, so
   whoever merges re-runs an old run.
 - The same check runs `scripts/release-ancestry.sh` on both release pull
   requests: head and base must have exactly one merge base, and a release into
