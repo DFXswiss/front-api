@@ -1,0 +1,14 @@
+{
+  "heavy": "\\.pg\\.test\\.js$",
+  "needs": {
+    "database": "npm run build, and a throw-away Postgres 17 named by TEST_SQL_HOST and the other TEST_SQL_* variables (CONTRIBUTING.md, Build & Test)"
+  },
+  "runs": [
+    {
+      "name": "db routes pg",
+      "paths": ["test/db-routes.pg.test.js"],
+      "command": "node",
+      "needs": "database"
+    }
+  ]
+}
