@@ -98,6 +98,18 @@ jobs:
         with:
           node-version: "24.24.0"
           cache: npm
+      # Reads files and starts no test. Only a dispatched run belongs to a pull
+      # request.
+      - name: Check the rows of the touched heavy test runs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "Only a feature pull request is checked."
+            exit 0
+          fi
+          git fetch --quiet --unshallow origin "+refs/heads/develop:refs/remotes/origin/develop"
+          node scripts/heavy-runs/check.js touched origin/develop
       - run: npm ci --no-audit --no-fund
       - run: bash test/test-server.sh
       - run: bash test/test-offered-routes.sh

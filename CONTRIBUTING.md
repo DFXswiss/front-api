@@ -95,6 +95,7 @@ Only here:
   `heavy_runs` of `test/test-a38-guard.sh` fails.
 - Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs Docker.
   Enter the result: `node scripts/heavy-runs/enter.js <log>`.
+- Check: `node scripts/heavy-runs/check.js touched`, in the light job `test`.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
