@@ -61,8 +61,20 @@ function sendRaw(port, target) {
   });
 }
 
-// The upstream sends its head at once and the last byte SLOW_MS later.
+// The client leaves once the upstream has its request: a buffered answer gives it no head to wait for.
+let onHeld = () => undefined;
+function leaveUnanswered(port, path) {
+  return new Promise((resolve) => {
+    const req = http.get({ hostname: '127.0.0.1', port, path, agent: false });
+    req.on('error', () => undefined);
+    req.on('close', resolve);
+    onHeld = () => req.destroy();
+  });
+}
+
+// The upstream sends its head at once and the last byte SLOW_MS later, or never for a path with `hold`.
 const upstream = http.createServer((req, res) => {
+  if (req.url === '/v1/wallet/hold') onHeld();
   const isStream = req.url.startsWith('/v1/wallet/events');
   res.writeHead(200, { 'content-type': isStream ? 'text/event-stream' : 'application/json' });
   res.write(isStream ? ': hb\n\n' : '[');
@@ -107,8 +119,10 @@ async function main() {
   assert(refused.endpoint === 'GET unmatched' && refused.status === '400', 'a refused target is unmatched');
 
   // The client leaves before the last byte.
-  await send(port, 'GET', '/v1/wallet/events?hold', (req) => req.destroy());
+  await leaveUnanswered(port, '/v1/wallet/hold');
   assert((await nextRecord()).endpoint === 'ANY /v1/wallet/* aborted', 'a connection closed early is aborted');
+  await send(port, 'GET', '/v1/wallet/events?hold', (req) => req.destroy());
+  assert((await nextRecord()).endpoint === 'ANY /v1/wallet/* stream', 'an event stream its client left is a stream');
 
   // Every listed path has a name of its own; the login records keep theirs.
   const { listedEndpoint } = dist('request-time/request-time.js');

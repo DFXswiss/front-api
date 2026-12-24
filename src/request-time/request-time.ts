@@ -34,7 +34,8 @@ export function markEventStream(res: ServerResponse): void {
 // line and headers received to the last byte of the answer handed to the
 // transport (docs/100-ms-rule.md, item 1), with the endpoint the caller names
 // and nothing the client sent. `aborted`: the connection closed before the last
-// byte. `stream`: the time an event stream stayed open, which is no answer time.
+// byte. `stream`: the time an event stream stayed open, whoever closed it, which
+// is no answer time.
 export function recordRequestTime(req: IncomingMessage, res: ServerResponse): RequestTime {
   const startedAt = process.hrtime.bigint();
   const requestTime = { endpoint: `${req.method} unmatched` };
@@ -44,8 +45,8 @@ export function recordRequestTime(req: IncomingMessage, res: ServerResponse): Re
   });
   res.on('close', () => {
     const duration = Number((endedAt ?? process.hrtime.bigint()) - startedAt) / 1e6;
-    const completeEnd = eventStreams.has(res) ? ' stream' : '';
-    const end = endedAt === undefined ? ' aborted' : completeEnd;
+    const closedEnd = endedAt === undefined ? ' aborted' : '';
+    const end = eventStreams.has(res) ? ' stream' : closedEnd;
     console.error(
       `response-time ${new Date().toISOString()} ${duration.toFixed(3)}ms ${res.statusCode} ${requestTime.endpoint}${end}`,
     );

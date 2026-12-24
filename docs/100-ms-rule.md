@@ -53,8 +53,8 @@ response-time 2026-01-31T08:58:08.537Z 3.377ms 200 GET /v1/asset
 It holds the time of day, the duration as item 1 measures it, the status and the endpoint, and nothing the client sent:
 the method and path of a listed route, `<prefix>/*` for a nested path below a listed prefix, `ANY /v1/wallet/*` and
 `ANY /*` for what this process forwards, and `<method> unmatched` for a refused target. A connection that closed before
-the last byte ends the line with `aborted`, also an event stream its client left; its status is 200 when no head was
-sent yet. An event stream that ended by itself ends the line with `stream`: the time it stayed open is no answer time.
+the last byte ends the line with `aborted`; its status is 200 when no head was sent yet. An event stream ends the line
+with `stream`, whoever closed it: the time it stayed open is no answer time.
 The time starts when this process handles the request: a wait before that, while its event loop is busy, is not in it.
 An upgrade, a request Node refuses before the handler and a request cut when the process exits leave no line.
 
