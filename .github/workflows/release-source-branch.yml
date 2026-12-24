@@ -136,7 +136,7 @@ jobs:
           echo "Every non-merge commit of ${HEAD_SHA} is on main or develop."
 
       # The last measured time of every endpoint, docs/response-times.csv, may be
-      # at most 74 hours old when a release goes into main. The check reads that
+      # at most 72 hours old when a release goes into main. The check reads that
       # file and the routes of the code on the head and measures nothing; a value
       # over 100 ms is named and does not fail it. It judges the moment it runs:
       # re-run this job when the last run is older than the release.

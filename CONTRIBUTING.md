@@ -5,27 +5,36 @@
 ## Heavy tests and response times
 
 Heavy tests and measurements run one at a time. No change needs a whole heavy
-suite.
+suite, and no schedule starts anything.
 
-- Due is only what the pull request touches, what has no result or a red one,
-  and what is older than 74 hours. Only what is due runs, alone or in a small
-  group. A person starts it or orders it; no schedule does.
-- The one heavy test of this repository runs by its file:
-  `node test/db-routes.pg.test.js` after `npm run build`, with the `TEST_SQL_*`
-  variables of "Build & Test". A pull request that touches the database routes
-  runs it on its final state and names the result in its text.
-- `docs/response-times.csv` holds the last measured time of every endpoint.
-  `node scripts/response-times/check.js` names what is due,
-  `node scripts/response-times/measure.js` measures exactly that (or the
-  endpoints it is given) in a test, and
-  `node scripts/response-times/update.js <log>` enters the records of a log of
-  Production. A value comes only from the record of a real request, through
-  these scripts: never by hand, never estimated. Nobody sends a request that
-  writes or deletes to Production to measure it.
-- Only the release pull request `staging` → `main` turns red for an old or
-  missing time, in the last step of `Release source branch`; a pull request
-  into `develop` never does. A value over 100 ms does not turn it red, but its
-  report always names it.
+- **A pull request into `develop` renews what it touches**, and nothing else,
+  however old or empty the rest is. It touches an endpoint when it changes the
+  endpoint's handler or code the handler calls itself (one step), and a heavy
+  test when it changes a file of the test or code of the topic the test
+  belongs to. Further steps and shared code (configuration, common helpers,
+  dependencies, the database layer) touch nothing by themselves; the check
+  names them as a note.
+- **The release pull request `staging` → `main` needs every row** of
+  `docs/response-times.csv` renewed within the last 72 hours; `0` means never
+  measured and is red. The last step of `Release source branch` checks it.
+- What is touched runs before Review 1, one run at a time, in a test VM of the
+  platform (`test.run`), never on a GitHub runner. The order: finish the code,
+  run and measure what it touches, enter the rows, push, then Review 1 and the
+  light checks on that head. The one heavy test of this repository runs by its
+  file: `node test/db-routes.pg.test.js` after `npm run build`, with the
+  `TEST_SQL_*` variables of "Build & Test".
+- Every run stands alone: it has its own start command, prepares and removes
+  what it needs, depends on no other run and no order, and renews one row.
+- `node scripts/response-times/check.js --base origin/develop` names what a
+  change touches and has not renewed; the light check `test` runs the same
+  comparison and measures nothing. Without `--base` it names every row that is
+  due for a release. `node scripts/response-times/measure.js` takes the same
+  `--base`, or endpoints by name, and measures them.
+- A value comes only from the record of a real request, through `measure.js`,
+  or through `update.js` from the log of a run or of Production: never by
+  hand, never estimated. Nobody sends a request that writes or deletes to
+  Production to measure it. A value over 100 ms is entered and named; it turns
+  no check red.
 
 ## Deviating From These Rules
 
@@ -495,7 +504,7 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
   release into `main` whose `staging` head carries a non-merge commit that is
   neither on `main` nor on `develop`.
 - The same check fails a release into `main` when the head's
-  `docs/response-times.csv` has no readable time of at most 74 hours for every
+  `docs/response-times.csv` has no readable time of at most 72 hours for every
   endpoint (`scripts/response-times/check.js`; it measures nothing). It judges
   the moment it runs: whoever merges re-runs it when its last run is not of
   the same day.
