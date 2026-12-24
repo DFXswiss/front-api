@@ -82,21 +82,23 @@ current_step() {
 ' "$wf"
 }
 # The step's shell with a stand-in for node: it runs the check for main only and
-# fails with it.
+# fails with it. Prints what is wrong with the step.
 current_gate() {
-  local arm=$1 script=$2 step
-  step=$(current_step "$3")
-  [ -n "$step" ] || fail "$arm: step missing"
+  local script=$1 step
+  step=$(current_step "$2")
+  [ -n "$step" ] || { echo "step missing"; return; }
   gate() {
     BASE_REF=$1 CHECK=$2 SCRIPT=$script bash -c 'node() { [ "$*" = "$SCRIPT" ] && return "$CHECK"; return 9; }; '"$step" >/dev/null 2>&1
   }
-  gate staging 1 || fail "$arm: a release into staging must not be checked"
-  gate main 0 || fail "$arm: a passed check must pass"
-  if gate main 1; then fail "$arm: a red check must fail"; fi
-  if gate main 2; then fail "$arm: a check that could not judge must fail"; fi
+  gate staging 1 || echo "a release into staging must not be checked"
+  gate main 0 || echo "a passed check must pass"
+  if gate main 1; then echo "a red check must fail"; fi
+  if gate main 2; then echo "a check that could not judge must fail"; fi
 }
-current_gate response_times scripts/response-times/check.js 'Require a current response time of every endpoint'
-current_gate heavy_runs scripts/heavy-runs/check.js 'Require a current result of every heavy test run'
+problems=$(current_gate scripts/response-times/check.js 'Require a current response time of every endpoint')
+[ -z "$problems" ] || fail "response_times: $problems"
+problems=$(current_gate scripts/heavy-runs/check.js 'Require a current result of every heavy test run')
+[ -z "$problems" ] || fail "heavy_runs: $problems"
 if grep -E '^[[:space:]]+(- )?["'"'"']?if["'"'"']?[[:space:]]*:' "$wf"; then
   fail "no_skip_if: YAML if: key would skip a required check"
 fi
