@@ -272,7 +272,7 @@ database routes (`test/db-routes.pg.test.js`), only by hand. The full-stack E2E 
 by hand in the public app repository (its CONTRIBUTING.md, "Tests on
 demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
 `workflow_call` if another manual workflow reuses it) only. A suite without a
-canceller, like `db routes pg`, may keep its own group
+canceller, like `db routes pg`, may keep its own workflow group
 `${{ github.workflow }}-${{ github.ref }}`, so only a newer manual run on the
 same ref cancels it. A suite that a push or the close of a pull request should
 cancel gets a runner-free canceller like `cancel-light-test.yml` (push with
@@ -303,6 +303,23 @@ not in `CANCELLERS`, which maps the cancellers of the light workflows to their
 light group. A suite is started with
 `gh workflow run <file> --ref <branch>` or in Actions → the workflow → Run
 workflow.
+
+Next to the workflow group, every job of a heavy workflow that takes a runner
+has the same job-level group, so the heavy jobs of one branch run one after
+the other, whichever suite they belong to:
+
+```yaml
+concurrency:
+  group: heavy-runner-${{ github.head_ref || github.ref_name }}
+  queue: max
+```
+
+`queue: max` lets the jobs wait in order; the default keeps only one waiting
+job and cancels the older one. `cancel-in-progress` is not set there. A matrix
+of a heavy job has `max-parallel: 1`. A job that calls a reusable workflow
+(`uses:`) has no group of its own, because it would hold the group its called
+jobs wait for; for the same reason no heavy job waits for another run of the
+group, and no suite is named `runner`.
 
 The workflows follow one pattern. A light workflow triggers on `push` to
 exactly `develop`, `staging` and `main`, on `workflow_dispatch` with the
@@ -372,7 +389,9 @@ names); an unlisted workflow may start only by hand, and no workflow may use
 `pull_request_review`. It refuses the retired workflows of the old
 in-repository gate and guard (`ci-after-review-1.yml`, `a38-guard.yml`,
 `a38-pr-event.yml`) and any `workflow_run` that names `dfx pr guard`,
-`a38 pr event` or `ci after review 1`.
+`a38 pr event` or `ci after review 1`. It refuses a heavy job without the
+shared group `heavy-runner-<branch>` with `queue: max`, a matrix of a heavy job
+without `max-parallel: 1`, and a group on a job that calls a reusable workflow.
 It evaluates the job condition of `test` against sample events, and the light
 group of `test.yml` and its canceller (a push, a dispatch and the close of the
 pull request of one branch share one group; a release pull request and a fork
