@@ -2,7 +2,7 @@
 
 /*
  * The endpoints a change touches: those whose handler, or a function of src/ the handler calls itself, has other code.
- * The rule: https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects
+ * The rule: https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
  * The report names changed shared files (CENTRAL) as a note.
  * The pipeline before the handler (src/front-server/) is shared code as well.
  *

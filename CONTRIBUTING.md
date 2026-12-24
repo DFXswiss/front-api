@@ -5,7 +5,7 @@
 ## Affected tests and response times
 
 The rule is defined once, in DFXswiss/agent:
-[A pull request runs only the tests it affects](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects).
+[What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
 Here it means:
 
 - The list of the endpoints is `docs/response-times.csv`.

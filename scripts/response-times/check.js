@@ -7,7 +7,7 @@
  *   node scripts/response-times/check.js --base <commit>              the endpoints the change since <commit> touches
  *   ... --due                                                         only the due endpoints, one per line
  *
- * The rule it checks: https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects
+ * The rule it checks: https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
  * Any endpoint that is due makes the check red. A value over the bound of 100 ms and a changed shared file do not; the
  * report always names both.
  *
