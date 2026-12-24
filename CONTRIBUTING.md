@@ -29,7 +29,7 @@ first (it installs `c8` and `typescript`); `npm start` and the scripts that
 need `dist/` build it. Where this file says `server.js` behaviour, it means the
 behaviour of the process in `src/`.
 
-The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers, the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and the script that starts one heavy test run (its tests run in `bash test/test-a38-guard.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
@@ -92,6 +92,14 @@ database routes is merged. For a local run start a throw-away
 Postgres, for example
 `docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
 set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+
+This heavy test also starts alone, after `npm run build`:
+`node scripts/heavy-runs/run.js 'db routes pg'`. `test/heavy-runs.json` is the
+one definition of the heavy test runs (name, paths, start command), and
+`docs/test-results.csv` holds the last result of each run, one row per run; a
+row of zeros is a run without a result yet. The arm `heavy_runs` of
+`test/test-a38-guard.sh` fails when a heavy test (`test/*.pg.test.js`) belongs
+to no run or a row is missing or left over.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`

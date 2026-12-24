@@ -15,6 +15,7 @@
 #   hosted runners, job time limits, pinned actions    ci_workflows
 #   CI start rule: light, control, deploy, groups      ci_start_rule
 #   docs/ci-workflows.md matches every workflow file   ci_workflow_table
+#   heavy tests, their runs and docs/test-results.csv  heavy_runs
 #   docs, workflows, tests name no private repository public_hygiene
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
@@ -222,6 +223,9 @@ node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/c
 # ci_workflow_table: docs/ci-workflows.md lists every workflow with its
 # automatic starts per branch and its measured mean (test/ci-workflows.js).
 node "$repo_root/test/ci-workflows.test.js" || fail "ci_workflow_table: node test/ci-workflows.test.js failed"
+# heavy_runs: every heavy test belongs to exactly one run of
+# test/heavy-runs.json, and docs/test-results.csv has one row per run.
+node --test "$repo_root/scripts/heavy-runs/run.test.js" || fail "heavy_runs: the tests of scripts/heavy-runs failed"
 # manifest: every job of every workflow (the canceller included)
 # is in jobs or exclusions of .github/a38.json, every entry names an existing
 # job, and no reason states the old start rule (a draft, a label, every pull
