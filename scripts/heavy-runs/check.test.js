@@ -248,6 +248,16 @@ test('a change that was taken back after the run is a change', (t) => {
   assert.equal(check('--base', 'develop').code, 1);
 });
 
+test('a file named like a commit in the output of git hides no change', (t) => {
+  const { check, commit, git } = repository(t);
+  commit({ 'src/a/x.ts': '2' });
+  const hash = git('rev-parse', 'HEAD').toString().trim();
+  commit({ 'docs/test-results.csv': csv(`a,${ago(1000)},9.0,1,pass`, 'b,0,0,0,') });
+  assert.equal(check('--base', 'develop').code, 0);
+  commit({ [`>${hash}`]: '1', 'src/a/x.ts': '3' });
+  assert.equal(check('--base', 'develop').code, 1);
+});
+
 test('a row must be newer than that of the base and not in the future, and every changed file counts', (t) => {
   const { check, commit } = repository(t);
   const row = (ms) => ({ 'docs/test-results.csv': csv(`a,${ago(ms)},9.0,1,pass`, 'b,0,0,0,') });
