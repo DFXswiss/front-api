@@ -37,7 +37,7 @@ test('enters the measured endpoints and leaves the others', async () => {
 
   assert.equal(result.code, 0);
   assert.deepEqual(result.asked, ['GET /b']);
-  assert.ok(result.csv.includes(`GET /a,1.0,${OLD}\n`) && result.csv.includes(`GET /b,5.0,${TIME}\n`), result.csv);
+  assert.ok(result.csv.includes(`GET /a,1.0,${OLD},\n`) && result.csv.includes(`GET /b,5.0,${TIME},\n`), result.csv);
 });
 
 test('names what is left', async () => {
@@ -45,7 +45,7 @@ test('names what is left', async () => {
 
   assert.equal(result.code, 1);
   assert.deepEqual(result.asked, ['GET /a', 'ANY /*']);
-  assert.ok(result.csv.includes(`GET /a,1.0,${OLD}\n`) && result.csv.includes('ANY /*,0,0\n'), result.csv);
+  assert.ok(result.csv.includes(`GET /a,1.0,${OLD},\n`) && result.csv.includes('ANY /*,0,0,\n'), result.csv);
   assert.match(result.output, /not measured, .*:\nGET \/a\nANY \/\*$/);
 });
 
