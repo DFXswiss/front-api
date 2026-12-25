@@ -834,6 +834,12 @@ PR bodies, or PR comments. Phrase generically ("the deployment environment",
 "the infrastructure config"). Functional workflow values such as `runs-on`
 labels are allowed; descriptive hostnames are not.
 
+## Internal content belongs in DFXswiss/intern
+
+Internal work plans, roadmaps, audits and similar are documented only in the private repository [DFXswiss/intern](https://github.com/DFXswiss/intern). This repository contains only what belongs to it and describes only the current state, without history, plans or to-dos.
+
+This section is the single allowed mention of a private repository in this repository.
+
 ## Testing
 
 Pin tests live under `test/`; the tests of `scripts/response-times/` stand
