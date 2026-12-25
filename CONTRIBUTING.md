@@ -18,6 +18,10 @@ Here it means:
   forwarding.
 - For a release a value may also come from the log of staging or Production:
   `node scripts/response-times/update.js <log>`.
+- The rule also says when a row may be ignored until a time (its last column
+  `ignored_until`). Set and end it with
+  `node scripts/response-times/update.js --ignore '<endpoint>' 2027-01-10T00:00:00Z`
+  and `--unignore '<endpoint>'`.
 
 ## Deviating From These Rules
 
@@ -119,6 +123,9 @@ Only here:
 - Check: `node scripts/heavy-runs/check.js` names the runs that are due for a
   release, with `--base origin/develop` those of a change; the light check
   `test` runs the latter and `Release source branch` the former.
+- Ignore a row until a time:
+  `node scripts/heavy-runs/enter.js --ignore '<name>' 2027-01-10T00:00:00Z`,
+  and end it with `--unignore '<name>'`.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
