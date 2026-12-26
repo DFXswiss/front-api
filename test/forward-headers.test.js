@@ -1,0 +1,299 @@
+'use strict';
+
+// forward_headers: a forwarded request carries only end-to-end headers, on the
+// backend and the wallet path and through the upgrade tunnel (README,
+// "Forwarding headers").
+// forward_contained: an exception while one forwarded request is built, sent or
+// answered ends that request only.
+// Runs against the compiled application in dist/ (npm run build). Only local
+// sockets are used.
+
+const http = require('http');
+const net = require('net');
+
+const { loadFrontApi } = require('./support/front-api');
+
+const PATHS = { backend: '/v1/other', wallet: '/v1/wallet/config' };
+const UNAVAILABLE = { backend: 'backend-api unavailable', wallet: 'wallet-api unavailable' };
+const CONNECTION_HEADERS = [
+  'Connection: X-Named, Content-Length, Transfer-Encoding, CF-Connecting-IP, Host',
+  'X-Named: 1',
+  'Proxy-Connection: keep-alive',
+  'Keep-Alive: timeout=5',
+  'TE: trailers',
+  'Trailer: X-Checksum',
+  'Upgrade: example/1',
+];
+const DROPPED = ['x-named', 'proxy-connection', 'keep-alive', 'te', 'trailer', 'upgrade'];
+
+function fail(msg) {
+  process.stderr.write('FAIL: ' + msg + '\n');
+  process.exit(1);
+}
+
+process.on('uncaughtException', (err) => fail('forward_contained: an exception left its request: ' + err.stack));
+
+// Every logged line but the record each request leaves (request_time).
+const errorLines = [];
+console.error = (...args) => {
+  const line = args.join(' ');
+  if (!line.startsWith('response-time ')) errorLines.push(line);
+};
+
+function listen(srv) {
+  return new Promise((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => resolve(srv.address().port));
+  });
+}
+
+// True once `text` holds a complete answer: its head, and its body by
+// Content-Length, chunks or none.
+function isComplete(text, method) {
+  const headEnd = text.indexOf('\r\n\r\n');
+  if (headEnd < 0) return false;
+  const head = text.slice(0, headEnd).toLowerCase();
+  if (method === 'HEAD' || / 304 /.test(head)) return true;
+  if (/\r\ntransfer-encoding: chunked/.test(head)) return text.endsWith('\r\n0\r\n\r\n');
+  const length = /\r\ncontent-length: (\d+)/.exec(head);
+  return length !== null && text.length >= headEnd + 4 + Number(length[1]);
+}
+
+// Sends raw bytes, because an HTTP client refuses some of these headers itself,
+// and resolves with the raw answer, also when it ends with its connection.
+function sendRaw(port, method, lines, body = '', version = '1.1') {
+  return new Promise((resolve, reject) => {
+    let text = '';
+    const socket = net.connect(port, '127.0.0.1', () => {
+      socket.write([`${method} ${lines[0]} HTTP/${version}`, 'Host: front', ...lines.slice(1), '', body].join('\r\n'));
+    });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`no complete answer to ${method} ${lines[0]}: ${JSON.stringify(text)}`));
+    }, 5000);
+    const done = () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve({ status: Number(text.split(' ')[1]), text });
+    };
+    socket.setEncoding('latin1');
+    socket.on('error', reject);
+    socket.on('end', done);
+    socket.on('data', (chunk) => {
+      text += chunk;
+      if (isComplete(text, method)) done();
+    });
+  });
+}
+
+// One upstream for both paths. It records each request and answers with
+// `answer` (raw bytes, connection closed) or 200.
+const seen = [];
+let answer = null;
+const upstream = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (chunk) => chunks.push(chunk));
+  req.on('end', () => {
+    seen.push({ method: req.method, headers: req.headers, body: Buffer.concat(chunks).toString('utf8') });
+    if (answer !== null) {
+      res.socket.end(answer);
+      return;
+    }
+    const body = Buffer.from('{"ok":true}');
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': body.length });
+    res.end(body);
+  });
+});
+
+async function requestHeaderChecks(port, target) {
+  const requests = [
+    ['GET', [], '', ''],
+    ['HEAD', [], '', ''],
+    ['POST', ['Content-Length: 7'], '{"n":1}', '{"n":1}'],
+    ['POST', ['Content-Length: 0'], '', ''],
+    ['POST', ['Transfer-Encoding: chunked'], '7\r\n{"n":1}\r\n0\r\nX-Checksum: 1\r\n\r\n', '{"n":1}'],
+    ['GET', ['Content-Length: 7'], '{"n":1}', '{"n":1}'],
+    ['GET', ['Transfer-Encoding: chunked'], '7\r\n{"n":1}\r\n0\r\n\r\n', '{"n":1}'],
+  ];
+  for (const [method, framing, body, forwardedBody] of requests) {
+    const label = `forward_headers: ${target} ${method} ${framing.join()}`;
+    const before = seen.length;
+    const lines = [PATHS[target], ...CONNECTION_HEADERS, 'CF-Connecting-IP: 203.0.113.7', 'Accept: text/plain', ...framing];
+    const got = await sendRaw(port, method, lines, body);
+    if (got.status !== 200) fail(`${label}: status ${got.status}`);
+    if (seen.length !== before + 1) fail(`${label}: the upstream must get exactly one request`);
+    const { headers, body: seenBody, method: seenMethod } = seen[before];
+    if (seenMethod !== method || seenBody !== forwardedBody) fail(`${label}: method or body ${seenMethod} ${seenBody}`);
+    for (const name of DROPPED) {
+      if (headers[name] !== undefined) fail(`${label}: ${name} must not be forwarded`);
+    }
+    if (/x-named/i.test(headers.connection)) fail(`${label}: the client's Connection must not be forwarded`);
+    if (headers['cf-connecting-ip'] !== '203.0.113.7') fail(`${label}: CF-Connecting-IP must pass unchanged`);
+    if (headers['x-forwarded-for'] !== '127.0.0.1') fail(`${label}: X-Forwarded-For from the socket`);
+    if (headers.host === 'front' || headers.host === undefined) fail(`${label}: Host must name the upstream`);
+    if (headers.accept !== 'text/plain') fail(`${label}: end-to-end headers must pass`);
+  }
+}
+
+// An answer that names trailer fields reaches the client without `Trailer`.
+async function answerHeaderChecks(port, target) {
+  const trailer = 'Trailer: X-Checksum\r\n';
+  const cases = [
+    ['GET', '1.1', `HTTP/1.1 200 OK\r\n${trailer}Content-Length: 2\r\n\r\nok`, 200],
+    ['HEAD', '1.1', `HTTP/1.1 200 OK\r\n${trailer}Content-Length: 2\r\n\r\n`, 200],
+    ['GET', '1.1', `HTTP/1.1 304 Not Modified\r\n${trailer}\r\n`, 304],
+    ['GET', '1.1', `HTTP/1.1 200 OK\r\n${trailer}Transfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\nX-Checksum: 1\r\n\r\n`, 200],
+    ['GET', '1.0', `HTTP/1.1 200 OK\r\n${trailer}Transfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n`, 200],
+  ];
+  if (target === 'wallet') {
+    cases.push([
+      'GET',
+      '1.0',
+      `HTTP/1.1 200 OK\r\n${trailer}Content-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n`,
+      200,
+    ]);
+  }
+  for (const [method, version, raw, status] of cases) {
+    const label = `forward_headers: ${target} answer to ${method} HTTP/${version} ${JSON.stringify(raw)}`;
+    answer = raw;
+    const got = await sendRaw(port, method, [PATHS[target]], '', version);
+    answer = null;
+    if (got.status !== status) fail(`${label}: status ${got.status}`);
+    if (/\r\ntrailer:/i.test(got.text)) fail(`${label}: Trailer must not reach the client`);
+    if (method === 'GET' && status === 200 && !got.text.includes('ok')) fail(`${label}: body ${got.text}`);
+  }
+}
+
+// Runs `run` while http.request is replaced for requests to the upstream.
+async function withRequest(upstreamPort, replacement, run) {
+  const original = http.request;
+  http.request = function request(opts, ...rest) {
+    if (opts.port !== upstreamPort) return original.call(this, opts, ...rest);
+    return replacement(() => original.call(this, opts, ...rest));
+  };
+  try {
+    return await run();
+  } finally {
+    http.request = original;
+  }
+}
+
+function assertUnavailable(got, target, label) {
+  if (got.status !== 503 || !got.text.includes(UNAVAILABLE[target])) fail(`forward_contained: ${target} ${label}: ${got.text}`);
+}
+
+async function assertServing(port, target, label) {
+  const got = await sendRaw(port, 'GET', [PATHS[target]]);
+  if (got.status !== 200) fail(`forward_contained: ${target} ${label}: the next request got ${got.status}`);
+}
+
+async function containedChecks(port, upstreamPort, target) {
+  const unrenderable = (create) => {
+    const p = create();
+    // Node refuses this header for a request without chunks, when it renders
+    // the head on the first write() or end().
+    p.setHeader('trailer', 'X-Checksum');
+    return p;
+  };
+  const uncreatable = () => {
+    throw new Error('request refused');
+  };
+  const requests = [
+    ['GET', [], ''],
+    ['POST', ['Content-Length: 7'], '{"n":1}'],
+  ];
+  for (const [name, replacement] of [
+    ['send', unrenderable],
+    ['build', uncreatable],
+  ]) {
+    for (const [method, framing, body] of requests) {
+      const label = `${name} ${method}`;
+      const before = seen.length;
+      const got = await withRequest(upstreamPort, replacement, () =>
+        sendRaw(port, method, [PATHS[target], ...framing], body),
+      );
+      assertUnavailable(got, target, label);
+      if (seen.length !== before) fail(`forward_contained: ${target} ${label}: nothing may reach the upstream`);
+      await assertServing(port, target, label);
+    }
+  }
+
+  // An answer whose status Node refuses to write.
+  const types = target === 'wallet' ? ['application/json', 'text/event-stream'] : ['application/json'];
+  for (const type of types) {
+    errorLines.length = 0;
+    answer = `HTTP/1.1 099 Example\r\nContent-Type: ${type}\r\nContent-Length: 2\r\n\r\nok`;
+    const got = await sendRaw(port, 'GET', [PATHS[target]]);
+    answer = null;
+    assertUnavailable(got, target, `answer ${type}`);
+    if (!errorLines.some((line) => /^(proxy|wallet) error GET \/v1\/\S+ /.test(line))) {
+      fail(`forward_contained: ${target} answer ${type}: must be logged, got ${JSON.stringify(errorLines)}`);
+    }
+    await assertServing(port, target, `answer ${type}`);
+  }
+}
+
+// The second attempt of a refused request runs in a timer.
+async function retryContainedCheck(port, upstreamPort) {
+  let attempts = 0;
+  const got = await withRequest(
+    upstreamPort,
+    () => {
+      attempts += 1;
+      if (attempts > 1) throw new Error('request refused');
+      const p = new http.ClientRequest({ hostname: '127.0.0.1', port: upstreamPort, agent: false });
+      p.destroy(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+      return p;
+    },
+    () => sendRaw(port, 'GET', [PATHS.backend]),
+  );
+  if (attempts !== 2) fail('forward_contained: a refused GET must be sent again, attempts ' + attempts);
+  assertUnavailable(got, 'backend', 'second attempt');
+  await assertServing(port, 'backend', 'second attempt');
+}
+
+// The tunnel passes the upgrade itself and its bytes, and no other header of
+// the client's connection.
+async function tunnelCheck(port) {
+  const connection = 'Connection: keep-alive, Upgrade, X-Named';
+  const lines = ['/socket', ...CONNECTION_HEADERS.slice(1, 6), connection, 'Upgrade: websocket', 'Sec-WebSocket-Key: a2V5'];
+  let head;
+  upstream.once('upgrade', (req, socket, firstBytes) => {
+    head = req.headers;
+    socket.on('error', () => {});
+    // The bytes may arrive together with the head or after it.
+    socket.unshift(firstBytes);
+    socket.once('data', (chunk) => socket.end(`HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n${chunk}`));
+  });
+  const got = await sendRaw(port, 'GET', lines, 'ping');
+  if (!got.text.endsWith('ping')) fail('forward_headers: tunnelled bytes ' + got.text);
+  if (head.connection !== 'Upgrade' || head.upgrade !== 'websocket') {
+    fail('forward_headers: the tunnel must pass the upgrade: ' + JSON.stringify(head));
+  }
+  if (head['sec-websocket-key'] !== 'a2V5') fail('forward_headers: the tunnel must pass end-to-end headers');
+  for (const name of DROPPED.filter((dropped) => dropped !== 'upgrade')) {
+    if (head[name] !== undefined) fail(`forward_headers: the tunnel must not pass ${name}`);
+  }
+}
+
+async function main() {
+  const upstreamPort = await listen(upstream);
+  process.env.BACKEND_URL = 'http://127.0.0.1:' + upstreamPort;
+  process.env.WALLET_API_URL = process.env.BACKEND_URL;
+  delete process.env.SQL_HOST;
+  const { server } = await loadFrontApi();
+  const port = await listen(server);
+
+  for (const target of Object.keys(PATHS)) {
+    await requestHeaderChecks(port, target);
+    await answerHeaderChecks(port, target);
+    await containedChecks(port, upstreamPort, target);
+  }
+  await retryContainedCheck(port, upstreamPort);
+  await tunnelCheck(port);
+
+  process.stdout.write('ok forward_headers forward_contained\n');
+  process.exit(0);
+}
+
+main().catch((err) => fail(err && err.stack ? err.stack : String(err)));

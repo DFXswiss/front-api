@@ -8,19 +8,33 @@ export function canWrite(res: ServerResponse): boolean {
   return !res.headersSent && !res.writableEnded && !res.destroyed;
 }
 
+// Ends a forwarded request that failed: with the given 503 while nothing was
+// written to the client, else its connection is cut.
+export function endFailedForward(res: ServerResponse, answerUnavailable: () => void): void {
+  if (canWrite(res)) {
+    answerUnavailable();
+    return;
+  }
+  res.destroy();
+}
+
 // An upstream answer that breaks off before its end (its connection closed in
 // the middle of the body) emits neither 'end' nor a request error. The client is
-// answered at once instead of waiting for its own timeout: with the given 503
-// while nothing was written to it, else its connection is cut.
+// answered at once instead of waiting for its own timeout.
 export function onUpstreamBreak(up: IncomingMessage, res: ServerResponse, answerUnavailable: () => void): void {
   up.on('close', () => {
     if (up.complete) return;
-    if (canWrite(res)) {
-      answerUnavailable();
-      return;
-    }
-    res.destroy();
+    endFailedForward(res, answerUnavailable);
   });
+}
+
+// The headers of an upstream answer for the client. Node frames the answer to
+// the client itself, and the trailer fields `Trailer` announces are not passed on.
+export function answerHeaders(up: IncomingMessage): OutgoingHttpHeaders {
+  const headers: OutgoingHttpHeaders = { ...up.headers };
+  delete headers['transfer-encoding'];
+  delete headers.trailer;
+  return headers;
 }
 
 // A Buffer body is JSON this process serialized already and is sent byte for
