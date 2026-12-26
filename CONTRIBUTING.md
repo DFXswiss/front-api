@@ -184,6 +184,11 @@ head SHA, and that the Hub stores in the Agent database. It counts for the CI
 start rule only without a merge blocker. Only a review record counts, never a
 comment: a comment counts for nothing, also one that holds the review marker
 `<!-- A38-REVIEW:v1 -->`. A head has at most one record per review run.
+A head that only takes `develop` in and leaves the pull request's own change as it was reviewed keeps both reviews: the
+Hub proves that and carries the records over to it ([the rule](https://github.com/DFXswiss/agent/blob/develop/docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
+Only the light checks must run and be green there. A conflict resolved in a code file needs new reviews.
+A row of `docs/test-results.csv` or `docs/response-times.csv` the branch renewed before it took `develop` in stays
+renewed when the newer row of `develop` replaced it.
 
 **The Hub** of agent.dfx.swiss starts the light checks after Review 1; no
 workflow of this repository does (ADR-871 of DFXswiss/agent, phase 3). After
