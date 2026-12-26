@@ -134,3 +134,29 @@ jobs:
             exit 1
           fi
           echo "Every non-merge commit of ${HEAD_SHA} is on main or develop."
+
+      # Judges docs/response-times.csv on the head
+      # (CONTRIBUTING.md, "Affected tests and response times").
+      - name: Require a current response time of every endpoint
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$BASE_REF" != "main" ]; then
+            echo "Base is ${BASE_REF}; only a release into main is checked for its response times."
+            exit 0
+          fi
+          node scripts/response-times/check.js
+
+      # Judges docs/test-results.csv on the head and starts no test
+      # (CONTRIBUTING.md, "Affected tests and response times").
+      - name: Require a current result of every heavy test run
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$BASE_REF" != "main" ]; then
+            echo "Base is ${BASE_REF}; only a release into main is checked for its heavy test runs."
+            exit 0
+          fi
+          node scripts/heavy-runs/check.js
