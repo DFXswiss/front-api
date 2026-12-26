@@ -617,16 +617,22 @@ hold exactly as written.
 
 | Repository | Branches | Light checks of a feature pull request and their touched-test selector | Heavy suites (by hand; mandatory in stage 3) | Stage 3 heavy suites enforced by |
 | --- | --- | --- | --- | --- |
-| `DFXswiss/front-api` | develop, staging, main | `test` (the whole suite) | `Full-stack E2E` of the app at this head | the check run `release gate` (with one check run `release gate / <item>` per item), once it is a required check of `main` (admin setting below); until then the person who merges |
+| `DFXswiss/front-api` | develop, staging, main | `test` (the whole suite; its steps also require an entered result of every heavy test run and a response time of every endpoint the change touches) | the heavy test runs of `test/heavy-runs.json` (today `db routes pg`), and `Full-stack E2E` of the app at this head | `Release source branch` for a current result of every heavy test run in `docs/test-results.csv`; the check run `release gate` (with one check run `release gate / <item>` per item) for `Full-stack E2E` and the records, once it is a required check of `main` (admin setting below); until then the person who merges |
 
 **Stage 1, feature pull request into `develop`.** After the Review 1 record
 of the head the Hub dispatches `test`, which runs the whole light suite
 (the seven bash commands of Build & Test) on every pull request. There is no
 selection, so every light test the change touches runs, whatever the change:
-fail closed by construction. Limits: this repository has no heavy test of its
-own; the heavy test that a change of an offered route touches is the
-frontend E2E of `offered-routes.json`, which runs in the app repository's
-`Full-stack E2E`. It stays a manual start and runs at the latest in stage 3.
+fail closed by construction. The heavy tests of this repository are the runs
+of `test/heavy-runs.json` (today `db routes pg`, against a real Postgres):
+the change's author starts a touched run locally and enters its result in
+`docs/test-results.csv` (see "For the heavy test runs" above), and the step
+`Results of the touched heavy test runs` of `test`
+(`node scripts/heavy-runs/check.js --base origin/develop`) fails while a run
+the change touches has no current result. The heavy test that a change of an
+offered route touches is the frontend E2E of `offered-routes.json`, which
+runs in the app repository's `Full-stack E2E`. It stays a manual start and
+runs at the latest in stage 3.
 
 **Stage 2, release pull request `develop` -> `staging`.** Only the light
 checks of the release pull request's own run (`test`, `Release source
@@ -636,7 +642,10 @@ branch`), as before. No review records and no heavy suite.
 exactly its head:
 
 1. the light checks `test` and `Release source branch` (required checks of
-   `main`, as before);
+   `main`, as before); on a release into `main`, `Release source branch` also
+   fails while a heavy test run of `test/heavy-runs.json` has no current
+   result in `docs/test-results.csv` (`node scripts/heavy-runs/check.js`), so
+   those runs are enforced by it, not by `release gate`;
 2. the heavy suite: a person starts `Full-stack E2E` of the public app
    repository for this head, for example
    `gh workflow run full-stack-e2e.yml --repo DFXswiss/app --ref develop -f branch=staging -f front_api=<head sha>`;
