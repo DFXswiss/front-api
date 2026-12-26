@@ -1,0 +1,46 @@
+# Release gate of main: judges docs/test-results.csv and docs/response-times.csv at the head of every open pull request
+# into main and posts the commit statuses "release gate / heavy test runs", "release gate / response times" and the
+# overall "release gate" there (scripts/release-gate-main.sh). `Release source branch` judges both lists only when an
+# event of the pull request starts it, so its success outlives the 72 hours of a row and the end of an ignored one; this
+# schedule judges again and withdraws a success that no longer holds.
+# It starts no test and no workflow, and it has no pull request event, so an ordinary pull request never starts it. The
+# checkout is always the default branch: no code of a pull request runs here. A new head has no status until the next
+# run, and a missing required status blocks the merge. No job carries the name of a status: a skipped job of that name
+# would stand in for it.
+
+name: release gate
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, so the statuses are posted in order; each run reads the state when it starts.
+concurrency:
+  group: release-gate-main
+  cancel-in-progress: false
+
+jobs:
+  judge:
+    name: Judge pull requests into main
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Checkout the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Judge every open pull request into main and post the statuses
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/release-gate-main.sh
