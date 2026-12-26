@@ -96,14 +96,31 @@ export function rejectInvalidPath(res: ServerResponse): void {
 // the socket address. CF-Connecting-IP is passed through unchanged.
 const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded'];
 
+// Headers of one connection only (RFC 9110 7.6.1) and `Trailer`, which announces
+// fields this process does not pass on: they are never forwarded, and neither
+// is a header the client's `Connection` names. Node frames the forwarded
+// request itself and sets its own `Connection`.
+const HOP_BY_HOP_HEADERS = ['connection', 'proxy-connection', 'keep-alive', 'te', 'trailer', 'upgrade'];
+// Naming one of these in `Connection` does not drop it: the first two frame the
+// body (Transfer-Encoding tells Node to send it chunked again), the third is
+// documented to pass unchanged.
+const KEPT_CONNECTION_OPTIONS = ['content-length', 'transfer-encoding', 'cf-connecting-ip'];
+
+function connectionOptions(connection = ''): string[] {
+  const names = connection.split(',').map((name) => name.trim().toLowerCase());
+  return names.filter((name) => !KEPT_CONNECTION_OPTIONS.includes(name));
+}
+
 export interface ForwardedRequest {
   headers: IncomingHttpHeaders;
   socket?: { remoteAddress?: string };
 }
 
 export function forwardHeaders(req: ForwardedRequest, host: string): OutgoingHttpHeaders {
-  const headers: OutgoingHttpHeaders = { ...req.headers, host };
-  for (const name of CLIENT_FORWARDING_HEADERS) delete headers[name];
+  const headers: OutgoingHttpHeaders = { ...req.headers };
+  const dropped = [...CLIENT_FORWARDING_HEADERS, ...HOP_BY_HOP_HEADERS, ...connectionOptions(req.headers.connection)];
+  for (const name of dropped) delete headers[name];
+  headers.host = host;
   const remoteAddress = req.socket?.remoteAddress;
   if (remoteAddress !== undefined) headers['x-forwarded-for'] = remoteAddress;
   return headers;
