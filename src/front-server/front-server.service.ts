@@ -11,6 +11,7 @@ import { BackendForwardService } from '../forward/backend-forward.service';
 import { applyCanonicalTarget, rejectInvalidPath } from '../http/request-target';
 import { CacheRefreshService } from '../listed-route/cache-refresh.service';
 import { SwaggerAllowlistService } from '../listed-route/swagger-allowlist.service';
+import { FORWARDED_BACKEND, FORWARDED_WALLET, listedEndpoint, recordRequestTime } from '../request-time/request-time';
 import { UpstreamStatusService } from '../version/upstream-status.service';
 import { isWalletPath, WalletForwardService } from '../wallet/wallet-forward.service';
 
@@ -83,6 +84,7 @@ export class FrontServerService {
   }
 
   handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const requestTime = recordRequestTime(req, res);
     const connection = this.connections.get(req.socket) as { active: number; bytesAtIdle: number };
     connection.active += 1;
     this.inFlight += 1;
@@ -101,13 +103,16 @@ export class FrontServerService {
       return;
     }
     if (isWalletPath(req.url as string)) {
+      requestTime.endpoint = FORWARDED_WALLET;
       this.walletForward.proxyWallet(req, res);
       return;
     }
     if (!this.allowlist.isKnownLocalRequest(req)) {
+      requestTime.endpoint = FORWARDED_BACKEND;
       this.backendForward.proxy(req, res);
       return;
     }
+    requestTime.endpoint = listedEndpoint(req);
     this.deadline.attachResponseBudget(req, res);
     this.adapterHost.httpAdapter.getInstance()(req, res);
   }

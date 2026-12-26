@@ -36,6 +36,7 @@
 #   regtest wallet routes (also live) forwarded unchanged, uncached, never to the backend  wallet_regtest_forward
 #   wallet login records: allowlist, limits, local while on, forwarded while off  wallet_login_metrics
 #   an upstream answer that breaks off mid-body is answered 503 at once, not left to time out  upstream_break
+#   one line per request with its full time and its endpoint  request_time
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -534,6 +535,9 @@ else
   echo "skip db_routes_pg: TEST_SQL_HOST unset (the heavy suite db-routes-pg.yml runs it by hand against its postgres service)"
 fi
 
+grep -F -A1 'handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {' "$front_server" | grep -Fq 'const requestTime = recordRequestTime(req, res);' || fail "request_time: every request must be recorded from its arrival"
+npx c8 --clean=false --reporter=none node test/request-time.test.js || fail "request_time: node test/request-time.test.js failed"
+
 npx c8 --clean=false --reporter=none node "$retry_test_js" || fail "proxy_cancel_retry: node test/proxy-retry.test.js failed"
 
 npx c8 --clean=false --reporter=none node "$shutdown_test" || fail "graceful_shutdown: node test/shutdown.test.js failed"
@@ -545,6 +549,7 @@ for f in "$metrics_dir/wallet-login-metrics.ts" "$metrics_service" "$metrics_con
 done
 grep -Fq "if (!this.features.isFeatureEnabled('walletLoginMetrics')) return false;" "$metrics_service" || fail "wallet_login_metrics: the route must be answered only while the feature is on"
 grep -Fq "console.error('wallet-login ' + JSON.stringify(record));" "$metrics_service" || fail "wallet_login_metrics: only the checked record may be logged"
+if grep -Fq '|= "wallet-login "' "$repo_root/docs/wallet-login-metrics.md"; then fail "wallet_login_metrics: a query must filter on 'wallet-login {', the response-time record of an aborted request also holds 'wallet-login '"; fi
 grep -Fq 'if (this.walletLoginMetrics.isWalletLoginMetricsRequest(req)) return true;' "$swagger_allowlist" || fail "wallet_login_metrics: the records path must be part of isKnownLocalRequest (budget, never forwarded while on)"
 grep -Fq 'WalletLoginMetricsModule,' "$src/app.module.ts" || fail "wallet_login_metrics: the application must contain the module (the image compiles src/)"
 npx c8 --clean=false --reporter=none node test/wallet-login-metrics.test.js || fail "wallet_login_metrics: node test/wallet-login-metrics.test.js failed"

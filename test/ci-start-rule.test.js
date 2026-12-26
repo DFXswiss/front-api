@@ -47,7 +47,12 @@
 //   j) a retired workflow of the old in-repository gate and guard
 //      (ci-after-review-1.yml, a38-guard.yml, a38-pr-event.yml) is back, or a
 //      workflow_run names `dfx pr guard`, `a38 pr event` or `ci after review 1`;
-//   k) a workflow sets no workflow-level permissions, or any workflow or job
+//   k) a heavy job (in none of the lists) has not exactly the job-level group
+//      HEAVY_RUNNER_GROUP with queue: max, which lets the heavy jobs of one
+//      branch run one after the other; a matrix of a heavy job has not
+//      max-parallel 1; or a job that calls a reusable workflow has a group
+//      (it would hold the group its called jobs wait for);
+//   l) a workflow sets no workflow-level permissions, or any workflow or job
 //      other than the release gate's gate and verdict jobs may write check
 //      runs (checks: write or write-all): the check runs "release gate" and
 //      "release gate / <item>" are written only by them; in the release gate,
@@ -96,6 +101,8 @@ const HEAVY_CANCELLERS = {};
 const HEAVY_KEY =
   "${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(fromJSON('[\"develop\",\"staging\",\"main\"]'), github.head_ref)) && format('pr:{0}', github.event.pull_request.number) || github.head_ref || github.ref_name }}";
 const HEAVY_GROUP = new RegExp(`^heavy-[a-z0-9][a-z0-9-]*-${HEAVY_KEY.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+// The job-level group of every heavy job: at most one runner per branch.
+const HEAVY_RUNNER_GROUP = 'heavy-runner-${{ github.head_ref || github.ref_name }}';
 // Control workflows run no build and no test of the change.
 const CONTROL = new Set([
   'release-source-branch.yml:release-source',
@@ -113,10 +120,19 @@ const CONTROL_STEPS = {
     // git and scripts/release-ancestry.sh only (#58), no build or test
     'Require one merge base with the base branch',
     'Reject staging commits that are not on develop',
+    // reads two kinds of files of the head and measures nothing
+    'Require a current response time of every endpoint',
+    // reads files of the head and starts no test
+    'Require a current result of every heavy test run',
   ],
   'auto-release-pr.yaml:create-release-pr': ['Checkout', 'Open the missing release pull requests'],
 };
 const CONTROL_ACTIONS = ['actions/checkout'];
+// The node commands of a control job: scripts without a dependency that
+// build and test nothing. Each counts only as the whole last line of its step.
+const CONTROL_COMMANDS = {
+  'release-source-branch.yml:release-source': /\nnode scripts\/(response-times|heavy-runs)\/check\.js\n?$/,
+};
 const BUILD_OR_TEST_COMMAND = /(^|[\s;&|(`$])(npm|npx|node|yarn|pnpm|make|docker|docker-compose)(\s|$)|bash\s+(\.\/)?test\//m;
 const BROWSER_OR_SERVICE =
   /playwright\s+(install|test)|puppeteer|browser-actions\/|cypress|systemctl\s+start|\bservice\s+\S+\s+start\b|pg_ctl/i;
@@ -443,7 +459,7 @@ const RELEASE_FAIL_CLOSED = new Set(['release-source-branch.yml:release-source']
 // while the gate is pending). Every trigger judges one pull request in the
 // group of its number. No job carries a check name of the gate (a skipped job
 // of that name would count as passed), no other job may write check runs
-// (rule k), and no workflow name, job name or check name carries "A38" (rule
+// (rule l), and no workflow name, job name or check name carries "A38" (rule
 // f).
 const RELEASE_GATE_FILE = 'release-gate-main.yml';
 const RELEASE_GATE = `${RELEASE_GATE_FILE}:release-gate`;
@@ -549,7 +565,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 const FILE_PINS = {
   'release-gate-main.yml': '7aa47309bf6e278db198bbdb4ad3b822b2f087556bc2851a4632b8670c54d4c3',
   'cancel-light-test.yml': '76a267e55f8d764bfe918f542c7143f0b6d413030a43dc03845fc373610dcedf',
-  'release-source-branch.yml': '44e2391aa67fca539fb7d0f5e771a65273f118b9b50fb9b95b2128fd2d9ec068',
+  'release-source-branch.yml': '694cf875f363b5c7f8c42b2ae51c3f4d82dfec335f1797394669f40ec283eb6b',
 };
 const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
 // A condition value as written: without ${{ it is an expression; with ${{ it
@@ -670,6 +686,19 @@ function check(dir) {
       }
     }
 
+    // k) at most one heavy job at a time per branch
+    for (const [job, body] of Object.entries(jobs)) {
+      const key = `${file}:${job}`;
+      if (kindOf(key) !== null) continue;
+      const { concurrency, strategy } = body;
+      if (body.uses !== undefined) {
+        if (concurrency !== undefined) fail('k', `${key} calls a reusable workflow and must not have a concurrency group (its called jobs would wait for it)`);
+      } else if (concurrency?.group !== HEAVY_RUNNER_GROUP || concurrency.queue !== 'max' || Object.keys(concurrency).length !== 2) {
+        fail('k', `${key}: the job concurrency must be exactly group ${HEAVY_RUNNER_GROUP} with queue: max`);
+      }
+      if (strategy?.matrix !== undefined && strategy['max-parallel'] !== 1) fail('k', `${key}: the matrix must have max-parallel: 1`);
+    }
+
     // b) services, containers, Docker, browsers, workflow starts
     for (const [job, body] of Object.entries(jobs)) {
       const key = `${file}:${job}`;
@@ -782,7 +811,8 @@ function check(dir) {
       }
       if (body.uses) fail('b', `${key} is control but calls the reusable workflow ${body.uses}`);
       for (const step of steps) {
-        if (step.run !== undefined && BUILD_OR_TEST_COMMAND.test(String(step.run))) {
+        const run = String(step.run ?? '').replace(CONTROL_COMMANDS[key] ?? '', '');
+        if (BUILD_OR_TEST_COMMAND.test(run)) {
           fail('b', `${key} is control but builds or tests (${step.name ?? step.run})`);
         }
         if (step.uses !== undefined && !CONTROL_ACTIONS.some((a) => String(step.uses).startsWith(`${a}@`))) {
@@ -909,16 +939,16 @@ function check(dir) {
     }
     // k) workflow-level permissions everywhere; only the release gate job
     //    writes check runs
-    if (workflow.permissions === undefined) fail('k', `${file} sets no workflow-level permissions (the repository default could grant checks: write)`);
+    if (workflow.permissions === undefined) fail('l', `${file} sets no workflow-level permissions (the repository default could grant checks: write)`);
     const grants = [[`${file} (workflow)`, workflow.permissions, false], ...Object.entries(jobs).map(([job, body]) => [`${file}:${job}`, body.permissions, RELEASE_GATE_JOBS.has(`${file}:${job}`)])];
     for (const [where, permissions, allowed] of grants) {
       if (permissions === undefined) continue;
       const writesChecks = typeof permissions === 'string' ? /write/i.test(permissions) : String(permissions?.checks ?? '').toLowerCase() === 'write';
-      if (writesChecks && !allowed) fail('k',`${where} may write check runs; only ${RELEASE_GATE} and ${RELEASE_VERDICT} write the check runs of the release gate`);
+      if (writesChecks && !allowed) fail('l',`${where} may write check runs; only ${RELEASE_GATE} and ${RELEASE_VERDICT} write the check runs of the release gate`);
       // in the release gate, only the verdict job may write Actions (to
       // cancel its own run)
       const writesActions = typeof permissions === 'string' ? /write/i.test(permissions) : String(permissions?.actions ?? '').toLowerCase() === 'write';
-      if (file === RELEASE_GATE_FILE && writesActions && where !== RELEASE_VERDICT) fail('k', `${where} may write Actions; in the release gate only ${RELEASE_VERDICT} may (to cancel its own run)`);
+      if (file === RELEASE_GATE_FILE && writesActions && where !== RELEASE_VERDICT) fail('l', `${where} may write Actions; in the release gate only ${RELEASE_VERDICT} may (to cancel its own run)`);
     }
 
     // b) exact permissions of the light workflow and its canceller
@@ -1321,15 +1351,15 @@ const MUTATIONS = [
   { id: 'cond-rg-dispatch-any-branch', file: RELEASE_GATE_FILE, from: "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", to: "contains(github.ref, github.event.repository.default_branch)", cond: true },
   { id: 'rg-recorders-from-file', file: RELEASE_GATE_FILE, from: '          RECORDERS: ${{ vars.A38_RELEASE_RECORDERS }}\n', to: '          RECORDERS: ${{ github.event.repository.default_branch }}\n', rule: 'b' },
   { id: 'rg-no-queue', file: RELEASE_GATE_FILE, from: '    concurrency:\n      group:', to: '    xconcurrency:\n      group:', rule: 'd' },
-  { id: 'rg-workflow-permissions', file: RELEASE_GATE_FILE, from: '\npermissions: {}\n', to: '\npermissions:\n  checks: write\n', rule: 'k' },
+  { id: 'rg-workflow-permissions', file: RELEASE_GATE_FILE, from: '\npermissions: {}\n', to: '\npermissions:\n  checks: write\n', rule: 'l' },
   { id: 'rg-job-write-all', file: RELEASE_GATE_FILE, from: '    permissions:\n      checks: write\n', to: '    permissions:\n      actions: write\n      checks: write\n', rule: 'b' },
   { id: 'rg-starts-workflow', file: RELEASE_GATE_FILE, script: true, from: '          case "$PR" in', to: '          gh workflow run full-stack-e2e.yml --repo DFXswiss/app\n          case "$PR" in', rule: 'b' },
   { id: 'rg-checkout', file: RELEASE_GATE_FILE, from: '    steps:\n', to: '    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n', rule: 'b' },
   { id: 'rg-env-repo', file: RELEASE_GATE_FILE, from: '          E2E_REPO: DFXswiss/app\n', to: '          E2E_REPO: someone/app\n', rule: 'b' },
   { id: 'rg-text-changed', file: RELEASE_GATE_FILE, script: true, from: '[ "$head" = "$head_sha" ] || continue', to: 'true', rule: 'i' },
-  { id: 'checks-write-elsewhere', file: 'auto-release-pr.yaml', from: 'permissions:\n', to: 'permissions:\n  checks: write\n', rule: 'k' },
-  { id: 'checks-write-all-elsewhere', file: 'front-api-dev.yaml', from: 'jobs:\n  build-and-push:\n', to: 'jobs:\n  build-and-push:\n    permissions: write-all\n', rule: 'k' },
-  { id: 'no-workflow-permissions', file: 'auto-release-pr.yaml', from: 'permissions:\n', to: 'xpermissions:\n', rule: 'k' },
+  { id: 'checks-write-elsewhere', file: 'auto-release-pr.yaml', from: 'permissions:\n', to: 'permissions:\n  checks: write\n', rule: 'l' },
+  { id: 'checks-write-all-elsewhere', file: 'front-api-dev.yaml', from: 'jobs:\n  build-and-push:\n', to: 'jobs:\n  build-and-push:\n    permissions: write-all\n', rule: 'l' },
+  { id: 'no-workflow-permissions', file: 'auto-release-pr.yaml', from: 'permissions:\n', to: 'xpermissions:\n', rule: 'l' },
   { id: 'control-extra-step', file: 'auto-release-pr.yaml', from: '      - name: Open the missing release pull requests\n', to: '      - name: Extra\n        run: echo\n\n      - name: Open the missing release pull requests\n', rule: 'b' },
   // j) the retired gate and guard stay gone; nothing follows them; the light workflow keeps its input head
   { id: 'retired-gate-back', file: 'ci-after-review-1.yml', add: 'name: ci after review 1\non:\n  workflow_dispatch:\njobs: {}\n', rule: 'j' },
@@ -1339,6 +1369,16 @@ const MUTATIONS = [
   { id: 'follows-event', file: 'auto-release-pr.yaml', from: 'on:\n', to: "on:\n  workflow_run:\n    workflows: ['A38 PR Event']\n    types: [completed]\n", rule: 'j' },
   { id: 'follows-gate', file: 'auto-release-pr.yaml', from: 'on:\n', to: "on:\n  workflow_run:\n    workflows: ['ci after review 1']\n    types: [completed]\n", rule: 'j' },
   { id: 'light-head-input-renamed', file: 'test.yml', from: '      head:\n', to: '      sha:\n', rule: 'j' },
+  // k) at most one heavy job at a time per branch
+  { id: 'heavy-runner-no-group', file: 'db-routes-pg.yml', from: `    concurrency:\n      group: ${HEAVY_RUNNER_GROUP}\n      queue: max\n`, to: '', rule: 'k' },
+  { id: 'heavy-runner-other-group', file: 'db-routes-pg.yml', from: 'group: heavy-runner-', to: 'group: heavy-db-', rule: 'k' },
+  { id: 'heavy-runner-no-queue', file: 'db-routes-pg.yml', from: '      queue: max\n', to: '', rule: 'k' },
+  { id: 'heavy-runner-queue-single', file: 'db-routes-pg.yml', from: 'queue: max', to: 'queue: single', rule: 'k' },
+  { id: 'heavy-runner-cancels', file: 'db-routes-pg.yml', from: '      queue: max\n', to: '      queue: max\n      cancel-in-progress: true\n', rule: 'k' },
+  { id: 'heavy-matrix-parallel', file: 'db-routes-pg.yml', from: '    timeout-minutes: 5\n', to: '    timeout-minutes: 5\n    strategy:\n      matrix:\n        part: [1, 2]\n', rule: 'k' },
+  { id: 'heavy-matrix-one-at-a-time', file: 'db-routes-pg.yml', from: '    timeout-minutes: 5\n', to: '    timeout-minutes: 5\n    strategy:\n      max-parallel: 1\n      matrix:\n        part: [1, 2]\n', allowed: true },
+  { id: 'heavy-second-suite-no-group', file: 'heavy-second.yml', add: 'name: heavy second\non:\n  workflow_dispatch:\njobs:\n  second:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n', rule: 'k' },
+  { id: 'heavy-caller-group', file: 'heavy-caller.yml', add: `name: heavy caller\non:\n  workflow_dispatch:\njobs:\n  call:\n    uses: ./.github/workflows/db-routes-pg.yml\n    concurrency:\n      group: ${HEAVY_RUNNER_GROUP}\n      queue: max\n`, rule: 'k' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1750,7 +1790,7 @@ const HEAVY_KEY_CASES = [
 ].map(([name, context, expected]) => ({ name, context, expected }));
 
 function heavyWorkflows(suiteKey, cancellerKey, { suiteCancels = true, cancellerCancels = true } = {}) {
-  const suite = `name: heavy e2e\non:\n  workflow_dispatch:\npermissions:\n  contents: read\nconcurrency:\n  group: >-\n    heavy-e2e-${suiteKey}\n  cancel-in-progress: ${suiteCancels}\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - run: echo e2e\n`;
+  const suite = `name: heavy e2e\non:\n  workflow_dispatch:\npermissions:\n  contents: read\nconcurrency:\n  group: >-\n    heavy-e2e-${suiteKey}\n  cancel-in-progress: ${suiteCancels}\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    concurrency:\n      group: ${HEAVY_RUNNER_GROUP}\n      queue: max\n    steps:\n      - run: echo e2e\n`;
   const canceller = `name: cancel older heavy e2e run\non:\n  push:\n    branches-ignore: [develop, staging, main]\n  pull_request:\n    types: [closed]\npermissions: {}\nconcurrency:\n  group: >-\n    heavy-e2e-${cancellerKey}\n  cancel-in-progress: ${cancellerCancels}\njobs:\n  cancel:\n    name: cancel older heavy e2e run\n    if: false\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - name: Nothing to run\n        run: 'true'\n`;
   return { 'heavy-e2e.yml': suite, 'cancel-heavy-e2e.yml': canceller };
 }

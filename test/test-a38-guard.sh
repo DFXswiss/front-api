@@ -15,6 +15,7 @@
 #   hosted runners, job time limits, pinned actions    ci_workflows
 #   CI start rule: light, control, deploy, groups      ci_start_rule
 #   docs/ci-workflows.md matches every workflow file   ci_workflow_table
+#   heavy tests, their runs and docs/test-results.csv  heavy_runs
 #   docs, workflows, tests name no private repository public_hygiene
 #   every test/test-*.sh runs in CI, npm, A38, docs    suite_wiring
 #   every declared arm has a fail labelled with it     arms_asserted
@@ -224,6 +225,12 @@ node "$repo_root/test/ci-start-rule.test.js" || fail "ci_start_rule: node test/c
 # ci_workflow_table: docs/ci-workflows.md lists every workflow with its
 # automatic starts per branch and its measured mean (test/ci-workflows.js).
 node "$repo_root/test/ci-workflows.test.js" || fail "ci_workflow_table: node test/ci-workflows.test.js failed"
+# heavy_runs: every heavy test belongs to exactly one run of
+# test/heavy-runs.json, docs/test-results.csv has one row per run, and a run
+# prepares, removes and reports what is its own (scripts/heavy-runs/).
+node --test "$repo_root"/scripts/heavy-runs/*.test.js || fail "heavy_runs: the tests of scripts/heavy-runs failed"
+# The CI job test compares what a pull request touches.
+grep -qE '^ +node scripts/heavy-runs/check\.js --base origin/develop$' "$repo_root/.github/workflows/test.yml" || fail "heavy_runs: test.yml must run check.js --base"
 # release_gate_main: stage 3 of the A38 test and review protocol
 # (CONTRIBUTING.md, Test and review protocol). The gate's step runs against a
 # fake gh in every case, and each of its conditions removed alone makes the
@@ -483,6 +490,11 @@ fi
 # organisation that has only private repositories, and of bare repository
 # names used in review references; so this check names none of them in clear
 # text. Add the hash of a new private repository here.
+# The one exception is the section of CONTRIBUTING.md on internal content,
+# found by the hash of its heading line: the owner allows exactly that section
+# to name one private repository. In its lines, up to the next heading, only
+# that repository (also by hash) is not a finding; every other check stays. A
+# second section with that heading is a finding.
 private_names=$(cd "$repo_root" && node -e '
   const fs = require("fs");
   const path = require("path");
@@ -519,18 +531,32 @@ private_names=$(cd "$repo_root" && node -e '
   walk(".github");
   walk("docs");
   walk("test");
+  // the heading line of the one allowed section, and the one private
+  // repository that section may name, compared by hash
+  const allowedHeading = "d82e7609cc929b92309c913760f39a41474fa3dfe9d1ea0ff5329b0e008977aa";
+  const allowedRepo = "524c92fed80e9a34276dd4508e3777910a82336e03978929a2207362f3fc9ffb";
   const out = [];
   for (const f of files) {
     if (!fs.existsSync(f)) continue;
     const lines = fs.readFileSync(f, "utf8").split("\n");
+    let inAllowed = false;
+    let allowedSeen = 0;
     lines.forEach((line, i) => {
+      if (/^#/.test(line)) inAllowed = false;
+      if (f === "CONTRIBUTING.md" && sha(line) === allowedHeading) {
+        allowedSeen += 1;
+        if (allowedSeen > 1) out.push(`${f}:${i + 1}`);
+        else inAllowed = true;
+      }
+      // inside the allowed section only the allowed repository is skipped
+      const isPrivate = (h) => hashes.has(h) && !(inAllowed && h === allowedRepo);
       // every word, and every pair of words joined by one slash (owner/name,
       // also inside a URL such as github.com/<owner>/<name>.git)
       const words = [...line.matchAll(/[A-Za-z0-9_.-]+/g)].map((m) => ({ text: m[0].replace(/\.git$/, "").replace(/[.]+$/, ""), start: m.index, end: m.index + m[0].length }));
       words.forEach((w, k) => {
-        if (hashes.has(sha(w.text))) out.push(`${f}:${i + 1}`);
+        if (isPrivate(sha(w.text))) out.push(`${f}:${i + 1}`);
         const next = words[k + 1];
-        if (next && line[w.end] === "/" && next.start === w.end + 1 && hashes.has(sha(`${w.text}/${next.text}`))) out.push(`${f}:${i + 1}`);
+        if (next && line[w.end] === "/" && next.start === w.end + 1 && isPrivate(sha(`${w.text}/${next.text}`))) out.push(`${f}:${i + 1}`);
       });
       // a bare private repository name in a review or repository reference:
       // the word before such a noun, compared by hash

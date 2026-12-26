@@ -2,6 +2,27 @@
 
 **Wait-endpoint exception:** API endpoints whose purpose is to wait for an event or status change (including long polling) are exempt from the 100ms response deadline. Their HTTP request may remain open for that wait; it must not be cut off at 100ms or fail review or CI solely because of that duration. This exception applies to the response-deadline rules throughout this document. Every individual wait request must be logged with its actual waiting duration; the response-deadline exception does not remove this documentation duty. All other quality requirements remain applicable. It does not permit forwarding a known endpoint. This is a rule clarification; implementing wait endpoints is separate work.
 
+## Affected tests and response times
+
+The rule is defined once, in DFXswiss/agent:
+[What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+Here it means:
+
+- The list of the endpoints is `docs/response-times.csv`.
+  `node scripts/response-times/check.js` names the rows that are due for a
+  release, with `--base origin/develop` those of a change; the light check
+  `test` runs the latter and `Release source branch` the former.
+- `node scripts/response-times/measure.js ['<endpoint>' ... | --base <commit>]`
+  measures them after `npm run build`. The rows `ANY ...` go to a local
+  upstream that answers at once, so their time holds only the route and the
+  forwarding.
+- For a release a value may also come from the log of staging or Production:
+  `node scripts/response-times/update.js <log>`.
+- The rule also says when a row may be ignored until a time (its last column
+  `ignored_until`). Set and end it with
+  `node scripts/response-times/update.js --ignore '<endpoint>' 2027-01-10T00:00:00Z`
+  and `--unignore '<endpoint>'`.
+
 ## Deviating From These Rules
 
 These guidelines are binding. A pull request that knowingly does not meet one of
@@ -29,7 +50,7 @@ first (it installs `c8` and `typescript`); `npm start` and the scripts that
 need `dist/` build it. Where this file says `server.js` behaviour, it means the
 behaviour of the process in `src/`.
 
-The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
+The 100% coverage gate applies to all production TypeScript in `src/`. c8 measures the compiled `dist/**/*.js` and reports it against `src/` through the source maps. The `scripts/` directory contains local start helpers, the script that renews `docs/response-times.csv` (its tests run in `bash test/test-offered-routes.sh`) and the scripts that start one heavy test run and enter its result (their tests run in `bash test/test-a38-guard.sh`) and is not copied into the Docker image, so c8 excludes `scripts/**`. The root gate also excludes `packages/**`: packages/core has its own 100% gate on its TypeScript sources (`packages/core/.c8rc.json`, run by `test/core-suite.sh` inside `bash test/test-server.sh`), and it is not copied into the Docker image either. Production code in `src/` must not be excluded, and production code must not be listed in `--exclude`.
 
 The complete c8 exclude list is:
 
@@ -44,7 +65,10 @@ of the database routes, `test/shadow/compare-master-data.js`): like
 The required suite is the GitHub Actions job `test`. It runs `npm ci`, then
 `bash test/test-server.sh` (behaviour pins **and** the 100% coverage gate),
 `bash test/test-offered-routes.sh` (usage catalog vs the served-path
-allowlist), `bash test/test-release-source-branch.sh`,
+allowlist, and the tests of `scripts/response-times/`, which also fail when
+`docs/response-times.csv` lacks an endpoint of the code), the checks of the
+response times and the heavy test runs a pull request touches ("Affected tests
+and response times"), `bash test/test-release-source-branch.sh`,
 `bash test/test-release-ancestry.sh` (the cases of
 `scripts/release-ancestry.sh` on synthetic histories),
 `bash test/test-auto-release-pr.sh`, `bash test/test-a38-guard.sh`, and
@@ -54,7 +78,7 @@ every other job that starts by itself has a limit under 10 minutes. This reposit
 the product runs on demand in the public app repository (its CONTRIBUTING.md,
 "Tests on demand"), with this repository's head of a branch or a pull request
 as override.
-Employees are not required to run it locally; those seven commands are the
+Employees are not required to run it locally; those seven commands and those two checks are the
 local equivalent (`npm ci` first if `c8` or `yaml` is missing; `jq` is needed
 by the CI start rule test). A pull request runs `test` only after the Review 1
 record of its head; see "CI start rule" below. No label starts a heavy suite; there is no
@@ -84,12 +108,24 @@ The light job `test` starts no service (CI start rule), so its
 heavy suite `db routes pg` (`.github/workflows/db-routes-pg.yml`, only
 `workflow_dispatch`) starts a `postgres:17` service, sets `TEST_SQL_HOST` and
 the other `TEST_SQL_*` variables and runs `bash test/test-server.sh`, which
-then also runs that test against a real Postgres; start it by hand with
-`gh workflow run db-routes-pg.yml --ref <branch>` before a change of the
-database routes is merged. For a local run start a throw-away
-Postgres, for example
-`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17`, and
-set `TEST_SQL_HOST=127.0.0.1 TEST_SQL_PASSWORD=postgres`.
+then also runs that test against a real Postgres.
+
+For the heavy test runs the rule stands in
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+Only here:
+
+- List: `docs/test-results.csv`. Definition of the runs: `test/heavy-runs.json`;
+  the arm `heavy_runs` of `test/test-a38-guard.sh` fails when a heavy test
+  belongs to no run or a file of `src/` to no topic and is not `central`.
+- Start: `node scripts/heavy-runs/run.js 'db routes pg'`. It needs
+  `npm ci` and Docker. Enter the result:
+  `node scripts/heavy-runs/enter.js <log>`.
+- Check: `node scripts/heavy-runs/check.js` names the runs that are due for a
+  release, with `--base origin/develop` those of a change; the light check
+  `test` runs the latter and `Release source branch` the former.
+- Ignore a row until a time:
+  `node scripts/heavy-runs/enter.js --ignore '<name>' 2027-01-10T00:00:00Z`,
+  and end it with `--unignore '<name>'`.
 
 Every production TypeScript file must stay at **100% statement, branch,
 function and line coverage**. CI enforces this with `c8 --check-coverage`
@@ -238,8 +274,8 @@ Each workflow and its decision:
 
 Light checks of this repository:
 
-- `test` (`.github/workflows/test.yml`): `npm ci` and the seven bash commands
-  above, the unit and pin tests of `server.js` with its c8 coverage gate, no
+- `test` (`.github/workflows/test.yml`): `npm ci`, the seven bash commands
+  and the checks of the touched response times and heavy test runs above, the unit and pin tests of `server.js` with its c8 coverage gate, no
   service container, database, browser or Docker build. It has a limit of 3
   minutes and takes about 1 to 1.5 minutes.
 
@@ -249,7 +285,7 @@ database routes (`test/db-routes.pg.test.js`), only by hand. The full-stack E2E 
 by hand in the public app repository (its CONTRIBUTING.md, "Tests on
 demand"). A new heavy suite is a workflow with `on: workflow_dispatch` (and
 `workflow_call` if another manual workflow reuses it) only. A suite without a
-canceller, like `db routes pg`, may keep its own group
+canceller, like `db routes pg`, may keep its own workflow group
 `${{ github.workflow }}-${{ github.ref }}`, so only a newer manual run on the
 same ref cancels it. A suite that a push or the close of a pull request should
 cancel gets a runner-free canceller like `cancel-light-test.yml` (push with
@@ -280,6 +316,23 @@ not in `CANCELLERS`, which maps the cancellers of the light workflows to their
 light group. A suite is started with
 `gh workflow run <file> --ref <branch>` or in Actions → the workflow → Run
 workflow.
+
+Next to the workflow group, every job of a heavy workflow that takes a runner
+has the same job-level group, so the heavy jobs of one branch run one after
+the other, whichever suite they belong to:
+
+```yaml
+concurrency:
+  group: heavy-runner-${{ github.head_ref || github.ref_name }}
+  queue: max
+```
+
+`queue: max` lets the jobs wait in order; the default keeps only one waiting
+job and cancels the older one. `cancel-in-progress` is not set there. A matrix
+of a heavy job has `max-parallel: 1`. A job that calls a reusable workflow
+(`uses:`) has no group of its own, because it would hold the group its called
+jobs wait for; for the same reason no heavy job waits for another run of the
+group, and no suite is named `runner`.
 
 The workflows follow one pattern. A light workflow triggers on `push` to
 exactly `develop`, `staging` and `main`, on `workflow_dispatch` with the
@@ -351,7 +404,10 @@ names); an unlisted workflow may start only by hand, and no workflow may use
 `pull_request_review`. It refuses the retired workflows of the old
 in-repository gate and guard (`ci-after-review-1.yml`, `a38-guard.yml`,
 `a38-pr-event.yml`) and any `workflow_run` that names `dfx pr guard`,
-`a38 pr event` or `ci after review 1`. It pins `release gate`
+`a38 pr event` or `ci after review 1`. It refuses a heavy job without the
+shared group `heavy-runner-<branch>` with `queue: max`, a matrix of a heavy job
+without `max-parallel: 1`, and a group on a job that calls a reusable workflow.
+It pins `release gate`
 (`release-gate-main.yml`) exactly: its triggers, job conditions, permissions,
 step env and per-pull-request queue; every workflow sets workflow-level
 permissions, and only the release gate's gate and verdict jobs may write
@@ -496,6 +552,9 @@ Third-party actions carry their tag as a comment. Arm `ci_workflows` of
   check also rejects forks even if the branch has the expected name, and a
   release into `main` whose `staging` head carries a non-merge commit that is
   neither on `main` nor on `develop`.
+- The same check judges `docs/response-times.csv` and `docs/test-results.csv`
+  for a release into `main` ("Affected tests and response times"). It judges the moment it runs, so
+  whoever merges re-runs an old run.
 - The same check runs `scripts/release-ancestry.sh` on both release pull
   requests: head and base must have exactly one merge base, and a release into
   `main` fails when `main` has a commit outside the `staging` head that is no
@@ -1192,12 +1251,19 @@ PR bodies, or PR comments. Phrase generically ("the deployment environment",
 "the infrastructure config"). Functional workflow values such as `runs-on`
 labels are allowed; descriptive hostnames are not.
 
+## Internal content belongs in DFXswiss/intern
+
+Internal work plans, roadmaps, audits and similar are documented only in the private repository [DFXswiss/intern](https://github.com/DFXswiss/intern). This repository contains only what belongs to it and describes only the current state, without history, plans or to-dos.
+
+This section is the single allowed mention of a private repository in this repository.
+
 ## Testing
 
-Pin tests live under `test/`. A failure mode is tested at the lowest layer that
-can express it (here: the Node helper and/or grep pins, not a production HTTP
-round-trip). A behaviour change without a new or updated pin is incomplete even
-if CI is green.
+Pin tests live under `test/`; the tests of `scripts/response-times/` stand
+beside that script and run from `test/test-offered-routes.sh`. A failure mode is
+tested at the lowest layer that can express it (here: the Node helper and/or
+grep pins, not a production HTTP round-trip). A behaviour change without a new
+or updated pin is incomplete even if CI is green.
 
 There is no production code in this repository that may ship below 100%
 coverage. The coverage gate is the CI job, not a review courtesy.

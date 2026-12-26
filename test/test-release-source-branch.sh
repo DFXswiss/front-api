@@ -13,6 +13,8 @@
 #   branch compared (HEAD_REF vs expected)           head_check
 #   staging extra commits rejected on main release   staging_extra
 #   one merge base (scripts/release-ancestry.sh)     ancestry
+#   response times checked on main release only      response_times
+#   heavy test runs checked on main release only     heavy_runs
 #   mismatch exits 1                                 fail_closed
 #   runs-on ubuntu-latest                            runner
 #   no YAML if: key (skipped required check = pass)  no_skip_if
@@ -70,6 +72,33 @@ ancestry_line=$(grep -n 'name: Require one merge base with the base branch' "$wf
 if [ "$head_line" -ge "$checkout_line" ] || [ "$checkout_line" -ge "$ancestry_line" ]; then
   fail "ancestry: step order must be head check, checkout, ancestry"
 fi
+# current_step <name>: the shell of the step.
+current_step() {
+  awk -v name="      - name: $1" '
+  $0 == name { step = 1; next }
+  /^      [-#]/ { step = inside = 0 }
+  step && /^        run: \|$/ { inside = 1; next }
+  inside { sub(/^          /, ""); print }
+' "$wf"
+}
+# The step's shell with a stand-in for node: it runs the check for main only and
+# fails with it. Prints what is wrong with the step.
+current_gate() {
+  local script=$1 step
+  step=$(current_step "$2")
+  [ -n "$step" ] || { echo "step missing"; return; }
+  gate() {
+    BASE_REF=$1 CHECK=$2 SCRIPT=$script bash -c 'node() { [ "$*" = "$SCRIPT" ] && return "$CHECK"; return 9; }; '"$step" >/dev/null 2>&1
+  }
+  gate staging 1 || echo "a release into staging must not be checked"
+  gate main 0 || echo "a passed check must pass"
+  if gate main 1; then echo "a red check must fail"; fi
+  if gate main 2; then echo "a check that could not judge must fail"; fi
+}
+problems=$(current_gate scripts/response-times/check.js 'Require a current response time of every endpoint')
+[ -z "$problems" ] || fail "response_times: $problems"
+problems=$(current_gate scripts/heavy-runs/check.js 'Require a current result of every heavy test run')
+[ -z "$problems" ] || fail "heavy_runs: $problems"
 if grep -E '^[[:space:]]+(- )?["'"'"']?if["'"'"']?[[:space:]]*:' "$wf"; then
   fail "no_skip_if: YAML if: key would skip a required check"
 fi
