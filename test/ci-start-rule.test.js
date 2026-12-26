@@ -937,7 +937,7 @@ function check(dir) {
         }
       }
     }
-    // k) workflow-level permissions everywhere; only the release gate job
+    // l) workflow-level permissions everywhere; only the release gate job
     //    writes check runs
     if (workflow.permissions === undefined) fail('l', `${file} sets no workflow-level permissions (the repository default could grant checks: write)`);
     const grants = [[`${file} (workflow)`, workflow.permissions, false], ...Object.entries(jobs).map(([job, body]) => [`${file}:${job}`, body.permissions, RELEASE_GATE_JOBS.has(`${file}:${job}`)])];

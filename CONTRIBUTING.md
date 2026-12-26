@@ -680,8 +680,7 @@ exactly its head:
    stack") otherwise, until a newer run decides;
 3. the release review: one review run of the diff between `main` and the
    head, posted on the release pull request without the A38 review marker
-   (so it is no Review 1 or Review 2 comment, and item 5 of the CI start rule
-   holds), naming the head and reporting no defect, with the release review
+   (so it is no review record, and item 5 of the CI start rule holds), naming the head and reporting no defect, with the release review
    record below;
 4. the Cloudflare security review of the range from the tip of `main` to the
    head, after the organization's internal security-audit procedure, posted
@@ -985,8 +984,8 @@ Limits of the gate:
 Where two rules meet (each kept):
 
 - Item 5 of the CI start rule (release pull requests get no review records)
-  and the release review: the release review carries no A38 review marker, so
-  it is no Review 1 or Review 2 comment for the Hub of agent.dfx.swiss.
+  and the release review: the release review is a comment, not a review
+  record given with `review.verdict`, so item 5 holds.
 
 ## PR description form
 
