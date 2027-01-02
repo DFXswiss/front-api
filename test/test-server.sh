@@ -169,11 +169,14 @@ grep -Fq 'const isHeldBack = isRetryable && isConnected && !isRepeatable;' "$for
 grep -Fq 'first = forward(false);' "$forward_ts" || fail "proxy_cancel_retry: the first attempt of every request takes a kept connection when there is one"
 grep -Fq 'retryTimer = setTimeout(() => sendAgain(false), waitMs);' "$forward_ts" || fail "proxy_cancel_retry: the attempts of the wait take the pool of the kept connections"
 [ "$(grep -Fc 'sendAgain(true);' "$forward_ts")" = "2" ] || fail "proxy_cancel_retry: only the resend of a listed read after a kept connection that closed and the resend after a connect that was given up take a new connection"
-grep -Fq 'isConnected = !socket.connecting;' "$forward_ts" || fail "proxy_cancel_retry: a kept connection that is used again counts as made"
+grep -Fxq '        isConnected = sent.reusedSocket || (!socket.connecting && !socket.destroyed);' "$forward_ts" || fail "proxy_cancel_retry: a kept connection that is used again counts as made, a socket whose connect failed in the connect call itself does not"
+if grep -Fq 'isConnected = !socket.connecting' "$forward_ts"; then
+  fail "proxy_cancel_retry: a socket that no longer connects is not for that a made connection"
+fi
 awk '/^        const onConnect = \(\): void => \{$/ { inside = 1; next } inside && /^        \};$/ { exit } inside && /^          isConnected = true;$/ { found = 1 } END { exit !found }' "$forward_ts" || fail "proxy_cancel_retry: a new connection counts as made from the connect event of its socket"
 # The forward leaves nothing on a connection of the backend: its one listener is
 # set only on a socket that still connects, and taken off when the attempt ends.
-awk '/^      p.on\(.socket., \(socket\) => \{$/,/^      \}\);$/' "$forward_ts" | awk '/^        if \(isConnected\) return;$/ { early = NR } /^        socket.once\(.connect., onConnect\);$/ { if (early && NR > early) found = 1 } END { exit !found }' || fail "proxy_cancel_retry: a kept connection, which is connected already, must get no listener for its connect"
+awk '/^      p.on\(.socket., \(socket\) => \{$/,/^      \}\);$/' "$forward_ts" | awk '/^        if \(!socket\.connecting\) return;$/ { early = NR } /^        socket.once\(.connect., onConnect\);$/ { if (early && NR > early) found = 1 } END { exit !found }' || fail "proxy_cancel_retry: a kept connection, which is connected already, must get no listener for its connect"
 grep -Fq "sent.once('close', () => socket.removeListener('connect', onConnect));" "$forward_ts" || fail "proxy_cancel_retry: an attempt that ends before its connect must leave no listener on its socket"
 [ "$(awk '/^  proxy\(/,/^  }$/' "$forward_ts" | grep -Ec 'socket\.(on|once|addListener|prependListener|prependOnceListener|setTimeout)\(')" = "1" ] || fail "proxy_cancel_retry: the forward sets one listener on a connection of the backend, the one for its connect, and no timer"
 # The bound on the connect of a bodyless read: one constant, set only on a
@@ -190,7 +193,7 @@ fi
 grep -Fq '...(isRetryable ? { autoSelectFamilyAttemptTimeout: BACKEND_CONNECT_ADDRESS_MS } : {}),' "$forward_ts" || fail "proxy_cancel_retry: only a bodyless read tries a second address within the bound"
 awk '/^        const giveUpConnect = \(\): void => \{$/ { inside = 1; next } inside && /^        \};$/ { exit } inside && /^          sent.destroy\(connectBoundError\(\)\);$/ { found = 1 } END { exit !found }' "$forward_ts" || fail "proxy_cancel_retry: an attempt that is given up at its connect must be destroyed, so a late connect is never used"
 grep -Fq 'const boundTimer = isRetryable ? setTimeout(giveUpConnect, BACKEND_CONNECT_BOUND_MS) : undefined;' "$forward_ts" || fail "proxy_cancel_retry: only a bodyless read gets the bound on its connect"
-awk '/^      p.on\(.socket., \(socket\) => \{$/,/^      \}\);$/' "$forward_ts" | awk '/^        if \(isConnected\) return;$/ { early = NR } /setTimeout\(giveUpConnect, / { if (early && NR > early) found = 1 } END { exit !found }' || fail "proxy_cancel_retry: a connection that is made already must get no bound"
+awk '/^      p.on\(.socket., \(socket\) => \{$/,/^      \}\);$/' "$forward_ts" | awk '/^        if \(!socket\.connecting\) return;$/ { early = NR } /setTimeout\(giveUpConnect, / { if (early && NR > early) found = 1 } END { exit !found }' || fail "proxy_cancel_retry: a connection that is made already must get no bound"
 [ "$(grep -Fc 'setTimeout(giveUpConnect, ' "$forward_ts")" = "1" ] || fail "proxy_cancel_retry: the bound is set at one place, on a socket that still connects"
 grep -Fq 'boundTimer?.unref();' "$forward_ts" || fail "proxy_cancel_retry: a bound on a connect must not keep the process alive"
 awk '/^        const onConnect = \(\): void => \{$/ { inside = 1; next } inside && /^        \};$/ { exit } inside && /^          clearTimeout\(boundTimer\);$/ { found = 1 } END { exit !found }' "$forward_ts" || fail "proxy_cancel_retry: the bound must be cleared when the connection is made, so a made connection is never cut"
@@ -304,6 +307,8 @@ for pinned in \
   "'an unlisted read is not sent again once its connection was made'" \
   "'an entry with an upper-case letter: the path as written is sent again, another spelling is not'" \
   "'an unlisted read is asked again while its connect fails'" \
+  "'a connect that fails in the connect call itself made no connection: an unlisted read is asked again'" \
+  "'a listed read whose connection is made and closed each time: how often it is sent in the default window'" \
   "'a kept connection closed while idle: only a listed read is sent once more'" \
   "'without the list no read is sent again once its connection was made'" \
   "'a kept connection that sent part of an answer: the read reaches the backend exactly once'" \

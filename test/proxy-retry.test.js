@@ -11,9 +11,11 @@
 // connection since the backend last answered anything, not from the arrival of
 // each request. Once its connection was made, a read is sent a second time
 // only when its path is on the list BACKEND_REPEATABLE_READS, and without
-// the list none is. Every read takes a kept connection when there is one; one
-// that the backend closed while it was idle is answered by one resend on a new
-// connection, listed or not. An
+// the list none is; an OPTIONS without a body is sent again like a listed read.
+// Every read takes a kept connection when there is one, listed or not. After
+// one that the backend closed while it was idle, only a listed read and an
+// OPTIONS are sent once more, at once, on a new connection; an unlisted GET or
+// HEAD gets the 503 and reaches the backend at most once. An
 // attempt of a bodyless read whose connection is not made within
 // BACKEND_CONNECT_BOUND_MS is given up and sent at once on another new
 // connection; a connection that was made is never cut by that bound. While
@@ -2096,6 +2098,155 @@ support.loadFrontApi().then(async (s)=>{
     if (errorLines.length !== 0) fail(label + ': must not log: ' + JSON.stringify(errorLines));
     assertNoneWaiting(label);
   });
+
+  // A connect can fail in the connect call itself, before anything is sent: a
+  // network that cannot be reached. The socket of such an attempt is no longer
+  // connecting when the request gets it, and destroyed, but it never connected.
+  // No connection was made and the backend got nothing, so also an unlisted
+  // read is asked again. The address is the broadcast address, to which the
+  // system makes no connection.
+  add('a connect that fails in the connect call itself made no connection: an unlisted read is asked again', async () => {
+    const NO_CONNECTION_TO = '255.255.255.255';
+    let requests = 0;
+    const back = http.createServer((req, res) => {
+      requests += 1;
+      res.writeHead(200, { 'content-type': 'application/json', 'x-backend': 'back' });
+      res.end(req.method === 'HEAD' ? undefined : '{"back":true}');
+    });
+    await listen(back, backendPort);
+    // The next `failing` connections of the forward go to that address;
+    // `stillConnecting` counts those whose connect did not fail in its call.
+    let failing = 0;
+    let stillConnecting = 0;
+    const createConnection = http.Agent.prototype.createConnection;
+    http.Agent.prototype.createConnection = function create(options, ...rest) {
+      if (Number(options.port) !== backendPort || failing === 0) return createConnection.call(this, options, ...rest);
+      failing -= 1;
+      const socket = createConnection.call(this, { ...options, host: NO_CONNECTION_TO, hostname: NO_CONNECTION_TO }, ...rest);
+      // The connect call runs in the tick before this one.
+      process.nextTick(() => {
+        if (socket.connecting) stillConnecting += 1;
+      });
+      return socket;
+    };
+    const assertFailedInItsCall = (label) => {
+      if (stillConnecting !== 0) fail(label + ': a connect to the broadcast address does not fail in the connect call on this system');
+    };
+    try {
+      for (const method of ['GET', 'HEAD']) {
+        const label = method + ' of an unlisted path, one connect that fails in the connect call, then answered';
+        clearErrors();
+        attemptTimes.length = 0;
+        requests = 0;
+        failing = 1;
+        onRetryTimer = retryAtOnce;
+        const got = await sendTo(port, UNLISTED, method);
+        onRetryTimer = waitForReal;
+        assertFailedInItsCall(label);
+        if (got.status !== 200 || got.headers['x-backend'] !== 'back') fail(label + ': must be asked again and answered, status ' + got.status + ' ' + got.body);
+        assertAttempts(attemptTimes, 2, label);
+        if (requests !== 1) fail(label + ': the backend must get it exactly once, got ' + requests);
+        if (errorLines.length !== 0) fail(label + ': must not log an error: ' + JSON.stringify(errorLines));
+        const record = await takeRecord(label);
+        if (record.row !== '200 WAITED /*') fail(label + ': it waited, its record names ' + record.row);
+        assertNoneWaiting(label);
+        backendAgent.destroy();
+      }
+      const label = 'GET of an unlisted path, every connect fails in the connect call';
+      clearErrors();
+      attemptTimes.length = 0;
+      requests = 0;
+      failing = Infinity;
+      const { got, waitedFor, requested } = await sendThroughOutage(label, 'GET', UNLISTED);
+      assertFailedInItsCall(label);
+      assertUnavailable(got, label);
+      if (waitedFor !== RETRY_WINDOW_MS) fail(label + ': must be asked again to the end of the window, waited ' + waitedFor);
+      assertAttempts(attemptTimes, requested.length + 1, label);
+      if (requests !== 0) fail(label + ': the backend must get nothing, got ' + requests);
+      assertOneErrorLine(label, /^proxy error GET \/v9\/made-up reused=false retry=true after=1200ms connect ENETUNREACH /);
+      assertNoneWaiting(label);
+    } finally {
+      http.Agent.prototype.createConnection = createConnection;
+      onRetryTimer = waitForReal;
+      await close(back);
+      backendAgent.destroy();
+      endOutage();
+    }
+  });
+
+  // How often one request is sent at most. A listed read whose connection is
+  // made and closed each time is sent on every attempt of the wait: the first
+  // one, one after each step of the backoff, and a last one at the end of the
+  // window. One that went out on a kept connection first is sent once more
+  // before that. The number follows from the backoff and the default window;
+  // README.md names it, and this case is red while the two differ.
+  add('a listed read whose connection is made and closed each time: how often it is sent in the default window', () =>
+    withDefaultWindow(async (windowMs) => {
+      const steps = [];
+      for (let left = windowMs; left > 0; left -= steps[steps.length - 1]) steps.push(Math.min(retryDelayMs(steps.length), left));
+      const inTheWait = steps.length + 1;
+      const readme = require('fs').readFileSync(require('path').join(__dirname, '..', 'README.md'), 'utf8').replace(/\s+/g, ' ');
+      const named = `**at most ${inTheWait + 1} times** for one request (${inTheWait} without a kept connection)`;
+      if (!readme.includes(named)) fail('README.md must name how often a listed read is sent at most in the default window: ' + named);
+
+      let requests = 0;
+      let keptAnswers = 0;
+      const closing = rawBackend((c) => {
+        requests += 1;
+        if (keptAnswers > 0) {
+          keptAnswers -= 1;
+          c.write(KEPT_ANSWER);
+          return;
+        }
+        c.destroy();
+      });
+      await listen(closing, backendPort);
+      try {
+        for (const [method, path] of [
+          ['GET', LISTED],
+          ['OPTIONS', UNLISTED],
+        ]) {
+          const label = method + ' ' + path + ', every connection made and closed, no kept connection';
+          backendAgent.destroy();
+          clearErrors();
+          attemptTimes.length = 0;
+          requests = 0;
+          const { got, waitedFor, requested } = await sendThroughOutage(label, method, path);
+          assertUnavailable(got, label);
+          if (waitedFor !== windowMs) fail(label + ': must be asked again to the end of the window, waited ' + waitedFor);
+          if (JSON.stringify(requested) !== JSON.stringify(steps)) fail(label + ': the steps of the wait must be ' + JSON.stringify(steps) + ', got ' + JSON.stringify(requested));
+          assertAttempts(attemptTimes, inTheWait, label);
+          if (requests !== inTheWait) fail(label + ': the backend must get it ' + inTheWait + ' times, got ' + requests);
+          assertNoneWaiting(label);
+        }
+
+        const label = 'GET ' + LISTED + ', a kept connection that closed first, then every connection made and closed';
+        backendAgent.destroy();
+        clearErrors();
+        keptAnswers = 1;
+        const first = await send(port, 'OPTIONS');
+        if (first.status !== 200) fail(label + ': the request that leaves a kept connection, status ' + first.status);
+        const idle = () => Object.values(backendAgent.freeSockets).flat();
+        if (!(await waitFor(() => idle().length === 1))) fail(label + ': one connection must be kept in the pool, kept ' + idle().length);
+        await sleep(20);
+        clearErrors();
+        attemptTimes.length = 0;
+        requests = 0;
+        const { got, waitedFor } = await sendThroughOutage(label, 'GET', LISTED);
+        assertUnavailable(got, label);
+        if (waitedFor !== windowMs) fail(label + ': must be asked again to the end of the window, waited ' + waitedFor);
+        assertAttempts(attemptTimes, inTheWait + 1, label);
+        if (requests !== inTheWait + 1) fail(label + ': the backend must get it ' + (inTheWait + 1) + ' times, got ' + requests);
+        assertOneErrorLine(label, new RegExp(`^proxy error GET /v1/other reused=false retry=true after=${windowMs}ms (socket hang up|read ECONNRESET)$`));
+        assertNoneWaiting(label);
+      } finally {
+        onRetryTimer = waitForReal;
+        await closeRaw(closing);
+        backendAgent.destroy();
+        endOutage();
+      }
+    }),
+  );
 
   // A kept connection the backend closed while it was idle fails the next
   // request on it, without any outage. Every bodyless read takes the kept

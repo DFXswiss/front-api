@@ -331,7 +331,8 @@ export class BackendForwardService {
       let answerBytes = (): number => 0;
       // Whether this attempt's connection was ever made: a kept connection that
       // is used again was, a new one is once its socket connects. An attempt
-      // that fails before it has a socket made none.
+      // that fails before it has a socket made none, and neither did one whose
+      // socket failed in the connect call itself.
       let isConnected = false;
       // The answers the backend had given when this attempt was sent: its
       // failure starts an outage only if none came since.
@@ -365,10 +366,15 @@ export class BackendForwardService {
       p.on('socket', (socket) => {
         const readBefore = socket.bytesRead;
         answerBytes = () => socket.bytesRead - readBefore;
-        isConnected = !socket.connecting;
+        // Made at this point: a kept connection that is used again, or a socket
+        // that is open already. Not a socket whose connect failed in the
+        // connect call itself (a network that cannot be reached): it is no
+        // longer connecting here, and destroyed, but it never connected.
+        isConnected = sent.reusedSocket || (!socket.connecting && !socket.destroyed);
         // A kept connection is connected already: a listener for its connect
         // would never run and would stay on it, one more with every request.
-        if (isConnected) return;
+        // A socket that failed already never connects either.
+        if (!socket.connecting) return;
         // A bodyless read whose connection is not made within the bound is
         // given up: the destroyed socket never connects, and nothing was
         // written on it. A request with a body gets no bound.

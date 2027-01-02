@@ -26,8 +26,9 @@
 // list is empty: no GET or HEAD is sent again once its connection was made. The list
 // allows a GET and a HEAD (LISTABLE_METHODS). An OPTIONS without a body is not
 // on it: it is sent again like a listed read on every path, whatever the list
-// holds (SENT_LIKE_LISTED_METHODS); the backend's answer to a preflight is
-// known to write nothing.
+// holds (SENT_LIKE_LISTED_METHODS). That is the rule of the method as this
+// process applies it (decided 2027-01-02): the method alone decides, so it
+// holds for every OPTIONS without a body, also for one that is no preflight.
 //
 // A request is compared as it was sent, and only a path that is plainly the
 // listed one is on the list: the list allows something, so a spelling that
