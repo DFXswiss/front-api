@@ -32,10 +32,8 @@ export function outboundTimeoutMs(raw: unknown): number {
 // arrival of each request (src/forward/backend-outage.service.ts): a request
 // that arrives 20 s into an outage waits for the 10 s that are left, and one
 // that arrives after the window gets the 503 after its one attempt. Any answer
-// of the backend ends the outage, and the next one has the whole window. A
-// restart is covered as before, because its gap is shorter than the window;
-// what no longer happens is that every request of a longer outage waits for a
-// window of its own.
+// of the backend ends the outage, and the next one has the whole window. No
+// request of a longer outage waits for a window of its own.
 // The value is this one constant: the maximum of the row `WAITED /*` in
 // docs/response-times.csv follows it (the window and the default maximum,
 // set with scripts/response-times/update.js --max; test/proxy-retry.test.js,
@@ -45,7 +43,7 @@ export function outboundTimeoutMs(raw: unknown): number {
 // gap of at most 25 s, and 5 s are reserve, so the default is 30 s. A gap is
 // the time from the last good answer before a restart to the first good answer
 // after it. A deployment whose restarts take longer sets
-// BACKEND_RETRY_WINDOW_MS. A longer gap ends in the 503 as before, and its
+// BACKEND_RETRY_WINDOW_MS. A longer gap ends in the 503, and its
 // request is recorded with its full time under `WAITED /*`.
 export const DEFAULT_BACKEND_RETRY_WINDOW_MS = 30000;
 

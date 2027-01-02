@@ -44,7 +44,7 @@ BACKEND_URL=http://127.0.0.1:4000 node dist/main.js
 
 Direct `node dist/main.js` continues to default `BIND` to `0.0.0.0`; the loopback bind default applies only to `npm start`.
 
-Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (the wait of a background read for the upstream; default 500, the default maximum response time, which it can only lower), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `BACKEND_RETRY_WINDOW_MS` (default: the constant `DEFAULT_BACKEND_RETRY_WINDOW_MS` of `src/config/config.ts`, where its value and derivation stand; how long a forwarded GET/HEAD/OPTIONS without a body is retried with a short backoff while the connection to `BACKEND_URL` fails before a first answer byte, whatever the failure of the connection is, before the usual `503` `backend-api unavailable`; the window is counted from the start of the outage, not from the arrival of each request, see Retry during an outage of the backend; an answer of the upstream HTTP backend, a request with a body and an answer that began are never sent again, at most 100 requests wait at the same time and one more gets the `503` at once; a request that waited this way logs its wait and is recorded under the row `WAITED /*`, see Response times; `0` turns the retry off), `BACKEND_REPEATABLE_READS` (default none; the paths of the forwarded reads that may be sent a second time after their connection was made and closed without an answer byte; a path that is not on it is never sent again then, and while the value is not set none is; see Retry during an outage of the backend), `SHUTDOWN_GRACE_MS` (default 5000; see Shutdown), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`, `FRONT_API_DB_ROUTES` (default none), `FRONT_API_DB_REFRESH_MS` (default 30000); see Database routes. `GIT_COMMIT` is set by the image build (build argument from the image workflows, the built commit); `/version` reports it as `commit` (`null` unless it is a full 40-hex commit), and the image carries it as the label `org.opencontainers.image.revision`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
+Optional: `PORT` (3000), `BIND` (`0.0.0.0`), `CACHE_TTL_MS` (default 300000), `CACHE_MAX`, `REQUEST_TIMEOUT_MS` (the wait of a background read for the upstream; default 500, the default maximum response time, which it can only lower), `UPSTREAM_CHECK_INTERVAL_MS` (default 10000), `UPSTREAM_STALE_MS` (default 30000), `BACKEND_RETRY_WINDOW_MS` (default: the constant `DEFAULT_BACKEND_RETRY_WINDOW_MS` of `src/config/config.ts`, where its value and derivation stand; how long a forwarded GET/HEAD/OPTIONS without a body is retried with a short backoff while the connection to `BACKEND_URL` fails before a first answer byte, whatever the failure of the connection is, before the usual `503` `backend-api unavailable`; the window is counted from the start of the outage, not from the arrival of each request, see Retry during an outage of the backend; an answer of the upstream HTTP backend, a request with a body and an answer that began are never sent again, at most 100 requests wait at the same time and one more gets the `503` at once; a request that waited this way logs its wait and is recorded under the row `WAITED /*`, see Response times; `0` turns the retry off), `BACKEND_REPEATABLE_READS` (default none; the paths of the forwarded reads that may be sent again after their connection was made and closed without an answer byte; a path that is not on it is never sent again then, and while the value is not set none is; see Retry during an outage of the backend), `SHUTDOWN_GRACE_MS` (default 5000; see Shutdown), `SQL_HOST` / `SQL_PORT` / `SQL_DB` / `SQL_USERNAME` / `SQL_PASSWORD` / `SQL_SSL`, `FRONT_API_DB_ROUTES` (default none), `FRONT_API_DB_REFRESH_MS` (default 30000); see Database routes. `GIT_COMMIT` is set by the image build (build argument from the image workflows, the built commit); `/version` reports it as `commit` (`null` unless it is a full 40-hex commit), and the image carries it as the label `org.opencontainers.image.revision`. `FRONT_API_EXIT_AFTER_BOOT=1` is for the coverage collection run only: the process exits shortly after listen.
 
 `FEATURE_ENV` (`loc`, `dev`, `stg`, `prd` or `test`) selects the versioned feature configuration in `config/features/` once at boot; any other set value stops the boot. While it is unset or empty, every feature is off and the boot logs one line saying so. Feature switches live only in those files; connection settings and secrets such as `BACKEND_URL`, `WALLET_API_URL` and `SQL_*` stay environment variables. The features are `dbMasterData` (Database routes) and `walletLoginMetrics` (Local answers); they are listed in `src/feature/features.ts` and their values per environment are in `config/features/`. `test` (`config/features/test.json`, every feature on) is the switch set for test harnesses such as E2E stacks only; it is never deployed, and the rule that Staging equals Production is unaffected. See [CONTRIBUTING.md](CONTRIBUTING.md), Development and release workflow.
 
@@ -98,8 +98,9 @@ not made, below).
   request that arrives 20 s into the outage waits at most 10 s. A request that arrives after the window makes its one
   attempt and gets the `503` at once.
 - Any answer of the backend to a forwarded request, also a 5xx, ends the outage; after it the whole window is back.
-- A restart of the backend is covered as before, because its gap is shorter than the window. What no longer happens
-  is that every request of a longer outage holds its client for a window of its own.
+- The default of the window is sized for a restart of the backend that leaves a gap of at most 25 s, and 5 s are
+  reserve (`DEFAULT_BACKEND_RETRY_WINDOW_MS` in `src/config/config.ts`). A longer gap ends in the `503`, and no
+  request of a longer outage holds its client for a window of its own.
 - One connection that hangs up while other requests are answered starts no outage that outlives them: the failure of
   an attempt that was sent before the last answer starts nothing, and neither does a kept connection that closed while
   it was idle or a client that left. A request never waits longer than the window from its own arrival.
@@ -116,8 +117,9 @@ attempt was made:
   what may be repeated, so a path that was forgotten and a path that is new are never repeated. The list decides for
   a GET and a HEAD; a HEAD counts as the GET of its path.
 - **An OPTIONS without a body has a rule of its own:** it is not on the list and is sent again like a listed read,
-  on every path and whatever the list holds, also while the value is missing: the backend's answer to a preflight is
-  known to write nothing. An OPTIONS with a body is a request with a body and is never sent again.
+  on every path and whatever the list holds, also while the value is missing. This is the rule of the method as this
+  process applies it (decided 2027-01-02): the method alone decides, so it holds for every OPTIONS without a body,
+  also for one that is no preflight. An OPTIONS with a body is a request with a body and is never sent again.
 - **An unlisted GET or HEAD is never sent a second time once its connection was made, also not on a kept connection.**
   Every read takes a kept connection to the backend when there is one, listed or not; none opens a connection of its
   own. A kept connection that the backend closed while it was idle fails the next request on it before any answer,
@@ -136,8 +138,12 @@ attempt was made:
 - What is left: a request that is on its way on a made connection in the moment the backend stops. Listed, or an
   OPTIONS without a body, it is sent again and waits; an unlisted GET or HEAD gets the `503`. The same holds for a backend that closes an idle
   connection earlier than a Node.js server does by default.
-- A read that is sent again reaches the backend a second time. Whatever counts requests in memory there counts such
-  a read twice. That is an explicit, accepted exception (decided 2027-01-02).
+- A read that is sent again may reach the backend on every attempt, not only twice. A listed GET or HEAD, or an
+  OPTIONS without a body, whose connection is made and closed each time is sent once on a kept connection when there
+  is one, once more at once on a new connection, and then on every attempt of the wait: after 100, 200, 400 and
+  800 ms, then every second, and a last time at the end of the window. With the default window of 30 s that is
+  **at most 35 times** for one request (34 without a kept connection). Whatever counts requests in memory at the
+  backend counts such a read that often. That is an explicit, accepted exception (decided 2027-01-02).
 
 **A connect that is not made** (rule of 2027-01-02). When the first packet of a new connection is lost, the operating
 system sends it again only a second later, so an attempt whose connect stalls would hold a read for seconds although
