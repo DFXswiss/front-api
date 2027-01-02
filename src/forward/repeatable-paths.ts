@@ -30,9 +30,14 @@
 // process applies it (decided 2027-01-02): the method alone decides, so it
 // holds for every OPTIONS without a body, also for one that is no preflight.
 //
-// A request is compared as it was sent, and only a path that is plainly the
-// listed one is on the list: the list allows something, so a spelling that
-// might reach another route must not match.
+// A request is compared by the target this process forwards: the target after
+// the check of the request target (src/http/request-target.ts), which decodes
+// an escaped letter, digit, `.`, `_`, `~` or `-` and refuses a dot segment.
+// Nothing more is decoded here and nothing is folded. Only a path that is
+// plainly the listed one is on the list: the list allows something, so a
+// spelling that might reach another route must not match.
+// The one entry `/**` covers every such path: it makes every GET and HEAD
+// repeatable.
 
 export const REPEATABLE_PATHS_ENV = 'BACKEND_REPEATABLE_READS';
 
@@ -93,11 +98,12 @@ export function describeRepeatablePaths(list: RepeatablePaths): string {
   return `${REPEATABLE_PATHS_ENV}: entries accepted: ${list.entries.length}`;
 }
 
-// The segments of a request target as it was sent, without its query string,
-// or null when the path is not plainly one a list entry can name: it does not
-// start with `/`, has an empty segment (`//`, a slash at the end, the root), a
-// dot segment, a percent escape or any character outside letters, digits, `.`,
-// `_`, `~` and `-`. Nothing is decoded, folded or changed in case.
+// The segments of a request target as this process forwards it (after the
+// check of the request target), without its query string, or null when the
+// path is not plainly one a list entry can name: it does not start with `/`,
+// has an empty segment (`//`, a slash at the end, the root), a dot segment, a
+// percent escape that is left or any character outside letters, digits, `.`,
+// `_`, `~` and `-`. Nothing is decoded, folded or changed in case here.
 function sentSegments(target: string): string[] | null {
   const path = target.split(/[?#]/)[0];
   if (!path.startsWith('/')) return null;

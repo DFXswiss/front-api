@@ -221,7 +221,8 @@ The list is deployment configuration, not code: this repository names no route o
   two entries that differ only in case are two entries, both accepted.
 - A segment `*` stands for exactly one segment.
 - `/**` as the last segment stands for one or more segments below (`/x/one/**` is `/x/one/a` and `/x/one/a/b`, not
-  `/x/one`).
+  `/x/one`). **The single entry `/**` is every path below the root: it makes every GET and HEAD repeatable.** The
+  start accepts it like any other entry and counts it as one.
 - There is no exception: an entry that starts with `!` is malformed.
 - Not allowed either: a query, `?`, `#`, `%`, an empty segment (so no `//` and no slash at the end), a `.` or `..`
   segment, `**` anywhere but at the end, a space inside an entry.

@@ -2248,6 +2248,120 @@ support.loadFrontApi().then(async (s)=>{
     }),
   );
 
+  // Whether a request has a body, the forward reads from its headers. That
+  // holds only while the server hands over every header the client sent: the
+  // server keeps a limited number of them (server.maxHeadersCount, which this
+  // process does not set, so Node's default holds), and a Content-Length or
+  // Transfer-Encoding beyond that number would not be seen. Node refuses a
+  // request with more headers than it keeps (431) before any handler runs, so
+  // no request reaches the forward with a header missing. This case finds
+  // that number by sending, and is red as soon as a request with more headers
+  // reaches the forward.
+  add('a request with more headers than the server keeps never reaches the forward', async () => {
+    if (server.maxHeadersCount !== null) fail('this server must keep the number of headers Node keeps by default, it is set to ' + server.maxHeadersCount);
+    // The request as its bytes: a Host header, `fillers` short headers, then
+    // the header of the body and the body.
+    const requestOf = (method, path, fillers, bodyHeader, body) =>
+      `${method} ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n` + 'x:1\r\n'.repeat(fillers) + bodyHeader + '\r\n\r\n' + body;
+    // Sends the bytes and gives the status of the answer.
+    const sendRaw = (text) =>
+      new Promise((resolve) => {
+        const c = net.connect(port, '127.0.0.1');
+        let got = '';
+        c.on('error', () => resolve(null));
+        c.on('close', () => resolve(null));
+        c.on('data', (chunk) => {
+          got += chunk;
+          const match = /^HTTP\/1\.1 (\d{3}) /.exec(got);
+          if (match === null) return;
+          resolve(Number(match[1]));
+          c.destroy();
+        });
+        c.write(text);
+      });
+    // What the forward saw of the last request.
+    let kept = null;
+    const proxyOf = forward.proxy;
+    forward.proxy = function proxyAndKeep(req, ...rest) {
+      kept = { headers: req.rawHeaders.length / 2, hasBodyHeader: req.headers['content-length'] !== undefined || req.headers['transfer-encoding'] !== undefined };
+      return proxyOf.call(this, req, ...rest);
+    };
+    // The backend takes every connection and closes it without an answer.
+    const closing = net.createServer((c) => {
+      closing.taken += 1;
+      c.on('error', () => {});
+      c.on('data', () => c.destroy());
+    });
+    closing.taken = 0;
+    await listen(closing, backendPort);
+    const LENGTH = ['Content-Length: 7', '{"a":1}'];
+    const CHUNKED = ['Transfer-Encoding: chunked', '7\r\n{"a":1}\r\n0\r\n\r\n'];
+    onRetryTimer = failOnRetry('a request with a body');
+    try {
+      // The most headers the server takes: the Host header, the fillers and the
+      // header of the body.
+      let most = 2;
+      let refused = 8192;
+      while (refused - most > 1) {
+        const middle = Math.floor((most + refused) / 2);
+        const status = await answered(sendRaw(requestOf('GET', LISTED, middle - 2, ...LENGTH)), middle + ' headers');
+        if (status === 431) refused = middle;
+        else most = middle;
+      }
+      if (refused === 8192) fail('the server must refuse a request with more headers than it keeps');
+      await sleep(20);
+
+      for (const [method, path, [bodyHeader, body]] of [
+        ['GET', LISTED, LENGTH],
+        ['GET', LISTED, CHUNKED],
+        ['HEAD', LISTED, LENGTH],
+        ['OPTIONS', UNLISTED, LENGTH],
+        ['OPTIONS', LISTED, CHUNKED],
+      ]) {
+        // One header more than the server keeps, the header of the body last:
+        // refused by the server, nothing reaches the forward or the backend.
+        let label = `${method} ${path} with ${most + 1} headers, ${bodyHeader} last`;
+        clearErrors();
+        attemptTimes.length = 0;
+        closing.taken = 0;
+        kept = null;
+        const refusedStatus = await answered(sendRaw(requestOf(method, path, most - 1, bodyHeader, body)), label);
+        if (refusedStatus !== 431) fail(label + ': the server must refuse it with 431, status ' + refusedStatus);
+        await sleep(20);
+        if (kept !== null) fail(label + ': it must not reach the forward, which saw ' + JSON.stringify(kept));
+        assertAttempts(attemptTimes, 0, label);
+        if (closing.taken !== 0) fail(label + ': the backend must get nothing, got ' + closing.taken);
+
+        // As many headers as the server keeps, the header of the body last:
+        // the forward sees every one of them, so it sees the body, and the
+        // request is sent once and never again.
+        label = `${method} ${path} with ${most} headers, ${bodyHeader} last`;
+        clearErrors();
+        attemptTimes.length = 0;
+        closing.taken = 0;
+        kept = null;
+        const status = await answered(sendRaw(requestOf(method, path, most - 2, bodyHeader, body)), label);
+        if (kept === null) fail(label + ': it must reach the forward, status ' + status);
+        if (kept.headers !== most || !kept.hasBodyHeader) fail(label + ': the forward must see every header, also the one of the body, it saw ' + JSON.stringify(kept));
+        if (status !== 503) fail(label + ': status ' + status);
+        assertAttempts(attemptTimes, 1, label);
+        if (closing.taken !== 1) fail(label + ': the backend must get it exactly once, got ' + closing.taken);
+        assertOneErrorLine(label, /^proxy error (GET|HEAD|OPTIONS) \/v[0-9]\/[a-z-]+ reused=false retry=false after=\d+ms (?!not-repeated)\S/);
+        if (warnLines.length !== 0) fail(label + ': must not warn: ' + JSON.stringify(warnLines));
+        const record = await takeRecord(label);
+        if (record.row !== '503 ANY /*') fail(label + ': it did not wait, its record names ' + record.row);
+        assertNoneWaiting(label);
+        backendAgent.destroy();
+      }
+    } finally {
+      forward.proxy = proxyOf;
+      onRetryTimer = waitForReal;
+      await close(closing);
+      backendAgent.destroy();
+      endOutage();
+    }
+  });
+
   // A kept connection the backend closed while it was idle fails the next
   // request on it, without any outage. Every bodyless read takes the kept
   // connection, listed or not. A kept connection was made, so the list decides

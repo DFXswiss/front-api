@@ -16,11 +16,13 @@ const BACKEND_RETRY_FIRST_DELAY_MS = 100;
 const BACKEND_RETRY_MAX_DELAY_MS = 1000;
 const RETRYABLE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 // How many forwarded requests may wait for the backend at the same time. A
-// waiting request holds its client connection and one timer and makes at most
-// one attempt per second, so 100 of them are at most 100 connection attempts
-// per second against a backend that is down, and at most 100 bodyless reads
-// within one second for the backend that is back. A request beyond the bound
-// gets the 503 at once.
+// waiting request holds its client connection and one timer. Its attempts
+// follow the backoff (retryDelayMs): five in its first 1.5 s (at once, then
+// after 100, 200, 400 and 800 ms) and one per second after that. So 100 of
+// them make at most 500 connection attempts in the first 1.5 s of an outage
+// and at most 100 per second afterwards against a backend that is down, and
+// at most 100 bodyless reads within one second for the backend that is back. A request
+// beyond the bound gets the 503 at once.
 export const BACKEND_RETRY_MAX_WAITING = 100;
 // How long an attempt of a GET, HEAD or OPTIONS without a body may take to make
 // its connection to the backend (the name lookup and the connect; rule of
@@ -105,6 +107,13 @@ export function isConnectionFailure(err: NodeJS.ErrnoException): boolean {
   return code !== '' && !code.startsWith('ERR_') && !code.startsWith('HPE_');
 }
 
+// Whether a request has a body, read from its headers. The headers are all of
+// them: the server hands over no request with a header missing. It keeps a
+// limited number of headers (server.maxHeadersCount, which this process does
+// not set), and Node refuses a request with more of them (431) before any
+// handler runs, so a Content-Length or Transfer-Encoding is never cut away
+// (test/proxy-retry.test.js, case "a request with more headers than the
+// server keeps never reaches the forward").
 export function hasRequestBody(req: http.IncomingMessage): boolean {
   if (req.headers['transfer-encoding'] !== undefined) return true;
   const length = req.headers['content-length'];

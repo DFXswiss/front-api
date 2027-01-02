@@ -127,6 +127,12 @@ grep -Fq "console.warn('proxy warn: waited for the backend', req.method, route, 
 grep -Fq "'a request that waited for the backend has a row of its own'" "$retry_test_js" || fail "proxy_cancel_retry: pin missing (the row of a request that waited)"
 grep -Fq 'orFallback(process.env.BACKEND_RETRY_WINDOW_MS, DEFAULT_BACKEND_RETRY_WINDOW_MS)' "$config_ts" || fail "proxy_cancel_retry: retry window default missing"
 grep -Fq "const RETRYABLE_METHODS = ['GET', 'HEAD', 'OPTIONS'];" "$forward_ts" || fail "proxy_cancel_retry: only GET/HEAD/OPTIONS may be retried"
+# Whether a request has a body is read from its headers, which holds while the
+# server hands over every header: it keeps Node's number of headers and Node
+# refuses a request with more.
+if grep -rFq 'maxHeadersCount =' "$src"; then
+  fail "proxy_cancel_retry: the server keeps the number of headers Node keeps by default; another number needs the case of the cut headers looked at again"
+fi
 # One function answers whether a request may be sent again after a failure, and
 # every place that sends again asks it: it is called once, with what the attempt
 # was, and no resend is reached without its answer.
@@ -309,6 +315,7 @@ for pinned in \
   "'an unlisted read is asked again while its connect fails'" \
   "'a connect that fails in the connect call itself made no connection: an unlisted read is asked again'" \
   "'a listed read whose connection is made and closed each time: how often it is sent in the default window'" \
+  "'a request with more headers than the server keeps never reaches the forward'" \
   "'a kept connection closed while idle: only a listed read is sent once more'" \
   "'without the list no read is sent again once its connection was made'" \
   "'a kept connection that sent part of an answer: the read reaches the backend exactly once'" \

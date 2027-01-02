@@ -25,8 +25,9 @@ export function outboundTimeoutMs(raw: unknown): number {
 
 // How long a forwarded GET, HEAD or OPTIONS without a body is asked again while
 // the connection to BACKEND_URL fails (src/forward/backend-forward.service.ts).
-// It covers the gap a rollout of the upstream HTTP backend leaves, which is
-// stopped and then started, so that nothing answers in between.
+// It covers a short outage of the upstream HTTP backend: a time in which no
+// connection to it is made, or one that was made closes before an answer
+// byte, as while the backend restarts.
 // The window is counted from the start of the outage, the first failed
 // connection since the backend last answered anything, and not from the
 // arrival of each request (src/forward/backend-outage.service.ts): a request
