@@ -648,9 +648,9 @@ const LIGHT_RUNS_ON = { 'test.yml:test': 'ubuntu-latest' };
 // condition (none today).
 const RELEASE_ONLY_IF = {};
 // Release source branch runs on every pull request into staging or main: it is
-// the check that rejects a non-release pull request there. No branch requires a
-// status check today; once an admin applies README.md step 5 it is a required
-// check, and skipped, it would then count as passed.
+// the check that rejects a non-release pull request there. Once an admin has
+// applied README.md step 5 it is a required check, and skipped, it would then
+// count as passed.
 const RELEASE_FAIL_CLOSED = new Set(['release-source-branch.yml:release-source']);
 // The release gate of main (CONTRIBUTING.md, Test and review protocol): the
 // workflow "release gate" writes one check run per item ("release gate /
@@ -755,7 +755,7 @@ const normalise = (text) => String(text).replace(/\s+/g, ' ').trim();
 const FILE_PINS = {
   'release-gate-main.yml': '71dc891edbe35374556ac33be995248f5ecb267395c6ce1a21a0353f86095fc6',
   'cancel-light-test.yml': '76a267e55f8d764bfe918f542c7143f0b6d413030a43dc03845fc373610dcedf',
-  'release-source-branch.yml': '866a714b49c74ac8ad945201d954e7a117b5ed0e59e9346d367e9a247229cf7c',
+  'release-source-branch.yml': '6d3c103d7a3d427d247e1135a31fffade4da077c671304e9445296c2125185a3',
 };
 const contentHash = (text) => require('crypto').createHash('sha256').update(normalise(text)).digest('hex');
 // A condition value as written: without ${{ it is an expression; with ${{ it
