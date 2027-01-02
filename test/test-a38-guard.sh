@@ -607,21 +607,25 @@ fi
 if grep -Eq '20[0-9]{2}-[0-9]{2}-[0-9]{2}' "$repo_root/.github/workflows/cancel-light-test.yml"; then
   fail "ci_start_rule: cancel-light-test.yml states the rule without decision dates"
 fi
-# The second, narrow exception (a fail-closed exception submitted to the owner
-# for confirmation, not yet an owner's ruling): Release source branch runs
-# fail closed on a non-release pull request into staging or main.
+# The second, narrow exception (a fail-closed exception): Release source branch
+# runs fail closed on a non-release pull request into staging or main. It is a
+# rule like the others: no text says that it waits for a confirmation.
 narrow='a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds'
-submitted='a fail-closed exception submitted to the owner for confirmation'
-grep -Fq "   - Second, narrow exception, ${submitted}: ${narrow})." "$contrib" || fail "ci_start_rule: CONTRIBUTING item 5 must state the second, narrow exception as submitted to the owner for confirmation"
-grep -Fq "item 5, ${submitted}: ${narrow}; limit 5)." "$contrib" || fail "ci_start_rule: 'What still runs before Review 1' must name the second, narrow exception as submitted to the owner for confirmation"
-grep -Fq "the second, narrow exception of item 5 (${submitted}); an ordinary pull request into \`develop\` never starts it |" "$contrib" || fail "ci_start_rule: the Release source branch table row must name the exception as submitted to the owner for confirmation"
-grep -Fq '# being skipped: the second, narrow exception, a fail-closed exception' "$repo_root/.github/workflows/release-source-branch.yml" || fail "ci_start_rule: release-source-branch.yml must name the exception as submitted to the owner for confirmation"
-# Not confirmed by the owner yet: no text may call it an owner decision.
-for doc in "$contrib" "$review" "$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml; do
-  if grep -Fiq 'owner decision' "$doc"; then
-    fail "ci_start_rule: $(basename "$doc") calls the Release source branch exception an owner decision; it is submitted to the owner for confirmation"
+fail_closed='a fail-closed exception'
+grep -Fq "   - Second, narrow exception, ${fail_closed}: ${narrow})." "$contrib" || fail "ci_start_rule: CONTRIBUTING item 5 must state the second, narrow exception as fail closed"
+grep -Fq "item 5, ${fail_closed}: ${narrow}; limit 5)." "$contrib" || fail "ci_start_rule: 'What still runs before Review 1' must name the second, narrow exception as fail closed"
+grep -Fq "the second, narrow exception of item 5 (${fail_closed}); an ordinary pull request into \`develop\` never starts it |" "$contrib" || fail "ci_start_rule: the Release source branch table row must name the exception as fail closed"
+grep -Fq '# being skipped: the second, narrow exception, a fail-closed exception. An' "$repo_root/.github/workflows/release-source-branch.yml" || fail "ci_start_rule: release-source-branch.yml must name the exception as fail closed"
+for doc in "$contrib" "$review" "$repo_root/README.md" "$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml; do
+  # A comment that wraps the words over two lines counts too.
+  if sed 's/^[[:space:]]*#//' "$doc" | tr '\n' ' ' | tr -s ' ' | grep -Fi -e 'owner decision' -e 'submitted to the owner for confirmation' >/dev/null; then
+    fail "ci_start_rule: $(basename "$doc") must state the Release source branch exception as a rule, not as a person's decision or as waiting for a confirmation"
   fi
 done
+# The setting that makes it required, and what it means for a release pull
+# request the automation opened.
+grep -Fq 'add the check `Release source branch` with the expected source GitHub Actions, and leave "Require branches to be up to date before merging" off' "$repo_root/README.md" || fail "ci_start_rule: README step 5 must name the setting that requires Release source branch"
+grep -Fq 'While `Release source branch` is a required check and has no run on the head, it blocks the merge.' <<<"$contrib_flat" || fail "ci_start_rule: CONTRIBUTING must say that a required Release source branch without a run blocks the merge"
 # It fails in its first step, before any checkout (the order is pinned).
 first_step=$(awk '/^    steps:$/ { s = 1; next } s && /^      - name: / { sub(/^      - name: /, ""); print; exit }' "$repo_root/.github/workflows/release-source-branch.yml")
 [ "$first_step" = 'Reject any head other than the previous branch of the release path' ] || fail "ci_start_rule: Release source branch must reject a wrong head in its first step, before checkout"

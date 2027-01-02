@@ -260,11 +260,10 @@ Items 4 and 5 keep the numbers that workflows and tests name:
      By the rules of this repository they get no review records, so they
      keep their light checks automatically, with no Review 1 record and no
      label.
-   - Second, narrow exception, a fail-closed exception submitted to the owner for confirmation: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds).
-     Such a pull request is not allowed. No branch of this repository
-     requires a status check today; once an admin applies README.md step 5,
-     `Release source branch` is a required check of `staging` and `main`,
-     and a skipped job would then count as passed and let it through. No
+   - Second, narrow exception, a fail-closed exception: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds).
+     Such a pull request is not allowed. Once an admin has applied README.md
+     step 5, `Release source branch` is a required check of the branch, and a
+     skipped job would then count as passed and let it through. No
      runner-free way keeps it blocked, so the check runs there fail closed. Nothing else runs on it, with one bounded case:
      a head that is a case variant of `develop` or `staging` (for example `Develop` into `staging`) passes the job condition of `test`, because GitHub compares strings in expressions without case, and its first step, a case-sensitive bash check, fails it before any checkout. Such a pull request costs only the seconds of the failing first steps of `test` and `Release source branch` and of the two report jobs of `test`, and into `main` (a head `Staging`, or a base `Main`) also the seconds of `release gate`, whose verdict step fails it case-sensitively before it writes a check run, nothing else: no other run follows.
    - The pull request of the nightly measuring run into `develop`: the Hub
@@ -331,7 +330,7 @@ For such a branch the owner's order is to take `develop` into it once (a merge o
 `develop`, except the light checks of the nightly measuring run's pull request
 and of a pull request no task leads (item 5). On a pull request into `staging`
 or `main` that is no release, the one CI run is the second, narrow exception of
-item 5, a fail-closed exception submitted to the owner for confirmation: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds; limit 5).
+item 5, a fail-closed exception: a non-release pull request into `staging` or `main` runs `Release source branch`, which fails in its first step without checkout (about 10 seconds; limit 5).
 A push to a
 feature branch and the close of a pull request start `cancel older test run`, whose only job is skipped
 (`if: false`, no runner). Not pull request runs: the push runs on
@@ -362,7 +361,7 @@ Each workflow and its decision:
 |---|---|---|
 | `test` (`test.yml`), light | only by the Hub of agent.dfx.swiss (`workflow_dispatch` of the head) or a person, and on the release pull requests | no `pull_request` trigger for ordinary pull requests; `pull_request` only into `staging` and `main`, and its job checks the release head; push to `develop`, `staging`, `main`; no `labeled` trigger |
 | `cancel older test run` (`cancel-light-test.yml`), canceller | on the close of a pull request, and on a push to other branches; its job is always skipped (no runner) | enters the light group so a newer commit or the close cancels the light run (not while a pull request has a merge conflict: GitHub then starts no `pull_request` run; skip instructions and branches created before this rule are further limits, see the canceller) |
-| `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | it is the check that rejects (a required check once an admin applies README.md step 5; no branch requires a status check today) a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception submitted to the owner for confirmation); an ordinary pull request into `develop` never starts it |
+| `Release source branch` (`release-source-branch.yml`), control | pull requests into `staging` and `main` only | it is the check that rejects (a required check of a branch once an admin has applied README.md step 5 there) a non-release pull request into `staging` or `main`; skipped, it would count as passed, so it runs (fail closed) on every pull request there, the second, narrow exception of item 5 (a fail-closed exception); an ordinary pull request into `develop` never starts it |
 | `Auto Release PR` (`auto-release-pr.yaml`), control | never (push to `develop`/`staging`, dispatch) | runs on a push to `develop` or `staging` and by hand; no pull request event |
 | `front-api DEV` / `STG` / `PRD`, deploy | never (push, dispatch) | runs on a push to its branch and by hand; `DEV` and `PRD` have no group, so every run goes to its end; `STG` queues in its group `front-api-stg`: no run in progress is cancelled, a newer run (push or dispatch) replaces a still waiting run, and the last run of the group publishes its commit; a dispatch from a ref other than `staging` fails its branch check, so the workflow is then run again on `staging` |
 | `core publish` (`core-publish.yaml`), deploy | never (push, dispatch) | runs on every push to `main` (no paths filter) and by hand; `build` then `publish`, which publishes the shared core package only when its version is new and refuses every branch except `main`; no group, so every run goes to its end |
@@ -579,12 +578,12 @@ concurrency groups. Each job has a `timeout-minutes` that keeps it there:
   by `repository_dispatch`. That starts a run in another repository, outside
   this repository and outside these chains.
 
-Required checks: no branch of this repository requires a status check today.
-The rules of `develop`, `staging` and `main` hold only deletion,
-non-fast-forward and pull request rules, no ruleset requires a status check,
-and classic branch protection is off. README.md step 5, once an admin applies
-it, makes only `Release source branch` a required check of `staging` and
-`main`. `test` is intended to be required as well (on `develop`, and on
+Required checks: which checks a branch requires is a setting on GitHub, which
+no file here shows. Until an admin has applied README.md step 5 to a branch, its
+rules hold only deletion, non-fast-forward and pull request rules, no ruleset
+requires a status check there, and classic branch protection is off. Step 5
+makes only `Release source branch` a required check, of `staging` and of
+`main` and never of `develop`, where it does not run. `test` is intended to be required as well (on `develop`, and on
 `staging` and `main` the run of the release pull request's head), but no
 branch setting requires it yet; `lifecycle.required_checks` of
 `.github/pr-guard.json` names it for the Hub, which is no branch setting. A
@@ -607,10 +606,13 @@ is no run to approve, also none of `test`, `Release source branch` or
 person: a person closes and reopens it (`reopened`), or a person's commit
 lands on its head branch (`synchronize`); then `test` runs on the release
 head (draft or not, no label needed), together with the other release runs.
-Editing its title or body starts none of them.
+Editing its title or body, a label and marking it Ready start
+`Release source branch` alone, when a person does it, and no other run.
+While `Release source branch` is a required check and has no run on the head,
+it blocks the merge.
 Nothing leaves draft by itself (the A38
 scope excludes `staging` and `main`, `a38.exclude` in
-`.github/pr-guard.json`), and marking it Ready starts no run. The order is: a person
+`.github/pr-guard.json`). The order is: a person
 closes and reopens the release pull request after the bot's last head; a real
 `success` run of `test` on the head is awaited, the pull request is marked
 Ready and merged under the merge conditions of the A38 method
@@ -762,8 +764,8 @@ row. No review records.
 **Stage 3, release pull request `staging` -> `main`.** Before every merge, on
 exactly its head:
 
-1. the light checks `test` and `Release source branch` (required checks of
-   `main`, as before); on a release into `main`, `Release source branch` also
+1. the light checks `test` and `Release source branch` ("CI runs" above
+   says which of them `main` requires); on a release into `main`, `Release source branch` also
    fails while a heavy test run of `test/heavy-runs.json` has no current
    result in the list of `docs/test-results.csv` and its entries (`node scripts/heavy-runs/check.js`), so
    those runs are enforced by it, not by `release gate`; it also
@@ -1141,11 +1143,12 @@ Missing any applicable item = changes requested.
   `BACKEND_URL` like every other unlisted request, with no deadline. A listed
   request still never reads a cache entry for another query or another caller.
   This forwarding of listed paths with a non-empty `Authorization` or a query string
-  (introduced in #25) is a **temporary owner exception**, not the target rule:
-  its reversal is tracked, and the target is that every customer endpoint,
-  including authenticated and filtered calls, is answered from local state
-  ([docs/target.md](docs/target.md)). Until then it stays binding as written
-  here and in [REVIEW.md](REVIEW.md) item 12. The exception is the single
+  (introduced in #25) is a **temporary exception**, not the target rule: the
+  target is that every customer endpoint, including authenticated and filtered
+  calls, is answered from local state ([docs/target.md](docs/target.md)). What
+  ends it for a list is [Live test before an endpoint moves here](#live-test-before-an-endpoint-moves-here)
+  alone, per list and for exactly the request the live test covers. Until then
+  it stays binding as written here and in [REVIEW.md](REVIEW.md) item 12. The exception is the single
   generic check in `isKnownLocalRequest`; do not add further forwarding
   conditions for listed paths (other headers, methods, or per-route
   forwarding), and do not cite it as precedent for forwarding a listed route.
@@ -1302,7 +1305,7 @@ moment it runs, so a run that failed for the age alone is started again later.
 PRD is judged by `Release source branch` alone, and only on a pull request into `main`: its step on the full-stack E2E
 of DFXswiss/app calls `node scripts/heavy-runs/app-e2e.js`, which also runs the check with `--release` and then fails
 while `prd` is missing or less than 24 hours old. A green `test` says nothing about PRD. When `Release source branch`
-runs on the release pull request, and that no branch requires it today, says "CI runs"; until it is required, whoever
+runs on the release pull request, and when `main` requires it, says "CI runs"; until it is required, whoever
 merges makes sure that it ran on the head and passed.
 
 The check does not see a match widened by a query string or `Authorization`, a feature switch that is turned on, or a
