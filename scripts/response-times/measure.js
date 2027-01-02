@@ -19,7 +19,7 @@
  * route and the forwarding, without the work of the real upstream. The log of an environment holds that work as well.
  *
  * The request of `WAITED /*` finds that upstream away and gets it back AWAY_MS later: its time is that short wait and the
- * backoff of the forward, and shows that a request that waited is recorded under this row. How long a rollout of the real
+ * backoff of the forward, and shows that a request that waited is recorded under this row. How long a restart of the real
  * upstream lets a request wait stands only in the log of an environment.
  */
 
